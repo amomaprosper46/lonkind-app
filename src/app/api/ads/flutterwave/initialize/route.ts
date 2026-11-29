@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
+  AD_CURRENCY_RATES_FROM_NGN,
   getPromoPackagePrice,
   isSafeAdDestinationUrl,
   PROMO_PACKAGES,
@@ -90,8 +91,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Please select a valid promotion package.' }, { status: 400 });
     }
 
-    const currency = String(body.currency || 'NGN').toUpperCase();
-    const expectedAmount = getPromoPackagePrice(pkg, currency);
+    const rawCurrency = String(body.currency || 'USD').trim().toUpperCase();
+    const currency = /^[A-Z]{3}$/.test(rawCurrency) && AD_CURRENCY_RATES_FROM_NGN[rawCurrency]
+      ? rawCurrency
+      : 'USD';
+    const expectedAmount = Number(getPromoPackagePrice(pkg, currency));
+    if (!Number.isFinite(expectedAmount) || expectedAmount <= 0) {
+      return NextResponse.json(
+        { error: 'Invalid campaign budget amount.' },
+        { status: 400 }
+      );
+    }
 
     const targetType = body.targetType === 'live' ? 'live' : 'post';
     const title = sanitizePlainText(body.title, 120);
@@ -125,12 +135,39 @@ export async function POST(req: NextRequest) {
 
     const userSnap = await adminDb.collection('users').doc(uid).get();
     const userData = userSnap.exists ? userSnap.data()! : {};
-    const customerEmail = String(userData.email || decoded.email || 'advertiser@lonkind.com').trim();
-    const customerName = String(userData.name || 'Lonkind Creator').trim();
+    const customerEmail = String(
+      userData.email || decoded.email || body.customerEmail || ''
+    ).trim();
+    if (!customerEmail || !customerEmail.includes('@')) {
+      return NextResponse.json(
+        { error: 'Missing customer email. Please ensure your account has a valid email address.' },
+        { status: 400 }
+      );
+    }
+    const customerName =
+      String(
+        userData.fullName || userData.name || decoded.name || body.customerName || ''
+      ).trim() || 'Lonkind Advertiser';
+    const rawPhone = String(userData.phoneNumber || decoded.phone_number || '').trim();
 
     const campaignRef = adminDb.collection('ad_campaigns').doc();
     const txRef = `LONKIND_AD_${campaignRef.id}_${Date.now()}`;
     const origin = resolveCanonicalOrigin(req);
+    const redirectUrl = `${origin}/api/ads/flutterwave/callback`;
+
+    // Pre-flight validation of every mandatory Flutterwave v3 parameter
+    if (!txRef || !txRef.startsWith('LONKIND_AD_')) {
+      return NextResponse.json({ error: 'Invalid transaction reference.' }, { status: 400 });
+    }
+    if (!Number.isFinite(expectedAmount) || expectedAmount <= 0) {
+      return NextResponse.json({ error: 'Invalid campaign budget amount.' }, { status: 400 });
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json({ error: 'Invalid currency code.' }, { status: 400 });
+    }
+    if (!redirectUrl.startsWith('http')) {
+      return NextResponse.json({ error: 'Invalid redirect URL configuration.' }, { status: 400 });
+    }
 
     // Save draft campaign as `awaiting_payment` before opening Flutterwave checkout
     await campaignRef.set({
@@ -179,16 +216,29 @@ export async function POST(req: NextRequest) {
       expiresAt: Timestamp.fromMillis(Date.now() + pkg.durationHours * 60 * 60 * 1000),
     });
 
+    // Choose currency-compatible payment options so Flutterwave never rejects unsupported channels
+    const paymentOptions =
+      currency === 'NGN'
+        ? 'card,banktransfer,ussd'
+        : currency === 'GHS' || currency === 'KES'
+        ? 'card,mobilemoney'
+        : 'card';
+
+    const customerPayload: Record<string, string> = {
+      email: customerEmail,
+      name: customerName,
+    };
+    if (rawPhone) {
+      customerPayload.phonenumber = rawPhone;
+    }
+
     const flwPayload = {
       tx_ref: txRef,
       amount: expectedAmount,
       currency,
-      payment_options: 'card,banktransfer,ussd,mobilemoney',
-      redirect_url: `${origin}/api/ads/flutterwave/callback`,
-      customer: {
-        email: customerEmail,
-        name: customerName,
-      },
+      payment_options: paymentOptions,
+      redirect_url: redirectUrl,
+      customer: customerPayload,
       meta: {
         purpose: 'lonkind_ad_promotion',
         campaignId: campaignRef.id,
@@ -196,9 +246,9 @@ export async function POST(req: NextRequest) {
         packageId: pkg.id,
       },
       customizations: {
-        title: 'Lonkind Ads & Promote',
-        description: `${pkg.name} — ${pkg.targetImpressions.toLocaleString()} target views (${pkg.durationLabel})`,
-        logo: `${origin}/logo.png`,
+        title: 'Lonkind Ad Promotion',
+        description: 'Sponsored Campaign Checkout',
+        logo: 'https://lonkind.com/logo.png',
       },
     };
 
@@ -213,6 +263,19 @@ export async function POST(req: NextRequest) {
 
     const flwJson = await flwRes.json().catch(() => null);
     if (!flwRes.ok || flwJson?.status !== 'success' || !flwJson?.data?.link) {
+      // Log sanitized payload keys & types (excluding secrets) for Cloud Functions diagnostics
+      console.error('[Ad Flutterwave Init] Gateway rejected payload:', {
+        httpStatus: flwRes.status,
+        flwStatus: flwJson?.status,
+        flwMessage: flwJson?.message,
+        payloadKeys: Object.keys(flwPayload),
+        hasTxRef: Boolean(flwPayload.tx_ref),
+        amount: flwPayload.amount,
+        currency: flwPayload.currency,
+        paymentOptions: flwPayload.payment_options,
+        hasRedirectUrl: Boolean(flwPayload.redirect_url),
+        customerKeys: Object.keys(flwPayload.customer),
+      });
       await campaignRef.delete().catch(() => {});
       return NextResponse.json(
         { error: flwJson?.message || 'Could not initialize Flutterwave Ad checkout.' },

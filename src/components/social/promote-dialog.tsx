@@ -151,6 +151,7 @@ export function PromoteDialog({
       }
 
       if (paymentMethod === 'flutterwave') {
+        const safeCurrency = currency && /^[A-Z]{3}$/.test(currency) ? currency : 'USD';
         const res = await fetch('/api/ads/flutterwave/initialize', {
           method: 'POST',
           headers: {
@@ -159,7 +160,9 @@ export function PromoteDialog({
           },
           body: JSON.stringify({
             packageId: selectedPkg.id,
-            currency,
+            currency: safeCurrency,
+            customerEmail: auth.currentUser?.email || '',
+            customerName: target.publisherName || auth.currentUser?.displayName || 'Lonkind Advertiser',
             targetType: target.targetType,
             targetPostId: target.targetPostId,
             title: headline.trim() || target.title,
