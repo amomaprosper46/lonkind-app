@@ -47,6 +47,7 @@ import { useAuthState } from 'react-firebase-hooks/auth';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   loadNetworkSettingsSafe,
   NETWORK_SETTINGS_STORAGE_KEY,
@@ -586,7 +587,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           toast({
             variant: 'destructive',
             title: 'Lonkind AI Notice',
-            description: error?.message || 'Could not reach Lonkind AI right now. Please try again.',
+            description: safeErrorMessage(error, 'Could not reach Lonki right now. Please try again.'),
           });
         }
       } finally {

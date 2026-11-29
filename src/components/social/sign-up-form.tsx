@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   Loader2,
   Mail,
@@ -498,27 +499,17 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         toast({
           variant: 'destructive',
           title: 'Account Created — Click Resend Email',
-          description:
-            emailErr?.code === 'auth/too-many-requests'
-              ? 'Too many email requests. Wait 60 seconds and click "Resend Verification Email".'
-              : emailErr?.message ||
-                'Account created, but we could not send the email right away. Click "Resend Verification Email" below.',
+          description: safeErrorMessage(
+            emailErr,
+            'Account created, but we could not send the email right away. Click "Resend Verification Email" below.'
+          ),
         });
       }
 
       setRegisteredEmail(normalizedEmail);
       setIsWaitingForEmail(true);
     } catch (error: any) {
-      let errorMessage = 'Something went wrong. Please try again.';
-      if (error?.code === 'auth/email-already-in-use') {
-        errorMessage = 'This Gmail address is already registered. Please sign in instead.';
-      } else if (error?.code === 'auth/weak-password') {
-        errorMessage = 'Password is too weak. Please use at least 8 characters.';
-      } else if (error?.code === 'auth/invalid-email') {
-        errorMessage = 'Please enter a valid @gmail.com address.';
-      } else if (error?.message) {
-        errorMessage = error.message;
-      }
+      const errorMessage = safeErrorMessage(error);
       toast({
         variant: 'destructive',
         title: 'Sign Up Failed',

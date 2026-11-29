@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { collection, addDoc, doc, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { sendEmailVerification } from 'firebase/auth';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, db, storage } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,13 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Radio,
   Video,
@@ -37,11 +45,14 @@ import {
   CalendarClock,
   BellRing,
   Megaphone,
+  Mail,
+  CheckCircle2,
 } from 'lucide-react';
 import { getDoc } from 'firebase/firestore';
 import { PromoteDialog } from './promote-dialog';
 import { toast } from '@/hooks/use-toast';
 import { compressImage } from '@/lib/image-compression';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   type ScheduledStreamDoc,
   toLocalDateTimeInputValue,
@@ -528,20 +539,6 @@ export default function PreLiveStudio({
       }
     }
 
-    // Require verified email before unlocking live streaming (phone-only users unaffected)
-    if (auth.currentUser?.email && !auth.currentUser.emailVerified) {
-      await auth.currentUser.reload().catch(() => {});
-      if (!auth.currentUser.emailVerified) {
-        toast({
-          variant: 'destructive',
-          title: 'Email Verification Required',
-          description:
-            'Please verify your Gmail address (check your inbox for the verification link) before starting a live stream.',
-        });
-        return;
-      }
-    }
-
     onGoLiveReady({
       streamTitle: finalTitle,
       streamCategory,
@@ -661,16 +658,28 @@ export default function PreLiveStudio({
       toast({
         variant: 'destructive',
         title: 'Could not schedule stream',
-        description: err?.message || 'Please try again.',
+        description: safeErrorMessage(err),
       });
     } finally {
       setIsScheduling(false);
     }
   };
 
-  // Trigger smooth 3 -> 2 -> 1 countdown before going live
-  const handleStartCountdown = () => {
-    if (countdown !== null || isLaunching) return;
+  // Email Verification Gate Modal State (for regular newly registered Gmail users only)
+  const [showEmailVerifyDialog, setShowEmailVerifyDialog] = useState(false);
+  const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [isResendingEmail, setIsResendingEmail] = useState(false);
+  const [resendCooldownSec, setResendCooldownSec] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldownSec <= 0) return;
+    const t = window.setInterval(() => {
+      setResendCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resendCooldownSec]);
+
+  const startGoLiveCountdownNow = () => {
     setCountdown(3);
     playCountdownTone(3);
 
@@ -687,6 +696,141 @@ export default function PreLiveStudio({
       }
     };
     countdownTimerRef.current = window.setTimeout(advance, 920);
+  };
+
+  /**
+   * Verifies whether the current user is allowed to Go Live:
+   * - Exempts super-admin (`mow` / `role === 'super_admin'` / `isAdmin === true`)
+   * - Exempts pre-existing legacy accounts (`emailVerified !== false`) & phone-only users
+   * - For regular new Gmail users: ALWAYS calls `auth.currentUser.reload()` first to avoid stale cache
+   */
+  const checkEmailVerificationBeforeLive = async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current || !current.email) return true;
+
+    try {
+      const userSnap = await getDoc(doc(db, 'users', current.uid)).catch(() => null);
+      const uData = userSnap?.exists() ? userSnap.data() || {} : null;
+      const handle = typeof uData?.handle === 'string' ? uData.handle.toLowerCase() : '';
+      const isSuperAdmin =
+        uData?.role === 'super_admin' ||
+        uData?.isAdmin === true ||
+        handle === 'mow';
+
+      if (isSuperAdmin) return true;
+
+      // Pre-existing legacy accounts (doc exists and was NOT explicitly created with emailVerified: false)
+      if (uData && uData.emailVerified !== false) {
+        return true;
+      }
+
+      // Always refresh live auth state so newly verified users are never blocked by stale cache
+      await current.reload().catch(() => {});
+
+      if (auth.currentUser?.emailVerified) {
+        await setDoc(
+          doc(db, 'users', current.uid),
+          { emailVerified: true, updatedAt: new Date().toISOString() },
+          { merge: true }
+        ).catch(() => {});
+        return true;
+      }
+
+      return false;
+    } catch (err) {
+      console.warn('[PreLiveStudio] Verification pre-flight check warning:', err);
+      return true;
+    }
+  };
+
+  const handleResendLiveVerificationEmail = async () => {
+    const current = auth.currentUser;
+    if (!current || isResendingEmail || resendCooldownSec > 0) return;
+    setIsResendingEmail(true);
+    try {
+      const continueUrl =
+        typeof window !== 'undefined' && window.location?.origin
+          ? window.location.origin
+          : 'https://lonkind.com';
+      try {
+        await sendEmailVerification(current, { url: continueUrl, handleCodeInApp: false });
+      } catch (firstErr: any) {
+        if (
+          firstErr?.code === 'auth/unauthorized-continue-uri' ||
+          firstErr?.code === 'auth/invalid-continue-uri'
+        ) {
+          await sendEmailVerification(current);
+        } else {
+          throw firstErr;
+        }
+      }
+      setResendCooldownSec(60);
+      toast({
+        title: 'Verification Link Sent',
+        description: `We sent a fresh verification link to ${current.email}. Check your Inbox or Spam folder.`,
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not resend link',
+        description: safeErrorMessage(err),
+      });
+    } finally {
+      setIsResendingEmail(false);
+    }
+  };
+
+  const handleRefreshAndGoLive = async () => {
+    const current = auth.currentUser;
+    if (!current || isCheckingVerification) return;
+    setIsCheckingVerification(true);
+    try {
+      await current.reload();
+      if (auth.currentUser?.emailVerified) {
+        await setDoc(
+          doc(db, 'users', current.uid),
+          { emailVerified: true, updatedAt: new Date().toISOString() },
+          { merge: true }
+        ).catch(() => {});
+        setShowEmailVerifyDialog(false);
+        toast({
+          title: 'Gmail Verified!',
+          description: 'Your email is verified — starting your live stream now.',
+        });
+        startGoLiveCountdownNow();
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Still waiting for verification',
+          description:
+            'Please open the verification email in your Gmail Inbox or Spam folder, click the link, then tap "I\'ve Verified — Refresh".',
+        });
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Refresh failed',
+        description: safeErrorMessage(err),
+      });
+    } finally {
+      setIsCheckingVerification(false);
+    }
+  };
+
+  // Trigger smooth 3 -> 2 -> 1 countdown before going live (after fresh verification check)
+  const handleStartCountdown = async () => {
+    if (countdown !== null || isLaunching || isCheckingVerification) return;
+    setIsCheckingVerification(true);
+    try {
+      const canGoLive = await checkEmailVerificationBeforeLive();
+      if (!canGoLive) {
+        setShowEmailVerifyDialog(true);
+        return;
+      }
+      startGoLiveCountdownNow();
+    } finally {
+      setIsCheckingVerification(false);
+    }
   };
 
   const handleCancelCountdown = () => {
@@ -1495,6 +1639,61 @@ export default function PreLiveStudio({
           </div>
         </section>
       </main>
+
+      {/* Clean Email Verification Popup for Unverified New Gmail Accounts */}
+      <Dialog open={showEmailVerifyDialog} onOpenChange={setShowEmailVerifyDialog}>
+        <DialogContent className="max-w-md rounded-2xl border-zinc-800 bg-zinc-950 text-zinc-100">
+          <DialogHeader>
+            <div className="mx-auto mb-2 h-12 w-12 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
+              <Mail className="h-6 w-6 text-indigo-400" />
+            </div>
+            <DialogTitle className="text-center text-lg font-extrabold text-white">
+              Please verify your Gmail address before going live
+            </DialogTitle>
+            <DialogDescription className="text-center text-xs sm:text-sm text-zinc-400 leading-relaxed pt-1">
+              We sent a verification link to{' '}
+              <span className="font-semibold text-zinc-200">
+                {auth.currentUser?.email || 'your Gmail address'}
+              </span>
+              . Click the link in your Inbox or Spam folder, then tap refresh below to start
+              streaming immediately.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2.5 pt-2">
+            <Button
+              type="button"
+              onClick={handleRefreshAndGoLive}
+              disabled={isCheckingVerification}
+              className="w-full h-11 rounded-xl font-bold bg-indigo-600 hover:bg-indigo-700 text-white gap-2"
+            >
+              {isCheckingVerification ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              I&apos;ve Verified — Refresh
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleResendLiveVerificationEmail}
+              disabled={isResendingEmail || resendCooldownSec > 0}
+              className="w-full h-10 rounded-xl font-semibold border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 gap-2"
+            >
+              {isResendingEmail ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {resendCooldownSec > 0
+                ? `Resend Verification Link (${resendCooldownSec}s)`
+                : 'Resend Verification Link'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

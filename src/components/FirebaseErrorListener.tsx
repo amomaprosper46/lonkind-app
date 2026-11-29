@@ -2,17 +2,23 @@
 
 import { useEffect } from 'react';
 import { errorEmitter } from '@/lib/error-emitter';
+import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 
 /**
- * A client-side component that listens for 'permission-error' events
- * and throws them. This allows the Next.js development overlay to catch
- * and display the detailed error information.
+ * Listens for security/permission error events across the client app.
+ * Logs technical context privately to the console and shows a clean,
+ * non-technical user message instead of crashing or exposing database rules.
  */
 export function FirebaseErrorListener() {
   useEffect(() => {
     const handleError = (error: Error) => {
-      // Throw the error so Next.js can catch it in development
-      throw error;
+      console.error('[SecurityRuleBoundary]', error);
+      toast({
+        variant: 'destructive',
+        title: 'Action Unavailable',
+        description: safeErrorMessage(error),
+      });
     };
 
     errorEmitter.on('permission-error', handleError);
@@ -22,5 +28,5 @@ export function FirebaseErrorListener() {
     };
   }, []);
 
-  return null; // This component does not render anything
+  return null;
 }

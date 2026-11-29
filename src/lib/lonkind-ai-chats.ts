@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '@/lib/firebase';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 
 export const AI_MESSAGES_PAGE_SIZE = 25;
 export const AI_CONTEXT_WINDOW = 12;
@@ -158,16 +159,14 @@ export async function requestLonkindAiReply(params: {
 
     if (code === 'functions/resource-exhausted') {
       throw new Error(
-        rawMsg ||
-          'You have reached the hourly limit of 20 Lonkind AI messages. Please try again shortly.'
+        rawMsg && !rawMsg.includes('functions/')
+          ? rawMsg
+          : 'Too many attempts. Please wait a moment and try again.'
       );
     }
     if (code === 'functions/unauthenticated') {
       throw new Error('Please sign in to chat with Lonkind AI.');
     }
-    if (code === 'functions/failed-precondition' || code === 'functions/permission-denied') {
-      throw new Error('App verification is required to use Lonkind AI. Please refresh and try again.');
-    }
-    throw new Error(rawMsg || 'Lonkind AI is temporarily unavailable. Please try again in a moment.');
+    throw new Error(safeErrorMessage(err));
   }
 }

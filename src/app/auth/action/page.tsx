@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, AlertCircle, CheckCircle } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import Link from 'next/link';
 
 type Status = 'loading' | 'ready' | 'invalid' | 'expired' | 'success' | 'error';
@@ -49,10 +50,13 @@ function AuthActionHandler() {
                     }
                     case 'verifyEmail': {
                         await applyActionCode(auth, oobCode);
+                        if (auth.currentUser) {
+                            await auth.currentUser.reload().catch(() => {});
+                        }
                         if (!isCurrentInstance) return;
 
                         setStatus('success');
-                        setMessage('Your email address has been successfully verified! You can now sign in.');
+                        setMessage('Your email address has been successfully verified! You can now return to Lonkind.');
                         break;
                     }
                     default: {
@@ -74,7 +78,7 @@ function AuthActionHandler() {
                     setMessage('This link is invalid, malformed, or has already been used.');
                 } else {
                     setStatus('error');
-                    setMessage(error.message || 'An unexpected authentication routing error occurred.');
+                    setMessage(safeErrorMessage(error, 'We could not verify this link. Please request a new one and try again.'));
                 }
             }
         };
@@ -114,9 +118,10 @@ function AuthActionHandler() {
             toast({ title: 'Password Reset Successful!' });
         } catch (error: any) {
             console.error("Password reset confirmation lifecycle error:", error);
+            const friendly = safeErrorMessage(error, 'Failed to update password. The link may have expired.');
             setStatus('error');
-            setMessage(error.message || 'Failed to update password. The verification link may have expired.');
-            toast({ variant: 'destructive', title: 'Error processing update request.' });
+            setMessage(friendly);
+            toast({ variant: 'destructive', title: 'Could not reset password', description: friendly });
         } finally {
             setIsSubmitting(false);
         }

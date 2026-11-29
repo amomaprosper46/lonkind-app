@@ -7,6 +7,7 @@ import type {
   ToastActionElement,
   ToastProps,
 } from "@/components/ui/toast"
+import { sanitizeUserFacingText } from "@/utils/safeErrorMessage"
 
 const TOAST_LIMIT = 3
 const TOAST_REMOVE_DELAY = 1000000
@@ -145,10 +146,31 @@ type Toast = Omit<ToasterToast, "id">
 function toast({ ...props }: Toast) {
   const id = genId()
 
-  const update = (props: ToasterToast) =>
+  // Global safety net: never allow raw Firebase/Firestore/Cloud Function/DB errors in any toast
+  const safeTitle =
+    typeof props.title === "string"
+      ? sanitizeUserFacingText(props.title, "Something went wrong")
+      : props.title
+  const safeDescription =
+    typeof props.description === "string"
+      ? sanitizeUserFacingText(props.description)
+      : props.description
+
+  const update = (nextProps: ToasterToast) =>
     dispatch({
       type: "UPDATE_TOAST",
-      toast: { ...props, id },
+      toast: {
+        ...nextProps,
+        title:
+          typeof nextProps.title === "string"
+            ? sanitizeUserFacingText(nextProps.title, "Something went wrong")
+            : nextProps.title,
+        description:
+          typeof nextProps.description === "string"
+            ? sanitizeUserFacingText(nextProps.description)
+            : nextProps.description,
+        id,
+      },
     })
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id })
 
@@ -156,6 +178,8 @@ function toast({ ...props }: Toast) {
     type: "ADD_TOAST",
     toast: {
       ...props,
+      title: safeTitle,
+      description: safeDescription,
       id,
       open: true,
       onOpenChange: (open) => {

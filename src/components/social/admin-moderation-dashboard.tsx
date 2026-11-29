@@ -102,7 +102,7 @@ export default function AdminModerationDashboard() {
       setAppeals(fetchedAppeals);
     } catch (error: any) {
       console.error('Failed to load moderation data:', error);
-      toast({ variant: 'destructive', title: 'Load Error', description: 'Could not fetch moderation logs from Firestore.' });
+      toast({ variant: 'destructive', title: 'Load Error', description: 'Could not load moderation logs right now. Please try again.' });
     } finally {
       setIsLoading(false);
     }

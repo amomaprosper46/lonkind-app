@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/select';
 import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   AD_CURRENCY_RATES_FROM_NGN,
   AD_INTEREST_CATEGORIES,
@@ -246,7 +247,7 @@ export function PromoteDialog({
       toast({
         variant: 'destructive',
         title: 'Promotion Not Launched',
-        description: err?.message || 'Please try again.',
+        description: safeErrorMessage(err),
       });
     } finally {
       setIsLaunching(false);

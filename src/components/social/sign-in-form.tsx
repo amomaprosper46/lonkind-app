@@ -15,6 +15,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import { Loader2 } from 'lucide-react';
 import React, { useState } from 'react';
 import { auth } from '@/lib/firebase';
@@ -127,7 +128,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
             toast({
                 variant: "destructive",
                 title: 'Sign In Failed',
-                description: "Invalid credentials. Please check your email and password.",
+                description: safeErrorMessage(error, 'Please check your email and password and try again.'),
             });
         } finally {
             setIsLoading(false);
@@ -173,7 +174,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
       }
 
       if (!res.ok || resData.error) {
-        throw new Error(resData.error || 'Could not send verification code via Sendchamp.');
+        throw new Error(resData.error || 'Could not send verification code. Please try again.');
       }
 
       setShowCodeForm(true);
@@ -183,8 +184,8 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
         description: resData.message || `A verification code has been sent via SMS to ${fullPhoneNumber}.`,
       });
     } catch(error: any) {
-        console.error("Sendchamp Phone auth error: ", error);
-        toast({ variant: 'destructive', title: 'Could not send code', description: error.message || 'Please check the phone number and try again.'});
+        console.error("Phone auth error: ", error);
+        toast({ variant: 'destructive', title: 'Could not send code', description: safeErrorMessage(error, 'Please check the phone number and try again.')});
     } finally {
         setIsLoading(false);
     }
@@ -223,7 +224,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
           onSignIn();
       } catch(error: any) {
            console.error("Code verification error: ", error);
-           toast({ variant: 'destructive', title: 'Verification Failed', description: error.message || 'The code you entered is invalid. Please try again.'});
+           toast({ variant: 'destructive', title: 'Verification Failed', description: safeErrorMessage(error, 'The code you entered is invalid. Please try again.')});
       } finally {
            setIsLoading(false);
       }
@@ -394,17 +395,23 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
                     </FormItem>
                 )}
                 />
-                <Button type="submit" className="w-full" disabled={isLoading}>
+                <Button type="submit" className="w-full h-11 rounded-xl font-bold text-sm shadow-md" disabled={isLoading}>
                     {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Sign In
                 </Button>
             </form>
         </Form>
+        <div className="mt-4 text-center text-sm text-muted-foreground">
+            Don&apos;t have an account?{" "}
+            <Button variant="link" className="p-0 h-auto font-semibold text-primary" onClick={onShowSignUp}>
+                Create one (Sign Up)
+            </Button>
+        </div>
          {showAdminReset && (
             <Alert variant="destructive" className="mt-4">
                 <AlertTitle>Admin Login Failed</AlertTitle>
                 <AlertDescription className="space-y-2">
-                    <p>You can reset the admin password to the default ('password123').</p>
+                    <p>You can reset the admin password to the default (&apos;password123&apos;).</p>
                     <Button
                         variant="link"
                         className="p-0 h-auto font-bold text-destructive-foreground"
@@ -417,16 +424,10 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
                 </AlertDescription>
             </Alert>
         )}
-        <div className="mt-4">
-          <Button variant="outline" className="w-full" onClick={() => setAuthMode('phone-code')}>
+        <div className="mt-3">
+          <Button variant="outline" className="w-full h-10 rounded-xl" onClick={() => setAuthMode('phone-code')}>
               Sign In with Phone
           </Button>
-        </div>
-        <div className="mt-4 text-center text-sm">
-            Don't have an account?{" "}
-            <Button variant="link" className="p-0 h-auto" onClick={onShowSignUp}>
-                Sign up
-            </Button>
         </div>
     </>
   );
