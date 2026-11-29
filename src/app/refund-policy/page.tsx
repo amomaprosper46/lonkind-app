@@ -9,7 +9,6 @@ import {
   Megaphone,
   ShieldCheck,
   RefreshCw,
-  Sparkles,
   Lock,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,7 +31,7 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.1';
+const POLICY_VERSION = 'v3.2';
 const LAST_UPDATED = 'November 28, 2026';
 
 export default function RefundPolicyPage() {
@@ -55,7 +54,6 @@ export default function RefundPolicyPage() {
       </header>
 
       <main className="flex-1 container max-w-4xl mx-auto px-4 py-10 sm:py-14 space-y-8">
-        {/* Hero */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge
@@ -74,43 +72,15 @@ export default function RefundPolicyPage() {
             Virtual Coins, Gifts, Ads &amp; Refund Policy
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-3xl">
-            This policy governs Virtual Coin purchases, the 20% first-time purchase bonus, virtual
-            gifts, creator payout withdrawals, and direct Sponsored Ad payments on{' '}
+            This policy governs Virtual Coin purchases, promotional bonuses, virtual gifts, creator
+            payouts, and Sponsored Ad payments on{' '}
             <strong className="text-foreground">lonkind.com</strong>, owned and operated globally
             by <strong className="text-foreground">Lonkind Technologies</strong> (registered under
             the Corporate Affairs Commission — CAC, Nigeria). All financial features strictly
-            require an <strong className="text-foreground">18+</strong> verified account.
+            require a verified <strong className="text-foreground">18+</strong> account.
           </p>
         </section>
 
-        {/* Policy Version & Recent Updates */}
-        <Card className="rounded-2xl border-primary/25 bg-primary/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-extrabold flex items-center gap-2 text-primary">
-              <Sparkles className="h-4 w-4" />
-              Policy Version &amp; Recent Updates ({POLICY_VERSION} — {LAST_UPDATED})
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs sm:text-sm text-muted-foreground">
-            <ul className="list-disc pl-5 space-y-1">
-              <li>
-                Aligned corporate operator disclosures under{' '}
-                <strong className="text-foreground">Lonkind Technologies</strong> (CAC, Nigeria).
-              </li>
-              <li>
-                Documented <strong className="text-foreground">Flutterwave PCI-DSS Level 1</strong>{' '}
-                payment security and strict confidentiality of corporate settlement banking details.
-              </li>
-              <li>
-                Standardized <strong className="text-foreground">5–10 business day</strong> refund
-                timelines via Flutterwave and <strong className="text-foreground">18+ / verified @gmail.com</strong>{' '}
-                payout eligibility rules.
-              </li>
-            </ul>
-          </CardContent>
-        </Card>
-
-        {/* Payment Processing & Security (No Commercial Bank Names Exposed) */}
         <Card className="rounded-2xl border-emerald-500/35 bg-emerald-500/5">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
@@ -123,29 +93,27 @@ export default function RefundPolicyPage() {
               <strong className="text-foreground">Authorized Payment Processor:</strong>{' '}
               <strong className="text-foreground">Flutterwave</strong> is our licensed third-party
               payment gateway handling global card payments (Visa, Mastercard, Verve), bank
-              transfers, USSD, and mobile money, as well as creator payout disbursements on behalf
-              of <strong className="text-foreground">Lonkind Technologies</strong>.
+              transfers, USSD, mobile money, and creator payout disbursements on behalf of{' '}
+              <strong className="text-foreground">Lonkind Technologies</strong>.
             </p>
             <p>
               <strong className="text-foreground">Zero Bank &amp; Card Detail Exposure:</strong>{' '}
               Lonkind Technologies never collects, views, or stores raw card numbers, CVVs, or bank
               login credentials—all payment processing is encrypted under{' '}
               <strong className="text-foreground">PCI-DSS Level 1</strong> standards via
-              Flutterwave, and settlement banking details remain confidential for security.
+              Flutterwave, and corporate settlement banking details remain confidential.
             </p>
             <p>
               <strong className="text-foreground">Supported Currencies &amp; Settlement Rules:</strong>{' '}
-              Supported currencies include{' '}
-              <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
-              Creator payouts require 18+ verification, a verified{' '}
-              <code className="text-xs">@gmail.com</code> account, and at least 1,000 Diamonds
-              ($15 USD equivalent), settled within 24–26 hours. Approved refunds processed via
-              Flutterwave settle within <strong className="text-foreground">5–10 business days</strong>.
+              We support <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
+              Creator payouts require account verification (18+, verified email, and verified phone)
+              and meeting the minimum payout threshold (1,000 Diamonds / $15 USD equivalent).
+              Approved refunds processed via Flutterwave settle within{' '}
+              <strong className="text-foreground">5–10 business days</strong>.
             </p>
           </CardContent>
         </Card>
 
-        {/* Core Policy Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="rounded-2xl border-border/70">
             <CardHeader className="pb-2">
@@ -158,7 +126,7 @@ export default function RefundPolicyPage() {
               <p>
                 Virtual Coins are digital entertainment items delivered immediately upon payment
                 confirmation. Completed Coin purchases are non-refundable except for verified
-                duplicate charges, unauthorized billing, or confirmed technical non-delivery.
+                duplicate charges, unauthorized billing, or confirmed non-delivery.
               </p>
             </CardContent>
           </Card>
@@ -174,8 +142,7 @@ export default function RefundPolicyPage() {
               <p>
                 Eligible first-time buyers receive a one-time +20% promotional Coin bonus. Bonus
                 Coins are strictly <strong className="text-foreground">non-cashable</strong>;
-                duplicate-account or <code className="text-xs">+</code>-alias bonus abuse results
-                in account suspension and forfeiture.
+                duplicate-account abuse results in forfeiture and account suspension.
               </p>
             </CardContent>
           </Card>
@@ -189,9 +156,9 @@ export default function RefundPolicyPage() {
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground leading-relaxed">
               <p>
-                Verified 18+ creators may withdraw genuine gift Diamonds once reaching 1,000
-                Diamonds ($15 USD equivalent). Ad spend and promotional Coin refunds are strictly
-                isolated from creator withdrawable payout balances.
+                Verified 18+ creators may withdraw genuine gift earnings once reaching the minimum
+                threshold. Promotional credits and ad spend are kept separate from withdrawable
+                creator balances.
               </p>
             </CardContent>
           </Card>
@@ -200,23 +167,22 @@ export default function RefundPolicyPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base font-extrabold flex items-center gap-2">
                 <Megaphone className="h-5 w-5 text-sky-500" />
-                4. Sponsored Ads &amp; Ad Refunds
+                4. Sponsored Ads &amp; Refunds
               </CardTitle>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
               <p>
-                All user-submitted promotions require pre-publication approval by Lonkind
-                Technologies. If rejected during moderation:
+                User-submitted promotions are reviewed before publication. If a promotion is not
+                approved:
               </p>
               <ul className="list-disc pl-5 space-y-1">
                 <li>
-                  <strong className="text-foreground">Coin-Paid Ads:</strong> 100% of spent Coins
-                  are refunded atomically to your non-cashable promotional Coin balance.
+                  <strong className="text-foreground">Coin-Paid Promotions:</strong> 100% of spent
+                  Coins are returned to your promotional Coin balance.
                 </li>
                 <li>
-                  <strong className="text-foreground">Direct Flutterwave Ad Payments:</strong>{' '}
-                  Eligible card payments trigger an automated Flutterwave refund; channels
-                  requiring manual settlement are refunded by our billing team—settling within{' '}
+                  <strong className="text-foreground">Direct Payments:</strong> Full refunds are
+                  issued back to your original payment method via Flutterwave within{' '}
                   <strong className="text-foreground">5–10 business days</strong>.
                 </li>
               </ul>

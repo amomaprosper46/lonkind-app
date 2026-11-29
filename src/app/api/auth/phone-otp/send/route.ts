@@ -81,10 +81,17 @@ export async function POST(req: NextRequest) {
 
   if (!result.success) {
     return NextResponse.json(
-      { error: result.error, failoverTrace: result.failoverTrace },
+      { error: result.error },
       { status: result.status }
     );
   }
 
-  return NextResponse.json(result);
+  // Strip internal failover traces & gateway vendor labels from public client response (OpSec)
+  return NextResponse.json({
+    success: true,
+    mode: result.mode,
+    providerUsed: result.providerUsed,
+    phoneE164: result.phoneE164,
+    expiresAtIso: result.expiresAtIso,
+  });
 }

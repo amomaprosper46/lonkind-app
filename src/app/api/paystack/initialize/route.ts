@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   try {
     if (!PAYSTACK_SECRET_KEY || PAYSTACK_SECRET_KEY.includes('xxxxxxx')) {
       return NextResponse.json(
-        { error: 'Payment initialization engine currently offline. Key missing.' },
+        { error: 'Payment service is temporarily unavailable. Please try again shortly.' },
         { status: 503 }
       );
     }

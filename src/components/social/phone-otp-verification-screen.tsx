@@ -137,7 +137,7 @@ export function PhoneOtpVerificationScreen({
           );
           firebaseConfirmRef.current = confirmation;
           setActiveProvider('firebase');
-          setActiveProviderLabel(data.providerLabel || 'Firebase Phone Auth');
+          setActiveProviderLabel('SMS Delivery');
           setTriedProviders((prev) => (prev.includes('firebase') ? prev : [...prev, 'firebase']));
           setStep('enter_code');
           setCooldown(45);
@@ -147,7 +147,7 @@ export function PhoneOtpVerificationScreen({
           });
           return;
         } catch (fbErr: any) {
-          // Silent automatic failover from Firebase Phone Auth -> SendChamp -> Backup SMS
+          // Silent automatic failover to secondary SMS gateway
           firebaseConfirmRef.current = null;
           const nextSkip: ProviderId[] = Array.from(
             new Set([...(options?.skipProviders || []), 'firebase'])
@@ -156,24 +156,24 @@ export function PhoneOtpVerificationScreen({
             skipProviders: nextSkip,
             failedClientProvider: {
               id: 'firebase',
-              error: fbErr?.code || fbErr?.message || 'Firebase Phone Auth failed',
+              error: fbErr?.code || fbErr?.message || 'Client OTP delivery failed',
             },
           });
           return;
         }
       }
 
-      // Server-delivered SMS (SendChamp or Backup Termii/Twilio)
+      // Server-delivered SMS
       firebaseConfirmRef.current = null;
       const used = (data.providerUsed as ProviderId) || 'sendchamp';
       setActiveProvider(used);
-      setActiveProviderLabel(data.providerLabel || 'SMS Gateway');
+      setActiveProviderLabel('SMS Delivery');
       setTriedProviders((prev) => (prev.includes(used) ? prev : [...prev, used]));
       setStep('enter_code');
       setCooldown(45);
       toast({
         title: options?.isBackupRetry
-          ? '🔄 Code Resent via Backup Provider!'
+          ? '🔄 New Verification Code Sent!'
           : '📱 SMS Code Sent!',
         description: `Enter the 6-digit code sent to ${data.phoneE164 || e164}.`,
       });
@@ -306,8 +306,8 @@ export function PhoneOtpVerificationScreen({
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-[11px] text-muted-foreground flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
             <span>
-              Protected by Lonkind’s 3-provider automatic SMS failover router for reliable global
-              delivery.
+              Your phone number is kept private and used only to secure your account and protect
+              payouts.
             </span>
           </div>
 
@@ -373,8 +373,8 @@ export function PhoneOtpVerificationScreen({
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
               {cooldown > 0
-                ? `Resend via Backup Provider (${cooldown}s)`
-                : 'Resend via Backup Provider'}
+                ? `Resend Verification Code (${cooldown}s)`
+                : 'Resend Verification Code'}
             </Button>
 
             <Button

@@ -12,7 +12,6 @@ import {
   Cookie,
   Trash2,
   Mail,
-  Sparkles,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +20,7 @@ import { PublicFooter } from '@/components/social/public-footer';
 export const metadata: Metadata = {
   title: 'Privacy Policy — Lonkind Technologies',
   description:
-    'Official Privacy Policy for Lonkind (lonkind.com), owned and operated globally by Lonkind Technologies (CAC, Nigeria): 18+ data protection, @gmail.com auth, Google Firebase security & encrypted daily backups, Flutterwave PCI-DSS Level 1 privacy, and GDPR/CCPA rights.',
+    'Official Privacy Policy for Lonkind (lonkind.com), owned and operated globally by Lonkind Technologies (CAC, Nigeria): data collection, security practices, payment privacy, and global user rights (GDPR / CCPA).',
   alternates: { canonical: '/privacy' },
   openGraph: {
     title: 'Privacy Policy — Lonkind Technologies',
@@ -40,7 +39,7 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.1';
+const POLICY_VERSION = 'v3.2';
 const LAST_UPDATED = 'November 28, 2026';
 
 export default function PrivacyPolicyContent() {
@@ -63,7 +62,6 @@ export default function PrivacyPolicyContent() {
       </header>
 
       <main className="flex-1 container max-w-4xl mx-auto px-4 py-10 sm:py-14 space-y-8">
-        {/* Hero */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge
@@ -86,46 +84,11 @@ export default function PrivacyPolicyContent() {
             globally by <strong className="text-foreground">Lonkind Technologies</strong>, a
             company duly registered under the{' '}
             <strong className="text-foreground">Corporate Affairs Commission (CAC) of Nigeria</strong>.
-            This Privacy Policy explains how Lonkind Technologies collects, safeguards, and manages
-            your personal data worldwide.
+            This Privacy Policy explains what personal data we collect, why we collect it, how we
+            protect it, and what privacy rights you have worldwide.
           </p>
         </section>
 
-        {/* Policy Version & Recent Updates */}
-        <Card className="rounded-2xl border-primary/25 bg-primary/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-extrabold flex items-center gap-2 text-primary">
-              <Sparkles className="h-4 w-4" />
-              Policy Version &amp; Recent Updates ({POLICY_VERSION} — {LAST_UPDATED})
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs sm:text-sm text-muted-foreground">
-            <ul className="list-disc pl-5 space-y-1">
-              <li>
-                Updated data controller identity to{' '}
-                <strong className="text-foreground">Lonkind Technologies</strong> (CAC, Nigeria)
-                operating globally at lonkind.com.
-              </li>
-              <li>
-                Documented <strong className="text-foreground">18+ Date of Birth</strong>{' '}
-                verification and <strong className="text-foreground">Real-Name + @gmail.com</strong>{' '}
-                (anti-disposable &amp; anti-<code className="text-xs">+</code>-alias) account
-                integrity checks.
-              </li>
-              <li>
-                Disclosed <strong className="text-foreground">Google Firebase</strong> cloud
-                security (Authentication, Cloud Firestore, Cloud Storage, App Check, and encrypted
-                daily backups with 14-day rolling retention).
-              </li>
-              <li>
-                Confirmed <strong className="text-foreground">Flutterwave PCI-DSS Level 1</strong>{' '}
-                payment privacy with strict Zero Card &amp; Bank Credential Storage.
-              </li>
-            </ul>
-          </CardContent>
-        </Card>
-
-        {/* Section 1: Data We Collect */}
         <Card className="rounded-2xl border-border/70">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
@@ -136,129 +99,113 @@ export default function PrivacyPolicyContent() {
           <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
-                <strong className="text-foreground">Account &amp; Identity Data:</strong> Real full
-                name, verified <code className="text-xs bg-muted px-1 rounded">@gmail.com</code>{' '}
-                address (or verified phone number), Date of Birth (to confirm 18+ eligibility),
-                handle, avatar, and bio.
+                <strong className="text-foreground">Account &amp; Verification Information:</strong>{' '}
+                Your full name, verified <code className="text-xs bg-muted px-1 rounded">@gmail.com</code>{' '}
+                address, verified phone number, Date of Birth (to confirm 18+ eligibility), username,
+                profile photo, and optional bio.
               </li>
               <li>
-                <strong className="text-foreground">Content &amp; Live Stream Activity:</strong>{' '}
-                Posts, comments, uploaded media, live broadcasts, live chat messages, virtual gifts,
-                and user-submitted Sponsored Ad creatives.
+                <strong className="text-foreground">Content &amp; Activity:</strong> Posts,
+                comments, uploaded media, live broadcasts, live chat messages, virtual gifts, and
+                sponsored promotion submissions.
               </li>
               <li>
-                <strong className="text-foreground">Transaction Ledger Metadata:</strong>{' '}
-                Non-sensitive transaction references, currency, Virtual Coin/Diamond balances, and
-                creator payout routing details supplied by creators for payout settlement.
+                <strong className="text-foreground">Transaction &amp; Payout Records:</strong>{' '}
+                Non-sensitive purchase references, currency, Virtual Coin and creator earning
+                balances, and payout destination details you submit to receive creator earnings.
               </li>
               <li>
-                <strong className="text-foreground">Security &amp; Anti-Fraud Signals:</strong> IP
-                addresses, user-agent headers, rate-limit counters, and anonymous ad viewability
-                signals used solely to stop bots, credential stuffing, and invalid ad impressions.
+                <strong className="text-foreground">Safety &amp; Anti-Fraud Data:</strong> Basic
+                technical and network signals used to keep accounts secure, prevent spam, and verify
+                genuine ad engagement.
               </li>
             </ul>
           </CardContent>
         </Card>
 
-        {/* Section 2: Google Firebase Security & Encrypted Daily Backups */}
         <Card className="rounded-2xl border-border/70">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Lock className="h-5 w-5 text-emerald-500" />
-              2. Data Security &amp; Google Firebase Infrastructure
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
-            <p>
-              Lonkind Technologies uses <strong className="text-foreground">Google Firebase</strong>{' '}
-              to safeguard user accounts, media, and transaction ledgers globally:
-            </p>
-            <ul className="list-disc pl-5 space-y-1.5">
-              <li>
-                <strong className="text-foreground">Firebase Authentication:</strong> Protects
-                account credentials, Gmail verification links, and session tokens.
-              </li>
-              <li>
-                <strong className="text-foreground">Cloud Firestore &amp; Cloud Storage:</strong>{' '}
-                Enforces strict server-side Security Rules preventing unauthorized client writes to
-                wallets, roles, or private files.
-              </li>
-              <li>
-                <strong className="text-foreground">Firebase App Check:</strong> Verifies genuine
-                app requests to protect platform APIs from automated abuse.
-              </li>
-              <li>
-                <strong className="text-foreground">Encrypted Daily Backups &amp; Audit Logs:</strong>{' '}
-                Automated daily compressed backups are stored in private, non-public cloud storage
-                with a rolling 14-day retention schedule, alongside immutable security audit logs.
-              </li>
-            </ul>
-          </CardContent>
-        </Card>
-
-        {/* Section 3: Payment Privacy */}
-        <Card className="rounded-2xl border-emerald-500/35 bg-emerald-500/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
-              <CreditCard className="h-5 w-5 text-emerald-500" />
-              3. Payment Processing Privacy (Flutterwave PCI-DSS Level 1)
+              2. How We Protect &amp; Store Your Data
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
             <p>
-              Payments and creator payout disbursements are handled by our authorized third-party
-              payment gateway, <strong className="text-foreground">Flutterwave</strong>.
+              Lonkind Technologies hosts platform services on trusted cloud infrastructure
+              (including <strong className="text-foreground">Google Firebase</strong> and Google
+              Cloud) using encryption in transit and at rest, strict access controls, automated
+              disaster-recovery safeguards, and ongoing anti-abuse protections designed to keep user
+              accounts and transaction records safe.
             </p>
             <p>
-              <strong className="text-foreground">Zero Bank &amp; Card Detail Exposure:</strong>{' '}
-              Lonkind Technologies never collects, views, or stores raw card numbers, CVVs, or bank
-              login credentials. All payment processing is encrypted under{' '}
-              <strong className="text-foreground">PCI-DSS Level 1</strong> standards via
-              Flutterwave, and corporate settlement banking details remain strictly confidential.
+              We do <strong className="text-foreground">not</strong> sell your personal data to
+              third-party data brokers. We share data only with essential service providers (such as
+              cloud hosting, SMS verification, and payment processing) under strict confidentiality
+              obligations, or when required by applicable law.
             </p>
           </CardContent>
         </Card>
 
-        {/* Section 4: Cookies & Responsible Ads */}
+        <Card className="rounded-2xl border-emerald-500/35 bg-emerald-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+              <CreditCard className="h-5 w-5 text-emerald-500" />
+              3. Payment Processing Privacy
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
+            <p>
+              Payments and creator payout disbursements are processed by our authorized third-party
+              payment gateway, <strong className="text-foreground">Flutterwave</strong>.
+            </p>
+            <p>
+              <strong className="text-foreground">Zero Card Storage Guarantee:</strong> Lonkind
+              Technologies never collects, views, or stores raw card numbers, CVVs, or bank login
+              credentials. Payment credentials are encrypted and handled directly by Flutterwave
+              under <strong className="text-foreground">PCI-DSS Level 1</strong> standards.
+            </p>
+          </CardContent>
+        </Card>
+
         <Card className="rounded-2xl border-border/70">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Cookie className="h-5 w-5 text-amber-500" />
-              4. Cookies, Local Preferences &amp; Responsible Ads
+              4. Cookies &amp; Preferences
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground leading-relaxed">
             <p>
-              We use essential session cookies and browser local storage to maintain sign-in state,
-              honor Dark/Light theme and Data Saver Mode settings, and prevent duplicate Sponsored
-              Ad impressions. Lonkind Technologies does <strong className="text-foreground">not</strong>{' '}
-              sell personal data to third-party data brokers.
+              We use essential cookies and local device storage to keep you signed in, remember your
+              theme and Data Saver settings, and support fair ad delivery. You can manage browser
+              cookies and app privacy settings at any time.
             </p>
           </CardContent>
         </Card>
 
-        {/* Section 5: 18+ Global Policy & International Privacy Rights */}
         <Card className="rounded-2xl border-border/70">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Globe className="h-5 w-5 text-primary" />
-              5. Strict 18+ Policy &amp; Global Privacy Rights (GDPR / CCPA)
+              5. 18+ Policy &amp; Global Privacy Rights (GDPR / CCPA)
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
             <p>
               Lonkind is strictly an <strong className="text-foreground">18+ global platform</strong>.
-              We do not knowingly collect data from anyone under 18. Report any underage account to{' '}
+              We do not knowingly collect data from anyone under 18. If you believe an underage
+              account exists, please email{' '}
               <a href="mailto:privacy@lonkind.com" className="text-primary underline font-semibold">
                 privacy@lonkind.com
               </a>{' '}
-              for immediate removal.
+              for prompt removal.
             </p>
             <p>
-              Users worldwide (including under <strong className="text-foreground">GDPR</strong> and{' '}
-              <strong className="text-foreground">CCPA/CPRA</strong>) may request access,
-              correction, export, or permanent deletion of their personal data via Settings or by
-              emailing{' '}
+              Users worldwide—including under <strong className="text-foreground">GDPR</strong> and{' '}
+              <strong className="text-foreground">CCPA/CPRA</strong>—have the right to request
+              access, correction, export, or permanent deletion of their personal data via Settings
+              or by emailing{' '}
               <a href="mailto:privacy@lonkind.com" className="text-primary underline font-semibold">
                 privacy@lonkind.com
               </a>
@@ -266,25 +213,23 @@ export default function PrivacyPolicyContent() {
             </p>
             <p className="text-xs flex items-center gap-1.5">
               <Trash2 className="h-3.5 w-3.5 text-rose-500 shrink-0" />
-              Account deletion requests are completed within 30 days, subject only to mandatory
-              anti-fraud and financial ledger retention required by law.
+              Account deletion requests are completed within 30 days, subject only to financial and
+              legal record-keeping obligations required by law.
             </p>
           </CardContent>
         </Card>
 
-        {/* Section 6: Corporate Privacy Contact */}
         <Card className="rounded-2xl border-border/70">
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Mail className="h-5 w-5 text-primary" />
-              6. Data Controller &amp; Privacy Contact
+              6. Data Controller &amp; Contact
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-1">
             <p className="font-bold text-foreground">
               Lonkind Technologies (Registered with CAC, Nigeria)
             </p>
-            <p>Founder &amp; Lead Developer: <strong className="text-foreground">Prosper Amoma</strong></p>
             <p>
               Privacy:{' '}
               <a href="mailto:privacy@lonkind.com" className="text-primary underline font-semibold">
