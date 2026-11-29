@@ -30,14 +30,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { auth } from '@/lib/firebase';
+import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import {
   AD_CURRENCY_RATES_FROM_NGN,
+  AD_INTEREST_CATEGORIES,
   getPromoPackagePrice,
   PROMO_PACKAGE_LIST,
   PROMO_PACKAGES,
   type AdCampaign,
+  type AdInterestCategory,
   type PromoPackageId,
 } from '@/lib/ads-schema';
 import { SponsoredAdCard } from './sponsored-ad-card';
@@ -77,7 +79,16 @@ export function PromoteDialog({
   const [ctaLabel, setCtaLabel] = useState(
     target?.targetType === 'live' ? 'Join Live' : 'View Post'
   );
+  const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
   const [isLaunching, setIsLaunching] = useState(false);
+
+  const toggleInterest = (category: AdInterestCategory) => {
+    setInterestCategories((prev) => {
+      if (prev.includes(category)) return prev.filter((c) => c !== category);
+      if (prev.length >= 3) return prev;
+      return [...prev, category];
+    });
+  };
   const [insufficientError, setInsufficientError] = useState<{
     required: number;
     current: number;
@@ -87,6 +98,7 @@ export function PromoteDialog({
     if (open && target) {
       setHeadline(target.title || (target.targetType === 'live' ? 'Join my Live Broadcast!' : 'Check out my post'));
       setCtaLabel(target.targetType === 'live' ? 'Join Live' : 'View Post');
+      setInterestCategories([]);
       setInsufficientError(null);
     }
   }, [open, target]);
@@ -104,6 +116,7 @@ export function PromoteDialog({
     kind: 'user_promote',
     status: 'active',
     targetAudience: '18+',
+    interestCategories,
     publisherUid: target.publisherUid,
     publisherName: target.publisherName,
     publisherHandle: target.publisherHandle,
@@ -150,6 +163,8 @@ export function PromoteDialog({
         return;
       }
 
+      const appCheckHeaders = await getAppCheckHeaders();
+
       if (paymentMethod === 'flutterwave') {
         const safeCurrency = currency && /^[A-Z]{3}$/.test(currency) ? currency : 'USD';
         const res = await fetch('/api/ads/flutterwave/initialize', {
@@ -157,6 +172,7 @@ export function PromoteDialog({
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
+            ...appCheckHeaders,
           },
           body: JSON.stringify({
             packageId: selectedPkg.id,
@@ -170,6 +186,7 @@ export function PromoteDialog({
             mediaUrl: target.mediaUrl || '',
             mediaType: target.mediaType || 'image',
             ctaLabel,
+            interestCategories,
           }),
         });
 
@@ -191,6 +208,7 @@ export function PromoteDialog({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...appCheckHeaders,
         },
         body: JSON.stringify({
           packageId: selectedPkg.id,
@@ -201,6 +219,7 @@ export function PromoteDialog({
           mediaUrl: target.mediaUrl || '',
           mediaType: target.mediaType || 'image',
           ctaLabel,
+          interestCategories,
         }),
       });
 
@@ -242,9 +261,12 @@ export function PromoteDialog({
             <Megaphone className="h-5 w-5 text-amber-500" />
             Promote {target.targetType === 'live' ? 'Live Stream' : 'Post'}
           </DialogTitle>
-          <DialogDescription className="text-xs">
-            Reach more viewers across Lonkind using Coins or direct Flutterwave payment (Card, Bank
-            Transfer, USSD, Mobile Money). Ad payments are strictly isolated from creator gift wallets.
+          <DialogDescription className="text-xs leading-relaxed">
+            Promotions boost reach to real, interested Lonkind users for genuine{' '}
+            <strong className="text-foreground">
+              Views, Likes, Live Stream Visitors, and External Link Clicks
+            </strong>{' '}
+            — never guaranteed or paid followers. Pay with Coins or direct Flutterwave checkout.
           </DialogDescription>
         </DialogHeader>
 
@@ -365,6 +387,9 @@ export function PromoteDialog({
                     <p className="text-[11px] text-muted-foreground">
                       {pkg.durationLabel} • {pkg.targetImpressions.toLocaleString()} views
                     </p>
+                    <p className="text-[10px] text-muted-foreground/85 leading-snug">
+                      {pkg.tagline}
+                    </p>
                   </button>
                 );
               })}
@@ -395,11 +420,43 @@ export function PromoteDialog({
             </div>
           </div>
 
+          {/* Optional Interest / Category Tags for Genuine Topic Matching */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                2. Audience Interests (Optional — up to 3)
+              </Label>
+              <span className="text-[10px] text-muted-foreground">
+                Matches users who enjoy these topics
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {AD_INTEREST_CATEGORIES.map((category) => {
+                const selected = interestCategories.includes(category);
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => toggleInterest(category)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors',
+                      selected
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                        : 'bg-secondary/50 text-muted-foreground border-border/70 hover:text-foreground hover:border-indigo-500/40'
+                    )}
+                  >
+                    {category}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Live Sponsored Preview */}
           <div className="space-y-1.5">
             <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-              2. Sponsored Card Preview
+              3. Sponsored Card Preview (Views, Likes &amp; Link Clicks Only)
             </Label>
             <SponsoredAdCard campaign={previewCampaign} variant="feed" isPreview />
           </div>

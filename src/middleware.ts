@@ -64,7 +64,7 @@ export function middleware(req: NextRequest) {
         );
         preflight.headers.set(
           'Access-Control-Allow-Headers',
-          'Authorization, Content-Type, X-Requested-With'
+          'Authorization, Content-Type, X-Requested-With, X-Firebase-AppCheck'
         );
         preflight.headers.set('Vary', 'Origin');
       }

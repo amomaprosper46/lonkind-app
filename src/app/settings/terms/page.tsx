@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     'Official Lonkind (lonkind.com) Terms of Service governing user accounts, live-streaming guidelines, Creator Wallet virtual currency, and community standards.',
 };
 
-const LAST_UPDATED = 'November 22, 2026';
+const LAST_UPDATED = 'November 29, 2026';
 
 export default function SettingsTermsOfServicePage() {
   return (
@@ -51,8 +51,8 @@ export default function SettingsTermsOfServicePage() {
               1. Eligibility &amp; Account Responsibility
             </h2>
             <ul className="list-disc pl-5 space-y-2">
-              <li>You must be at least 13 years old (or the minimum legal age in your region) to use Lonkind, and at least <strong className="text-foreground">18 years old</strong> to host monetized live streams, purchase Coins, or withdraw Creator Diamonds.</li>
-              <li>You are responsible for safeguarding your login credentials and keeping your Two-Factor Authentication (2FA) and email up to date.</li>
+              <li>You must be at least <strong className="text-foreground">18 years old</strong> with a verified Date of Birth, real first and last name, verified <code className="text-xs bg-muted px-1 py-0.5 rounded">@gmail.com</code> email, and unique verified phone number to use Lonkind, host live streams, purchase Coins, run Promotions, or withdraw Creator earnings.</li>
+              <li>You are responsible for safeguarding your login credentials and keeping your security settings up to date.</li>
               <li>Impersonating another person, brand, or official Lonkind staff member is strictly prohibited.</li>
             </ul>
           </section>
@@ -72,7 +72,16 @@ export default function SettingsTermsOfServicePage() {
               <li>Engage in hate speech, bullying, doxxing, harassment, or targeted abuse against any individual or group.</li>
               <li>Broadcast copyrighted movies, television, music, or sports events without holding proper rights or licenses.</li>
               <li>Run deceptive giveaways, financial scams, phishing links, or automated spam bots.</li>
+              <li>Buy or sell followers, likes, or views, use third-party SMM panels, or connect unauthorized bots, scrapers, or third-party automation tools to Lonkind.</li>
             </ul>
+            <p>
+              <strong className="text-foreground">Anti-Manipulation &amp; Third-Party Prohibition:</strong>{' '}
+              Lonkind Technologies never sells followers or artificial engagement. Official Lonkind
+              Promotions only boost interest-based reach for genuine Views, Likes, Live Stream
+              Visitors, and External Link Clicks. Accounts caught buying followers from third-party
+              sites or using unauthorized automation face automatic throttling and{' '}
+              <strong className="text-foreground">permanent account suspension</strong>.
+            </p>
             <p>
               Our moderation team reserves the right to terminate live broadcasts immediately, remove offending posts,
               and suspend or permanently ban accounts that violate these guidelines.

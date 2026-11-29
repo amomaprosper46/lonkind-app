@@ -8,6 +8,7 @@ import {
   Wallet,
   Megaphone,
   ShieldCheck,
+  ShieldAlert,
   RefreshCw,
   Lock,
 } from 'lucide-react';
@@ -31,8 +32,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.2';
-const LAST_UPDATED = 'November 28, 2026';
+const POLICY_VERSION = 'v3.3';
+const LAST_UPDATED = 'November 29, 2026';
 
 export default function RefundPolicyPage() {
   return (
@@ -172,8 +173,12 @@ export default function RefundPolicyPage() {
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
               <p>
-                User-submitted promotions are reviewed before publication. If a promotion is not
-                approved:
+                Official Lonkind promotions boost genuine interest-based reach for{' '}
+                <strong className="text-foreground">
+                  Views, Likes, Live Stream Visitors, and External Link Clicks
+                </strong>{' '}
+                — never guaranteed or paid followers. User-submitted promotions are reviewed before
+                publication. If a promotion is not approved:
               </p>
               <ul className="list-disc pl-5 space-y-1">
                 <li>
@@ -189,6 +194,33 @@ export default function RefundPolicyPage() {
             </CardContent>
           </Card>
         </div>
+
+        <Card className="rounded-2xl border-rose-500/35 bg-rose-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-rose-500" />
+              5. Anti-Manipulation &amp; Third-Party Prohibition
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground space-y-2.5 leading-relaxed">
+            <p>
+              <strong className="text-foreground">Zero Follower-Selling Guarantee:</strong> Lonkind
+              Technologies <strong className="text-foreground">never</strong> sells followers,
+              likes, or artificial engagement. Any third-party website, SMM panel, bot service, or
+              unauthorized app claiming to sell Lonkind followers or automate engagement is strictly
+              prohibited and unaffiliated with Lonkind Technologies.
+            </p>
+            <p>
+              <strong className="text-foreground">Permanent Suspension &amp; No Refunds for Abuse:</strong>{' '}
+              Accounts caught buying followers from third-party sites, using unauthorized
+              automation, or generating abnormal follow-spike behavior face{' '}
+              <strong className="text-foreground">permanent account suspension</strong>. Lonkind
+              Technologies is not responsible for payments made to unauthorized third-party sites,
+              and promotional credits or balances forfeited due to manipulation or policy violations
+              are strictly non-refundable.
+            </p>
+          </CardContent>
+        </Card>
 
         <Card className="rounded-2xl border-primary/25 bg-primary/5">
           <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

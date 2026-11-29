@@ -28,7 +28,7 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 24,
     durationLabel: '24 Hours',
     targetImpressions: 1000,
-    tagline: 'Great for quick feed visibility',
+    tagline: 'Interest-based reach for genuine views, likes & link clicks',
   },
   growth: {
     id: 'growth',
@@ -39,7 +39,7 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 72,
     durationLabel: '3 Days',
     targetImpressions: 4000,
-    tagline: 'Balanced reach across Feed & Live',
+    tagline: 'Balanced reach for genuine views, likes, live visitors & link clicks',
     badge: 'Most Popular',
   },
   spotlight: {
@@ -51,10 +51,40 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 168,
     durationLabel: '7 Days',
     targetImpressions: 12000,
-    tagline: 'Maximum creator & brand discovery',
+    tagline: 'Maximum interest-based discovery across Feed & Live — never paid followers',
     badge: 'Best Value',
   },
 };
+
+export const AD_INTEREST_CATEGORIES = [
+  'Music',
+  'Gaming',
+  'Comedy',
+  'Lifestyle',
+  'Tech',
+  'Business',
+  'Education',
+] as const;
+
+export type AdInterestCategory = (typeof AD_INTEREST_CATEGORIES)[number];
+
+const AD_INTEREST_LOOKUP = new Map<string, AdInterestCategory>(
+  AD_INTEREST_CATEGORIES.map((cat) => [cat.toLowerCase(), cat])
+);
+
+export function sanitizeAdInterestCategories(raw: unknown): AdInterestCategory[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AdInterestCategory[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const match = AD_INTEREST_LOOKUP.get(item.trim().toLowerCase());
+    if (match && !out.includes(match)) {
+      out.push(match);
+    }
+    if (out.length >= 5) break;
+  }
+  return out;
+}
 
 export const AD_CURRENCY_RATES_FROM_NGN: Record<string, { symbol: string; multFromNgn: number }> = {
   NGN: { symbol: '₦', multFromNgn: 1 },
@@ -134,6 +164,7 @@ export const AD_REJECTION_REASONS = [
   'Misleading Claim',
   'Inappropriate Media',
   'Invalid Link',
+  'Follower-Selling / Unauthorized Automation',
   'Policy Violation',
 ] as const;
 
@@ -142,6 +173,7 @@ export interface AdCampaign {
   kind: AdCampaignKind;
   status: AdCampaignStatus;
   targetAudience: AdTargetAudience;
+  interestCategories?: AdInterestCategory[];
   publisherUid: string;
   publisherName: string;
   publisherHandle: string;

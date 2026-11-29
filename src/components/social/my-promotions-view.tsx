@@ -113,7 +113,8 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
           </p>
           <h1 className="text-xl font-black tracking-tight">My Promotions</h1>
           <p className="text-xs text-muted-foreground">
-            Boost your posts or live streams with Coins or Flutterwave Direct and track real IAB-validated views.
+            Boost reach to real, interested users for genuine Views, Likes, Live Stream Visitors,
+            and External Link Clicks — never paid or guaranteed followers.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -177,7 +178,7 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
         <EmptyState
           icon={<Megaphone className="h-6 w-6 text-amber-500" />}
           title="No Promotions Yet"
-          description="Promote your live stream or any of your posts to reach more viewers across Lonkind's global feed."
+          description="Promote your live stream or posts to reach real, interested users for genuine views, likes, live visitors, and link clicks — never paid followers."
           action={
             <Button
               type="button"

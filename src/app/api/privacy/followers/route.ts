@@ -8,6 +8,7 @@ import {
   type FollowerListItem,
   type PaginatedFollowersResponse,
 } from '@/lib/follows-schema';
+import { guardEngagementEndpoint } from '@/lib/anti-manipulation-guard';
 
 /**
  * Verify Firebase Bearer ID token and return the authenticated target user UID.
@@ -273,10 +274,9 @@ export async function GET(req: NextRequest) {
  * Bulk Approve All / Decline All, Silent Remove Follower, and Block/Unblock User.
  */
 export async function POST(req: NextRequest) {
-  const targetUid = await authenticateTargetUser(req);
-  if (!targetUid) {
-    return NextResponse.json({ error: 'Unauthorized: Valid authentication required.' }, { status: 401 });
-  }
+  const guard = await guardEngagementEndpoint(req, 'privacy/followers', 'follow');
+  if (!guard.ok) return guard.response;
+  const targetUid = guard.uid;
 
   try {
     const rawBody = await req.json().catch(() => null);

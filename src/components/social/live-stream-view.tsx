@@ -49,6 +49,7 @@ import GiftTakeoverEngine, { GiftTakeoverEvent } from './gifts/GiftTakeoverEngin
 import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
 import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
+import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
 
 const FREE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -402,6 +403,10 @@ export function playLonkindSoundEffect(type: 'applause' | 'cheer' | 'airhorn' | 
 }
 
 export default function LiveStreamView(props: LiveStreamViewProps) {
+  useEffect(() => {
+    // Ensure Lonkind AI voice replies stop immediately when entering any live stream
+    stopLonkindAiSpeech();
+  }, []);
   return <LiveStreamViewInner {...props} />;
 }
 

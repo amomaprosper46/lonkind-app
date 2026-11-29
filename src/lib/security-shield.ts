@@ -199,7 +199,9 @@ export type SecurityAuditAction =
   | 'webhook_signature_rejected'
   | 'database_backup_created'
   | 'database_backup_downloaded'
-  | 'sms_provider_failover';
+  | 'sms_provider_failover'
+  | 'abnormal_follow_spike'
+  | 'unauthorized_automation_blocked';
 
 /**
  * Appends an immutable entry to `security_audit_logs` (Admin SDK server-only).

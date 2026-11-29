@@ -12,6 +12,7 @@ import {
   Gavel,
   Mail,
   Lock,
+  ShieldAlert,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -39,8 +40,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.2';
-const LAST_UPDATED = 'November 28, 2026';
+const POLICY_VERSION = 'v3.3';
+const LAST_UPDATED = 'November 29, 2026';
 
 export default function TermsPage() {
   return (
@@ -149,21 +150,62 @@ export default function TermsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Megaphone className="h-5 w-5 text-sky-500" />
-              3. Sponsored Ads &amp; Content Standards
+              3. Sponsored Ads, Interest-Based Reach &amp; Content Standards
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
             <p>
               Lonkind displays clearly labeled sponsored announcements from{' '}
               <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@lonkind</code> as well as
-              creator and business promotions. All user-submitted promotions are reviewed by Lonkind
-              Technologies prior to publication and must comply with our age-appropriate targeting
-              standards (18+ / 21+), safe destination link rules, and community guidelines.
+              creator and business promotions. Official Lonkind Promotions boost reach to real,
+              interested users (including via optional topic categories such as Music, Gaming,
+              Comedy, Lifestyle, Tech, Business, and Education) for genuine{' '}
+              <strong className="text-foreground">
+                Views, Likes, Live Stream Visitors, and External Link Clicks
+              </strong>
+              —{' '}
+              <strong className="text-foreground">
+                never guaranteed or paid followers
+              </strong>
+              .
             </p>
             <p>
-              Lonkind applies industry-aligned viewability and anti-fraud verification standards to
-              protect advertisers from invalid traffic. Promotions that promote scams, adult
-              content, misleading financial claims, or unverified medical claims are prohibited.
+              All user-submitted promotions are reviewed by Lonkind Technologies prior to
+              publication and must comply with our age-appropriate targeting standards (18+ / 21+),
+              safe destination link rules, and community guidelines. Promotions that advertise
+              follower-selling, scams, adult content, misleading financial claims, or unverified
+              medical claims are strictly prohibited.
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-2xl border-rose-500/35 bg-rose-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-rose-500" />
+              4. Anti-Manipulation &amp; Third-Party Prohibition
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
+            <p>
+              <strong className="text-foreground">Zero Follower-Selling Policy:</strong> Lonkind
+              Technologies <strong className="text-foreground">NEVER</strong> sells followers,
+              likes, views, or artificial engagement of any kind. Genuine audience growth on Lonkind
+              comes strictly from authentic content, live broadcasts, and interest-based discovery.
+            </p>
+            <p>
+              <strong className="text-foreground">Prohibition on Third-Party Sites &amp; Automation:</strong>{' '}
+              Any third-party website, external SMM panel, bot network, scraper, or unauthorized
+              application not built by Lonkind Technologies is strictly prohibited from accessing
+              Lonkind services or selling, automating, or inflating followers, likes, comments, or
+              views on Lonkind.
+            </p>
+            <p>
+              <strong className="text-foreground">Enforcement &amp; Permanent Suspension:</strong>{' '}
+              Accounts exhibiting abnormal automated follow/unfollow spikes or caught purchasing
+              followers from third-party sites or using unauthorized automation tools are subject to
+              immediate throttling, forfeiture of promotional credits, and{' '}
+              <strong className="text-foreground">permanent account suspension</strong>.
             </p>
           </CardContent>
         </Card>
@@ -172,7 +214,7 @@ export default function TermsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Lock className="h-5 w-5 text-emerald-500" />
-              4. Payment Processing &amp; Security
+              5. Payment Processing &amp; Security
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
@@ -204,7 +246,7 @@ export default function TermsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-violet-500" />
-              5. Platform Security, Acceptable Use &amp; Intellectual Property
+              6. Platform Security, Acceptable Use &amp; Intellectual Property
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
@@ -227,7 +269,7 @@ export default function TermsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Gavel className="h-5 w-5 text-primary" />
-              6. Dispute Resolution &amp; Corporate Contact
+              7. Dispute Resolution &amp; Corporate Contact
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">

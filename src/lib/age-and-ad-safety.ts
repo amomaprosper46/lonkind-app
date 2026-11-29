@@ -75,6 +75,15 @@ const PROHIBITED_AD_RULES: { category: string; patterns: RegExp[] }[] = [
       /\b(miracle\s+cure|cures?\s+(cancer|hiv|aids|diabetes)|instant\s+weight\s+loss\s+pill|100%\s+guaranteed\s+cure)\b/i,
     ],
   },
+  {
+    category: 'follower-selling, fake engagement, or unauthorized third-party automation (Lonkind promotions only boost genuine interest-based reach)',
+    patterns: [
+      /\b(buy|sell|selling|purchase|cheap|instant|guaranteed|paid|real)\s+(\d+k?\s+)?(followers?|subs|subscribers|bot\s+likes?|fake\s+views?)\b/i,
+      /\bfollower\s+boost(er|s|ing)?\b/i,
+      /\b(smm\s*panel|auto[-\s]?follow(er|ers|ing)?|follow\s*bot|like\s*bot|view\s*bot|engagement\s*pod)\b/i,
+      /\bget\s+\d+[kKmM]?\+?\s+followers?\b/i,
+    ],
+  },
 ];
 
 export function validateAdContentSafety(

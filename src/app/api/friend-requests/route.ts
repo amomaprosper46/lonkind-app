@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import * as admin from 'firebase-admin';
+import { guardEngagementEndpoint } from '@/lib/anti-manipulation-guard';
 
 async function getVerifiedUid(request: Request): Promise<string | null> {
   const authHeader = request.headers.get('authorization');
@@ -40,11 +41,10 @@ export async function GET(request: Request) {
   return NextResponse.json({ friendRequests });
 }
 
-export async function POST(request: Request) {
-  const uid = await getVerifiedUid(request);
-  if (!uid) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+export async function POST(request: NextRequest) {
+  const guard = await guardEngagementEndpoint(request, 'friend-requests', 'follow');
+  if (!guard.ok) return guard.response;
+  const uid = guard.uid;
 
   const { targetUid } = await request.json();
   if (!targetUid || typeof targetUid !== 'string' || targetUid === uid) {

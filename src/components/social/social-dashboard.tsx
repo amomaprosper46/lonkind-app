@@ -26,6 +26,7 @@ import { STATUS } from 'react-joyride';
 
 const Joyride = dynamic<any>(() => import('react-joyride').then(mod => mod.Joyride as any), { ssr: false });
 import PersonalAiView from './personal-ai-view';
+import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
 import AICommandCenterView from './ai-command-center-view';
 import LeaderboardView from './leaderboard-view';
 import StoryGeneratorView from './story-generator-view';
@@ -1086,6 +1087,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     };
 
     const changeView = (view: View, groupId: string | null = null) => {
+        if (view !== 'personal-ai') {
+            stopLonkindAiSpeech();
+        }
         setCurrentView(view);
         setActiveGroupId(groupId);
         const url = new URL(window.location.href);
@@ -1220,7 +1224,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         <ArrowLeft className="h-5 w-5" />
                     </Button>
                     <span className="font-semibold text-base tracking-tight capitalize text-foreground">
-                        {currentView === 'ai-command-center' || currentView === 'personal-ai' || currentView === 'story-writer'
+                        {currentView === 'personal-ai'
+                            ? 'Lonkind AI'
+                            : currentView === 'ai-command-center' || currentView === 'story-writer'
                             ? 'AI Space'
                             : currentView.replace('-', ' ')}
                     </span>
@@ -1338,11 +1344,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
                     {/* Nav Actions */}
                     <div className="flex items-center gap-2">
-                        {/* Lonki AI Quick-Launch Button (visible on all screens) */}
+                        {/* Lonkind AI Quick-Launch Button (visible on all screens) */}
                         <Button
                             variant="ghost"
                             size="icon"
-                            title="Lonki AI"
+                            title="Lonkind AI"
                             onClick={() => changeView('personal-ai')}
                             className={`h-9 w-9 rounded-xl transition-all border ${
                                 currentView === 'personal-ai'
@@ -1497,6 +1503,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         badgeVariant="live"
                         onClick={() => { setSelectedLiveHostUid(null); changeView('live'); }} 
                     />
+                    <NavigationItem label="Lonkind AI" icon={BrainCircuit} active={currentView === 'personal-ai'} onClick={() => changeView('personal-ai')} />
                     <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onClick={() => changeView('profile')} />
 
                     <div className="pt-3 mt-3 border-t border-border/50 space-y-1.5">
@@ -1640,7 +1647,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 onDeletePost={handleDeletePost}
                             />
                         )}
-                        {currentView === 'personal-ai' && <PersonalAiView />}
+                        {currentView === 'personal-ai' && <PersonalAiView currentUser={currentUser as any} />}
                         {(currentView === 'ai-command-center' || currentView === 'story-writer') && (
                             <AICommandCenterView
                                 currentUser={currentUser}

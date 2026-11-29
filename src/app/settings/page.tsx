@@ -29,6 +29,7 @@ import {
   ChevronRight,
   LogOut,
   X,
+  BrainCircuit,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -187,6 +188,15 @@ export default function SettingsHomePage() {
         id: 'creator',
         title: '3. Creator Tools & Promotions',
         items: [
+          {
+            id: 'lonkind-ai',
+            title: 'Lonkind AI Assistant',
+            subtitle: 'Private saved AI chats & two-way voice conversation',
+            icon: <BrainCircuit className="h-4 w-4 text-indigo-500" />,
+            href: '/?view=personal-ai',
+            badge: 'Voice',
+            keywords: 'lonkind ai assistant voice chat history creator helper',
+          },
           {
             id: 'ads-promotions',
             title: 'Ads & Promotions Manager',

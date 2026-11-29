@@ -4,6 +4,7 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getDatabase } from "firebase/database";
+import { getFunctions } from "firebase/functions";
 import { getMessaging, isSupported, type Messaging } from "firebase/messaging";
 import {
   initializeAppCheck,
@@ -46,6 +47,7 @@ export const db = (app ? getFirestore(app) : null) as unknown as ReturnType<type
 export const auth = (app ? getAuth(app) : null) as unknown as ReturnType<typeof getAuth>;
 export const storage = (app ? getStorage(app) : null) as unknown as ReturnType<typeof getStorage>;
 export const rtdb = (app ? getDatabase(app) : null) as unknown as ReturnType<typeof getDatabase>;
+export const functions = (app ? getFunctions(app, "us-central1") : null) as unknown as ReturnType<typeof getFunctions>;
 
 // Initialize App Check (browser-only, supports reCAPTCHA Enterprise or v3)
 export let appCheckInstance: AppCheck | null = null;

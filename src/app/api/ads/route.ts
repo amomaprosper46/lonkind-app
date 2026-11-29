@@ -6,6 +6,7 @@ import {
   isSafeAdDestinationUrl,
   OFFICIAL_BRAND_PROFILE,
   OFFICIAL_BRAND_UID,
+  sanitizeAdInterestCategories,
   type AdCampaign,
   type AdRevenueLedgerEntry,
 } from '@/lib/ads-schema';
@@ -26,6 +27,7 @@ function serializeCampaign(id: string, data: Record<string, any>): AdCampaign {
     kind: data.kind || 'brand_ad',
     status: data.status || 'active',
     targetAudience: data.targetAudience === '21+' ? '21+' : '18+',
+    interestCategories: sanitizeAdInterestCategories(data.interestCategories),
     publisherUid: data.publisherUid || OFFICIAL_BRAND_UID,
     publisherName: data.publisherName || 'Lonkind',
     publisherHandle: data.publisherHandle || 'lonkind',
@@ -215,7 +217,26 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Public active campaigns
+    // Public active campaigns (matched to optional viewer interests when provided)
+    const rawInterestsParam = req.nextUrl.searchParams.get('interests') || '';
+    const viewerInterests = new Set(
+      rawInterestsParam
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const scoreInterestMatch = (camp: AdCampaign): number => {
+      if (viewerInterests.size === 0 || !camp.interestCategories || camp.interestCategories.length === 0) {
+        return 0;
+      }
+      let hits = 0;
+      for (const cat of camp.interestCategories) {
+        if (viewerInterests.has(cat.toLowerCase())) hits += 1;
+      }
+      return hits;
+    };
+
     const snap = await adminDb
       .collection('ad_campaigns')
       .where('status', '==', 'active')
@@ -233,7 +254,9 @@ export async function GET(req: NextRequest) {
         return true;
       })
       .sort((a, b) => {
-        // Prioritize official brand campaigns and newer promotions
+        // Prioritize interest-matched campaigns first, then official brand campaigns, then newest
+        const matchDiff = scoreInterestMatch(b) - scoreInterestMatch(a);
+        if (matchDiff !== 0) return matchDiff;
         if (a.isOfficialBrand !== b.isOfficialBrand) return a.isOfficialBrand ? -1 : 1;
         const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
         const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
@@ -277,6 +300,7 @@ export async function POST(req: NextRequest) {
       const targetImpressions = Math.max(100, Math.min(10_000_000, Number(body.targetImpressions || 25000)));
       const budgetTier = String(body.budgetTier || 'Official Brand').trim().slice(0, 40);
       const targetAudience = body.targetAudience === '21+' ? '21+' : '18+';
+      const interestCategories = sanitizeAdInterestCategories(body.interestCategories);
 
       if (!title || title.length < 3) {
         return NextResponse.json({ error: 'Ad title must be at least 3 characters.' }, { status: 400 });
@@ -300,6 +324,7 @@ export async function POST(req: NextRequest) {
         kind: 'brand_ad',
         status: 'active',
         targetAudience,
+        interestCategories,
         publisherUid: OFFICIAL_BRAND_UID,
         publisherName: OFFICIAL_BRAND_PROFILE.name,
         publisherHandle: OFFICIAL_BRAND_PROFILE.handle,
@@ -370,6 +395,9 @@ export async function POST(req: NextRequest) {
 
       if (body.targetAudience === '18+' || body.targetAudience === '21+') {
         updates.targetAudience = body.targetAudience;
+      }
+      if (Array.isArray(body.interestCategories)) {
+        updates.interestCategories = sanitizeAdInterestCategories(body.interestCategories);
       }
       const safetyCheck = validateAdContentSafety(
         updates.title || '',

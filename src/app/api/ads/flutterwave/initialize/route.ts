@@ -6,6 +6,7 @@ import {
   getPromoPackagePrice,
   isSafeAdDestinationUrl,
   PROMO_PACKAGES,
+  sanitizeAdInterestCategories,
   type PromoPackageId,
 } from '@/lib/ads-schema';
 import { validateAdContentSafety } from '@/lib/age-and-ad-safety';
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
     const ctaLabel =
       sanitizePlainText(body.ctaLabel, 30) ||
       (targetType === 'live' ? 'Join Live' : 'View Post');
+    const interestCategories = sanitizeAdInterestCategories(body.interestCategories);
     const targetPostId = targetType === 'post' ? String(body.targetPostId || '').trim() || null : null;
     const targetHostUid = targetType === 'live' ? uid : null;
     const destinationUrl =
@@ -180,6 +182,7 @@ export async function POST(req: NextRequest) {
       amountPaid: expectedAmount,
       currencyPaid: currency,
       targetAudience: '18+',
+      interestCategories,
       publisherUid: uid,
       publisherName: customerName,
       publisherHandle: userData.handle || userData.username || 'creator',

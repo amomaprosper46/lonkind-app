@@ -33,6 +33,18 @@ service cloud.firestore {
       return isSuperAdmin();
     }
 
+    // Blocks follow/automation bypass if an account was auto-flagged for abnormal follow spikes or banned
+    function isNotVelocityThrottled() {
+      return isSuperAdmin() || (
+        isSignedIn() && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBanned', false) != true &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('velocityFlagged', false) != true
+          )
+        )
+      );
+    }
+
     // Financial, role, and trust fields that NO client may ever forge or mutate directly
     function protectedUserKeys() {
       return [
@@ -176,6 +188,11 @@ service cloud.firestore {
         allow read, write, delete: if isOwner(userId);
       }
 
+      // Lonkind AI single continuous chat thread (Strictly Owner-Only)
+      match /lonkind_ai_messages/{messageId} {
+        allow read, write, delete: if isOwner(userId);
+      }
+
       match /notifications/{notificationId} {
         allow read, update, delete: if isOwner(userId);
         allow create: if isSignedIn();
@@ -195,7 +212,7 @@ service cloud.firestore {
       match /friendRequests/{senderId} {
         allow read: if isSignedIn() &&
           (request.auth.uid == userId || request.auth.uid == senderId);
-        allow create: if isSignedIn() && request.auth.uid == senderId;
+        allow create: if isSignedIn() && request.auth.uid == senderId && isNotVelocityThrottled();
         allow delete: if isSignedIn() &&
           (request.auth.uid == userId || request.auth.uid == senderId);
       }
@@ -203,18 +220,19 @@ service cloud.firestore {
       match /followRequests/{senderId} {
         allow read: if isSignedIn() &&
           (request.auth.uid == userId || request.auth.uid == senderId);
-        allow create: if isSignedIn() && request.auth.uid == senderId;
+        allow create: if isSignedIn() && request.auth.uid == senderId && isNotVelocityThrottled();
         allow delete: if isSignedIn() &&
           (request.auth.uid == userId || request.auth.uid == senderId);
       }
 
       match /following/{followingId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && isNotVelocityThrottled();
       }
 
       match /followers/{followerId} {
         allow read: if true;
-        allow create, update: if isSignedIn() && request.auth.uid == followerId;
+        allow create, update: if isSignedIn() && request.auth.uid == followerId && isNotVelocityThrottled();
         allow delete: if isSignedIn() && (request.auth.uid == followerId || isOwner(userId));
       }
     }
@@ -230,8 +248,9 @@ service cloud.firestore {
         isAdmin()
       );
 
-      // Caller can only create a follow request for themselves
+      // Caller can only create a follow request for themselves (blocked if velocity-flagged for abnormal spikes)
       allow create: if isSignedIn()
+        && isNotVelocityThrottled()
         && request.resource.data.followerId == request.auth.uid
         && request.resource.data.targetUserId != request.auth.uid
         && request.resource.data.status in ['PENDING', 'ACCEPTED'];
@@ -261,6 +280,7 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn()
+        && isNotVelocityThrottled()
         && request.resource.data.followerId == request.auth.uid
         && request.resource.data.targetUserId != request.auth.uid
         && request.resource.data.status == 'PENDING';
@@ -710,6 +730,16 @@ service cloud.firestore {
     }
 
     match /otp_verifications/{uid} {
+      allow read, write: if false;
+    }
+
+    // Server-only Lonkind AI hourly quota counters (Cloud Function Admin SDK only)
+    match /ai_rate_limits/{uid} {
+      allow read, write: if false;
+    }
+
+    // Server-only abnormal follow-spike & engagement velocity tracker (Admin SDK only)
+    match /engagement_velocity/{uid} {
       allow read, write: if false;
     }
 

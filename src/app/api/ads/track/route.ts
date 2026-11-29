@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { adminDb } from '@/lib/firebase-admin';
-import { AD_DEDUP_WINDOW_MS, isAutomatedBotUserAgent } from '@/lib/ad-viewability-guard';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { AD_DEDUP_WINDOW_MS } from '@/lib/ad-viewability-guard';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import { isUnauthorizedAutomationUserAgent } from '@/lib/anti-manipulation-guard';
+import { writeSecurityAuditLog } from '@/lib/security-shield';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,14 +39,32 @@ function isRateLimited(key: string): boolean {
  * 5. Tracks both validated impressions/clicks AND `blockedInvalidViews` for Admin Fraud Insights
  */
 export async function POST(req: NextRequest) {
+  const appCheck = await verifyAppCheckRequest(req, 'ads/track');
+  if (!appCheck.ok) return appCheck.response;
+
   try {
     const body = await req.json().catch(() => null);
     const campaignId = String(body?.campaignId || '').trim();
     const event = body?.event === 'click' ? 'click' : 'impression';
+
+    // Prefer cryptographically verified Firebase Auth UID over client-supplied viewerId
+    let verifiedUid = '';
+    const authHeader = req.headers.get('authorization') || '';
+    if (authHeader.startsWith('Bearer ')) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+        verifiedUid = String(decoded?.uid || '');
+      } catch {
+        return NextResponse.json({ error: 'Invalid authentication token.' }, { status: 401 });
+      }
+    }
+
     const rawViewerId =
+      verifiedUid ||
       String(body?.viewerId || 'anon')
         .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 64) || 'anon';
+        .slice(0, 64) ||
+      'anon';
 
     if (!campaignId) {
       return NextResponse.json({ error: 'Missing campaignId' }, { status: 400 });
@@ -57,16 +78,32 @@ export async function POST(req: NextRequest) {
       'unknown'
     ).trim();
 
-    // 1. Automated / headless bot exclusion
-    if (isAutomatedBotUserAgent(userAgent)) {
+    // 1. Automated / headless bot & third-party script exclusion
+    if (isUnauthorizedAutomationUserAgent(userAgent)) {
       await campaignRef.update({ blockedInvalidViews: FieldValue.increment(1) }).catch(() => {});
-      return NextResponse.json({ success: false, blocked: 'bot_user_agent' }, { status: 200 });
+      await writeSecurityAuditLog({
+        action: 'unauthorized_automation_blocked',
+        actorUid: verifiedUid || 'anonymous',
+        ipAddress: clientIp,
+        userAgent,
+        status: 'blocked',
+        details: { endpoint: 'ads/track', campaignId, event, reason: 'AUTOMATED_BOT_UA' },
+      });
+      return NextResponse.json({ success: false, blocked: 'bot_user_agent' }, { status: 403 });
     }
 
     // 2. Per-IP / per-viewer rate limiting
     const rateKey = `${clientIp}:${rawViewerId}`;
     if (isRateLimited(rateKey)) {
       await campaignRef.update({ blockedInvalidViews: FieldValue.increment(1) }).catch(() => {});
+      await writeSecurityAuditLog({
+        action: 'rate_limit_exceeded',
+        actorUid: verifiedUid || rawViewerId,
+        ipAddress: clientIp,
+        userAgent,
+        status: 'blocked',
+        details: { endpoint: 'ads/track', campaignId, event, reason: 'AD_VIEW_BURST' },
+      });
       return NextResponse.json({ success: false, blocked: 'rate_limited' }, { status: 429 });
     }
 

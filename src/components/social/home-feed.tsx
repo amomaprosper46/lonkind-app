@@ -25,6 +25,7 @@ import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-b
 import { SponsoredAdCard } from './sponsored-ad-card';
 import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
+import { recommendationTracker } from '@/lib/recommendation-tracker';
 
 interface NewPostMedia {
     file: File;
@@ -85,7 +86,25 @@ export default function HomeFeed({
 
     useEffect(() => {
         let cancelled = false;
-        fetch('/api/ads?placement=all', { cache: 'no-store' })
+        let interestsQuery = '';
+        if (currentUser?.uid) {
+            try {
+                const profile = recommendationTracker.getCachedProfile(currentUser.uid);
+                const topScored = Object.entries(profile.topicScores || {})
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 4)
+                    .map(([k]) => k);
+                const combined = Array.from(
+                    new Set([...(profile.explicitTopics || []), ...topScored])
+                ).slice(0, 6);
+                if (combined.length > 0) {
+                    interestsQuery = `&interests=${encodeURIComponent(combined.join(','))}`;
+                }
+            } catch {
+                // Ignore local profile read errors
+            }
+        }
+        fetch(`/api/ads?placement=all${interestsQuery}`, { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
             .then((data) => {
                 if (!cancelled && Array.isArray(data?.campaigns)) {
@@ -96,7 +115,7 @@ export default function HomeFeed({
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [currentUser?.uid]);
     const [isLoadingPosts, setIsLoadingPosts] = useState(true);
 
     // Real-time listener for active live streams (capped at 20 to protect Blaze reads)

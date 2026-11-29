@@ -33,6 +33,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { loadNetworkSettingsSafe } from '@/lib/network-settings';
+import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import {
   markAdHiddenLocally,
   recordLocalAdImpression,
@@ -95,15 +96,26 @@ export function SponsoredAdCard({
         if (isPreview || !campaign.id || impressionTrackedRef.current) return;
         impressionTrackedRef.current = true;
         recordLocalAdImpression(campaign.id);
-        fetch('/api/ads/track', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            campaignId: campaign.id,
-            event: 'impression',
-            viewerId: viewerUid || 'guest',
-          }),
-        }).catch(() => {});
+        Promise.all([
+          auth?.currentUser?.getIdToken().catch(() => '') || Promise.resolve(''),
+          getAppCheckHeaders(),
+        ])
+          .then(([idToken, appCheckHeaders]) =>
+            fetch('/api/ads/track', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+                ...appCheckHeaders,
+              },
+              body: JSON.stringify({
+                campaignId: campaign.id,
+                event: 'impression',
+                viewerId: viewerUid || 'guest',
+              }),
+            })
+          )
+          .catch(() => {});
       },
       onVisibilityChange: (isVisible) => {
         const vid = videoRef.current;
@@ -132,15 +144,26 @@ export function SponsoredAdCard({
 
   const handleCtaClick = () => {
     if (isPreview) return;
-    fetch('/api/ads/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId: campaign.id,
-        event: 'click',
-        viewerId: viewerUid || 'guest',
-      }),
-    }).catch(() => {});
+    Promise.all([
+      auth?.currentUser?.getIdToken().catch(() => '') || Promise.resolve(''),
+      getAppCheckHeaders(),
+    ])
+      .then(([idToken, appCheckHeaders]) =>
+        fetch('/api/ads/track', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            ...appCheckHeaders,
+          },
+          body: JSON.stringify({
+            campaignId: campaign.id,
+            event: 'click',
+            viewerId: viewerUid || 'guest',
+          }),
+        })
+      )
+      .catch(() => {});
 
     const dest = campaign.destinationUrl || '/';
     if (dest.startsWith('https://')) {
@@ -258,11 +281,14 @@ export function SponsoredAdCard({
         </DialogHeader>
         <div className="space-y-2 text-xs text-muted-foreground">
           <p>
-            • Targeted to eligible adult members ({campaign.targetAudience || '18+'}).
+            • Matched to eligible adult members ({campaign.targetAudience || '18+'})
+            {campaign.interestCategories && campaign.interestCategories.length > 0
+              ? ` interested in ${campaign.interestCategories.join(', ')}.`
+              : ' based on general discovery.'}
           </p>
           <p>
-            • Frequency capped at most 2 views per 24 hours, never interrupting live streams or
-            blocking your screen.
+            • Promotions on Lonkind boost genuine reach for Views, Likes, Live Visitors, and Link
+            Clicks — Lonkind never sells followers or artificial engagement.
           </p>
           <p>
             • You can hide or report any ad anytime using the three-dot menu.
@@ -384,6 +410,19 @@ export function SponsoredAdCard({
                   )}
                   {campaign.targetType === 'live' && (
                     <span className="text-rose-500 font-semibold">• Live Broadcast</span>
+                  )}
+                  {campaign.interestCategories && campaign.interestCategories.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {campaign.interestCategories.slice(0, 3).map((cat) => (
+                        <Badge
+                          key={cat}
+                          variant="secondary"
+                          className="text-[9px] px-1.5 py-0 font-semibold"
+                        >
+                          {cat}
+                        </Badge>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>

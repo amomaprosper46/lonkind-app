@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Bot, Lightbulb, Wand2, BarChart3, Sparkles } from 'lucide-react';
-import AssistantView from './assistant-view';
+import PersonalAiView from './personal-ai-view';
 import IdeasView from './ideas-view';
 import StoryGeneratorView from './story-generator-view';
 import AppStatisticsView from './app-statistics-view';
@@ -92,7 +92,7 @@ export default function AICommandCenterView({
         </TabsList>
 
         <TabsContent value="assistant" className="mt-0 focus-visible:outline-none">
-          <AssistantView />
+          <PersonalAiView currentUser={currentUser} />
         </TabsContent>
 
         <TabsContent value="story" className="mt-0 focus-visible:outline-none">

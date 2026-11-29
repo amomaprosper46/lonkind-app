@@ -41,10 +41,12 @@ import { toast } from '@/hooks/use-toast';
 import {
   AD_CTA_OPTIONS,
   AD_CURRENCY_RATES_FROM_NGN,
+  AD_INTEREST_CATEGORIES,
   AD_REJECTION_REASONS,
   formatCtrPercent,
   OFFICIAL_BRAND_PROFILE,
   type AdCampaign,
+  type AdInterestCategory,
   type AdRevenueLedgerEntry,
 } from '@/lib/ads-schema';
 import { SponsoredAdCard } from './sponsored-ad-card';
@@ -71,7 +73,14 @@ export function AdminAdManager() {
   const [destinationUrl, setDestinationUrl] = useState('https://lonkind.com/about');
   const [placement, setPlacement] = useState<'all' | 'feed' | 'live'>('all');
   const [targetAudience, setTargetAudience] = useState<'18+' | '21+'>('18+');
+  const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
   const [durationHours, setDurationHours] = useState('168');
+
+  const toggleInterestCategory = (category: AdInterestCategory) => {
+    setInterestCategories((prev) =>
+      prev.includes(category) ? prev.filter((c) => c !== category) : prev.length < 5 ? [...prev, category] : prev
+    );
+  };
   const [targetImpressions, setTargetImpressions] = useState('25000');
   const [budgetTier, setBudgetTier] = useState('Official Brand');
 
@@ -111,6 +120,7 @@ export function AdminAdManager() {
     setDestinationUrl('https://lonkind.com/about');
     setPlacement('all');
     setTargetAudience('18+');
+    setInterestCategories([]);
     setDurationHours('168');
     setTargetImpressions('25000');
     setBudgetTier('Official Brand');
@@ -141,6 +151,7 @@ export function AdminAdManager() {
           destinationUrl,
           placement,
           targetAudience,
+          interestCategories,
           durationHours: Number(durationHours) || 168,
           targetImpressions: Number(targetImpressions) || 25000,
           budgetTier,
@@ -406,6 +417,7 @@ export function AdminAdManager() {
     kind: 'brand_ad',
     status: 'active',
     targetAudience,
+    interestCategories,
     publisherUid: OFFICIAL_BRAND_PROFILE.uid,
     publisherName: OFFICIAL_BRAND_PROFILE.name,
     publisherHandle: OFFICIAL_BRAND_PROFILE.handle,
@@ -841,6 +853,32 @@ export function AdminAdManager() {
                     onChange={(e) => setBudgetTier(e.target.value)}
                     placeholder="Official Brand / Partner Tier"
                   />
+                </div>
+              </div>
+
+              {/* Optional Interest / Category Tags */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  Interest / Category Tags (Optional — Matches Interested Viewers)
+                </Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {AD_INTEREST_CATEGORIES.map((category) => {
+                    const selected = interestCategories.includes(category);
+                    return (
+                      <button
+                        key={category}
+                        type="button"
+                        onClick={() => toggleInterestCategory(category)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                          selected
+                            ? 'bg-indigo-600 text-white border-indigo-500'
+                            : 'bg-secondary/50 text-muted-foreground border-border/70 hover:text-foreground'
+                        }`}
+                      >
+                        {category}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
