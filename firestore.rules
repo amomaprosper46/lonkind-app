@@ -743,6 +743,27 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Lonki AI persistent memory sessions (`lonkiChatWithMemoryFlow`)
+    // Users can only read/write their own Lonki chat sessions; message writes are backend Cloud Function only.
+    match /lonki_sessions/{sessionId} {
+      allow read: if isSuperAdmin() || (
+        request.auth != null && request.auth.uid == resource.data.userId
+      );
+      allow update, delete: if request.auth != null
+                            && request.auth.uid == resource.data.userId;
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.userId;
+
+      match /messages/{messageId} {
+        allow read: if isSuperAdmin() || (
+          request.auth != null
+          && get(/databases/$(database)/documents/lonki_sessions/$(sessionId)).data.userId == request.auth.uid
+        );
+        // Writes handled securely by backend Genkit Cloud Function (Admin SDK)
+        allow write: if false;
+      }
+    }
+
     // Server-only abnormal follow-spike & engagement velocity tracker (Admin SDK only)
     match /engagement_velocity/{uid} {
       allow read, write: if false;

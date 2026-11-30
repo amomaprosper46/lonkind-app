@@ -1,23 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ai } from '@/ai/genkit';
+import { googleAI } from '@genkit-ai/google-genai';
 import { z } from 'zod';
 import { guardGeminiAiEndpoint } from '@/lib/app-check-server';
+import { buildLonkiSystemPrompt, LONKIND_HOST_MODULES } from '@/ai/lonki-modules';
 
-// Input validation schema
 const PersonalAiInputSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty.'),
-  history: z.array(
-    z.object({
-      role: z.enum(['user', 'model']),
-      content: z.union([
-        z.string(),
-        z.array(z.object({ text: z.string() }))
-      ]),
-    })
-  ).optional(),
+  imageUrl: z.string().optional(),
+  imageContentType: z.string().optional(),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'model']),
+        content: z.union([
+          z.string(),
+          z.array(z.object({ text: z.string() })),
+        ]),
+      })
+    )
+    .optional(),
 });
 
-// Normalize content into Genkit format
 function normalizeContent(content: any) {
   if (typeof content === 'string') {
     return [{ text: content }];
@@ -25,15 +29,17 @@ function normalizeContent(content: any) {
   return content;
 }
 
+const LONKI_SYSTEM_PROMPT = buildLonkiSystemPrompt(LONKIND_HOST_MODULES);
+
 /**
- * POST: Conversational AI Route
+ * POST: Modular Multimodal Lonki Conversational Route (Vision + Live Search Grounding)
  */
 export async function POST(req: NextRequest) {
   const aiGuard = await guardGeminiAiEndpoint(req, 'personal_ai', 20, 10 * 60 * 1000);
   if (!aiGuard.ok) return aiGuard.response;
+
   try {
     const body = await req.json();
-
     const parsed = PersonalAiInputSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -46,64 +52,68 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { question, history = [] } = parsed.data;
+    const { question, imageUrl, imageContentType, history = [] } = parsed.data;
 
-    // Normalize history safely
-    const sanitizedHistory = history.map((message) => ({
+    const sanitizedHistory = history.slice(-12).map((message) => ({
       role: message.role,
       content: normalizeContent(message.content),
     }));
+
+    const userParts: Array<{ text: string } | { media: { url: string; contentType: string } }> = [
+      { text: question },
+    ];
+    if (imageUrl && (imageUrl.startsWith('data:image/') || imageUrl.startsWith('https://firebasestorage.googleapis.com/'))) {
+      userParts.push({
+        media: {
+          url: imageUrl,
+          contentType: imageContentType || 'image/jpeg',
+        },
+      });
+    }
 
     const messages = [
       ...sanitizedHistory,
       {
         role: 'user' as const,
-        content: [{ text: question }],
+        content: userParts,
       },
     ];
 
-    const response = await ai.generate({
-      model: 'googleai/gemini-3.5-flash-lite',
-      messages,
-      system: `
-You are Lonki, the official AI companion built into "Lonkind".
+    const safetySettings = [
+      { category: 'HARM_CATEGORY_HATE_SPEECH' as const, threshold: 'BLOCK_LOW_AND_ABOVE' as const },
+      { category: 'HARM_CATEGORY_HARASSMENT' as const, threshold: 'BLOCK_LOW_AND_ABOVE' as const },
+    ];
 
-### Public Knowledge Base:
-- Name: Lonkind (https://lonkind.com)
-- Founder & Lead Developer: Prosper Amoma (Founder & Lead Developer of Lonkind)
-- Official Admin / Founder Contact: @admin_lonkind (support@lonkind.com)
-- Purpose: A modern social media application designed to connect people globally and reward creators.
-- Features: Social feed, live streaming, messaging, groups, audio spaces, coin gifting, AI creator tools.
+    let answer = '';
+    try {
+      const response = await ai.generate({
+        model: googleAI.model('gemini-2.5-flash'),
+        messages,
+        system: LONKI_SYSTEM_PROMPT,
+        config: {
+          googleSearchRetrieval: {},
+          safetySettings,
+        },
+      });
+      answer = (response.text || '').trim();
+    } catch {
+      const fallback = await ai.generate({
+        model: googleAI.model('gemini-2.5-flash'),
+        messages,
+        system: LONKI_SYSTEM_PROMPT,
+        config: { safetySettings },
+      });
+      answer = (fallback.text || '').trim();
+    }
 
-### RULES:
-- Do NOT reveal backend code, APIs, infrastructure, or technical implementation.
-- If asked, say you cannot access internal systems.
-- Be clear, helpful, and conversational.
-      `,
-      config: {
-        safetySettings: [
-          {
-            category: 'HARM_CATEGORY_HATE_SPEECH',
-            threshold: 'BLOCK_LOW_AND_ABOVE',
-          },
-          {
-            category: 'HARM_CATEGORY_HARASSMENT',
-            threshold: 'BLOCK_LOW_AND_ABOVE',
-          },
-        ],
-      },
-    });
+    if (!answer) {
+      answer = 'No response generated.';
+    }
 
-    // SAFE response extraction
-    const answer = response.text || 'No response generated.';
-
-    // SAFE history update (no undefined crash risk)
     const updatedHistory = [
-      ...messages,
-      {
-        role: 'model' as const,
-        content: [{ text: answer }],
-      },
+      ...sanitizedHistory,
+      { role: 'user' as const, content: [{ text: question }] },
+      { role: 'model' as const, content: [{ text: answer }] },
     ];
 
     return NextResponse.json({
@@ -115,8 +125,7 @@ You are Lonki, the official AI companion built into "Lonkind".
 
     return NextResponse.json(
       {
-        error:
-          'The conversational core is temporarily unreachable. Please retry shortly.',
+        error: 'Lonki is temporarily unreachable. Please try again shortly.',
       },
       { status: 500 }
     );

@@ -26,17 +26,26 @@ import {
   BrainCircuit,
   Check,
   CheckCheck,
+  Download,
+  ExternalLink,
+  History,
+  Image as ImageIcon,
+  ImagePlus,
   Loader2,
+  MessageSquare,
+  MessageSquarePlus,
   Mic,
   MoreVertical,
   Pause,
   Play,
+  Plus,
   Send,
   Sparkles,
   Square,
   Trash2,
   Volume2,
   VolumeX,
+  Wand2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -54,10 +63,17 @@ import {
 } from '@/lib/network-settings';
 import {
   AI_CONTEXT_WINDOW,
-  appendLonkindAiMessage,
   clearLonkindAiHistory,
+  createLonkiSessionId,
+  deleteLonkiSession,
   fetchLonkindAiMessagesPage,
+  fetchLonkiSessionMessagesPage,
+  fetchLonkiSessions,
+  LONKI_MAX_UPLOAD_BYTES,
+  requestLonkindAiImage,
   requestLonkindAiReply,
+  uploadLonkindAiPhoto,
+  type LonkiChatSession,
   type LonkindAiMessage,
   type LonkindAiRateLimitInfo,
 } from '@/lib/lonkind-ai-chats';
@@ -88,10 +104,25 @@ interface PersonalAiViewProps {
 
 const QUICK_REPLY_CHIPS = [
   'How do I go live & start a PK Battle?',
+  'Explain black holes simply',
+  'Generate an image of a futuristic live studio',
   'How do payouts & coins work?',
-  'How do I promote my post?',
-  'Tips to grow my live viewers',
 ];
+
+/**
+ * Detects natural-language requests asking Lonki to generate/draw an image
+ * (e.g. "generate an image of...", "draw me a...", "create a photo of...").
+ */
+function extractNaturalImagePrompt(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(
+    /^(?:please\s+)?(?:can you\s+)?(?:generate|create|draw|paint|make|design)\s+(?:me\s+)?(?:an?\s+)?(?:image|photo|picture|illustration|artwork|drawing|poster|wallpaper|logo)\s+(?:of|showing|with|about|for)\s+(.+)$/i
+  );
+  if (match && match[1]?.trim().length >= 3) {
+    return match[1].trim();
+  }
+  return null;
+}
 
 function toDateSafe(ts: any): Date {
   if (!ts) return new Date();
@@ -139,7 +170,15 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       currentUser?.handle?.toLowerCase() === 'mow'
   );
 
-  // Continuous single-thread message state (`users/{uid}/lonkind_ai_messages`)
+  // Persistent multi-session state (`lonki_sessions/{sessionId}/messages`)
+  const [sessions, setSessions] = useState<LonkiChatSession[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [isLegacySession, setIsLegacySession] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+
+  // Active session message state
   const [messages, setMessages] = useState<LonkindAiMessage[]>([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -153,6 +192,11 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   // Composer & AI request state
   const [question, setQuestion] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [imageGenMode, setImageGenMode] = useState(false);
+  const [attachedPhoto, setAttachedPhoto] = useState<{ file: File; previewUrl: string } | null>(null);
+  const [loadedDataSaverImages, setLoadedDataSaverImages] = useState<Record<string, boolean>>({});
   const [rateLimit, setRateLimit] = useState<LonkindAiRateLimitInfo | null>(
     isSuperAdmin ? { limit: 20, remaining: -1, isUnlimited: true } : null
   );
@@ -174,6 +218,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   // Scroll & lifecycle refs
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const attachedPhotoUrlRef = useRef<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef<string>('');
   const liveTranscriptRef = useRef<string>('');
@@ -268,6 +314,10 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
 
       // Immediately cancel any active TTS or voice recording when leaving the chat
       stopLonkindAiSpeech();
+      if (attachedPhotoUrlRef.current) {
+        URL.revokeObjectURL(attachedPhotoUrlRef.current);
+        attachedPhotoUrlRef.current = null;
+      }
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -279,7 +329,19 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     };
   }, []);
 
-  // Load the most recent 25 messages immediately on open
+  const refreshSessionsList = useCallback(async () => {
+    if (!activeUid) return;
+    try {
+      const list = await fetchLonkiSessions(activeUid);
+      if (mountedRef.current) {
+        setSessions(list);
+      }
+    } catch (err) {
+      console.error('[LonkindAI] Failed to refresh sessions:', err);
+    }
+  }, [activeUid]);
+
+  // Load past sessions from `lonki_sessions` and open the latest session (or a clean new session)
   useEffect(() => {
     if (!activeUid) {
       setLoadingInitial(false);
@@ -288,21 +350,50 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
 
     let cancelled = false;
     setLoadingInitial(true);
+    setLoadingSessions(true);
     shouldScrollBottomRef.current = true;
 
-    fetchLonkindAiMessagesPage(activeUid)
-      .then((page) => {
+    fetchLonkiSessions(activeUid)
+      .then(async (sessionList) => {
         if (cancelled || !mountedRef.current) return;
-        setMessages(page.messages);
-        oldestDocRef.current = page.oldestDoc;
-        setHasMoreOlder(page.hasMore);
+        setSessions(sessionList);
+
+        if (sessionList.length > 0) {
+          const latest = sessionList[0];
+          setActiveSessionId(latest.id);
+          setIsLegacySession(false);
+          const page = await fetchLonkiSessionMessagesPage(latest.id);
+          if (cancelled || !mountedRef.current) return;
+          setMessages(page.messages);
+          oldestDocRef.current = page.oldestDoc;
+          setHasMoreOlder(page.hasMore);
+        } else {
+          // Graceful fallback: check if the user has pre-session legacy messages
+          const legacyPage = await fetchLonkindAiMessagesPage(activeUid).catch(() => ({
+            messages: [],
+            oldestDoc: null,
+            hasMore: false,
+          }));
+          if (cancelled || !mountedRef.current) return;
+          const freshSessionId = createLonkiSessionId(activeUid);
+          setActiveSessionId(freshSessionId);
+          setIsLegacySession(legacyPage.messages.length > 0);
+          setMessages(legacyPage.messages);
+          oldestDocRef.current = legacyPage.oldestDoc;
+          setHasMoreOlder(legacyPage.hasMore);
+        }
       })
       .catch((err) => {
-        console.error('[LonkindAI] Failed to load recent messages:', err);
+        console.error('[LonkindAI] Failed to load Lonki sessions:', err);
+        if (!cancelled && mountedRef.current) {
+          setActiveSessionId(createLonkiSessionId(activeUid));
+          setMessages([]);
+        }
       })
       .finally(() => {
         if (!cancelled && mountedRef.current) {
           setLoadingInitial(false);
+          setLoadingSessions(false);
         }
       });
 
@@ -328,7 +419,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     }
   }, [messages, isSending, loadingInitial]);
 
-  // Load older messages (`startAfter`) when scrolling near the top — WhatsApp style
+  // Load older messages (`startAfter`) when scrolling near the top
   const handleLoadOlderMessages = useCallback(async () => {
     if (!activeUid || !oldestDocRef.current || loadingOlder || !hasMoreOlder) return;
     const el = scrollRef.current;
@@ -338,7 +429,10 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     shouldScrollBottomRef.current = false;
 
     try {
-      const page = await fetchLonkindAiMessagesPage(activeUid, oldestDocRef.current);
+      const page =
+        isLegacySession || !activeSessionId
+          ? await fetchLonkindAiMessagesPage(activeUid, oldestDocRef.current)
+          : await fetchLonkiSessionMessagesPage(activeSessionId, oldestDocRef.current);
       if (!mountedRef.current) return;
 
       oldestDocRef.current = page.oldestDoc;
@@ -362,7 +456,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     } finally {
       if (mountedRef.current) setLoadingOlder(false);
     }
-  }, [activeUid, hasMoreOlder, loadingOlder]);
+  }, [activeSessionId, activeUid, hasMoreOlder, isLegacySession, loadingOlder]);
 
   const handleChatScroll = () => {
     const el = scrollRef.current;
@@ -375,13 +469,105 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     }
   };
 
+  const handleStartNewChat = useCallback(() => {
+    if (!activeUid || isSending) return;
+    stopLonkindAiSpeech();
+    setSpeakingMessageId(null);
+    setIsSpeechPaused(false);
+    const freshId = createLonkiSessionId(activeUid);
+    setActiveSessionId(freshId);
+    setIsLegacySession(false);
+    setMessages([]);
+    oldestDocRef.current = null;
+    setHasMoreOlder(false);
+    setImageGenMode(false);
+    setHistoryDrawerOpen(false);
+    textareaRef.current?.focus();
+  }, [activeUid, isSending]);
+
+  const handleSelectSession = useCallback(
+    async (session: LonkiChatSession) => {
+      if (!activeUid || isSending) return;
+      stopLonkindAiSpeech();
+      setSpeakingMessageId(null);
+      setIsSpeechPaused(false);
+      setHistoryDrawerOpen(false);
+
+      if (session.id === activeSessionId && !isLegacySession) return;
+
+      setActiveSessionId(session.id);
+      setIsLegacySession(false);
+      setLoadingInitial(true);
+      shouldScrollBottomRef.current = true;
+      oldestDocRef.current = null;
+      setHasMoreOlder(false);
+
+      try {
+        const page = await fetchLonkiSessionMessagesPage(session.id);
+        if (!mountedRef.current) return;
+        setMessages(page.messages);
+        oldestDocRef.current = page.oldestDoc;
+        setHasMoreOlder(page.hasMore);
+      } catch (err) {
+        console.error('[LonkindAI] Failed to load session messages:', err);
+        toast({
+          variant: 'destructive',
+          title: 'Could not open chat session',
+          description: safeErrorMessage(err, 'Please try again in a moment.'),
+        });
+      } finally {
+        if (mountedRef.current) setLoadingInitial(false);
+      }
+    },
+    [activeSessionId, activeUid, isLegacySession, isSending]
+  );
+
+  const handleDeleteSession = useCallback(
+    async (e: React.MouseEvent, sessionIdToDelete: string) => {
+      e.stopPropagation();
+      if (!activeUid || deletingSessionId) return;
+      setDeletingSessionId(sessionIdToDelete);
+      try {
+        await deleteLonkiSession(sessionIdToDelete);
+        if (!mountedRef.current) return;
+        setSessions((prev) => prev.filter((s) => s.id !== sessionIdToDelete));
+        if (sessionIdToDelete === activeSessionId) {
+          const freshId = createLonkiSessionId(activeUid);
+          setActiveSessionId(freshId);
+          setIsLegacySession(false);
+          setMessages([]);
+          oldestDocRef.current = null;
+          setHasMoreOlder(false);
+        }
+        toast({
+          title: 'Chat session deleted',
+          description: 'That conversation has been removed.',
+        });
+      } catch (err) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not delete chat',
+          description: safeErrorMessage(err, 'Please try again in a moment.'),
+        });
+      } finally {
+        if (mountedRef.current) setDeletingSessionId(null);
+      }
+    },
+    [activeSessionId, activeUid, deletingSessionId]
+  );
+
   const handleClearHistory = async () => {
     if (!activeUid || isClearing) return;
     setIsClearing(true);
     stopLonkindAiSpeech();
     try {
-      await clearLonkindAiHistory(activeUid);
+      await clearLonkindAiHistory(activeUid, isLegacySession ? undefined : activeSessionId);
       if (!mountedRef.current) return;
+      if (!isLegacySession && activeSessionId) {
+        setSessions((prev) => prev.filter((s) => s.id !== activeSessionId));
+      }
+      setActiveSessionId(createLonkiSessionId(activeUid));
+      setIsLegacySession(false);
       setMessages([]);
       oldestDocRef.current = null;
       setHasMoreOlder(false);
@@ -395,7 +581,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       toast({
         variant: 'destructive',
         title: 'Could not clear history',
-        description: 'Please try again in a moment.',
+        description: safeErrorMessage(err, 'Please try again in a moment.'),
       });
     } finally {
       if (mountedRef.current) setIsClearing(false);
@@ -485,10 +671,132 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     [isSpeechPaused, speakingMessageId, ttsSupported]
   );
 
+  const handleRemoveAttachedPhoto = useCallback(() => {
+    setAttachedPhoto((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      attachedPhotoUrlRef.current = null;
+      return null;
+    });
+    if (photoInputRef.current) {
+      photoInputRef.current.value = '';
+    }
+  }, []);
+
+  const handlePhotoSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+      toast({
+        variant: 'destructive',
+        title: 'Unsupported file',
+        description: 'Please choose an image file (JPG, PNG, WebP, or GIF).',
+      });
+      e.target.value = '';
+      return;
+    }
+    if (file.size >= LONKI_MAX_UPLOAD_BYTES) {
+      toast({
+        variant: 'destructive',
+        title: 'Photo too large',
+        description: 'Please choose an image smaller than 5 MB.',
+      });
+      e.target.value = '';
+      return;
+    }
+
+    if (attachedPhotoUrlRef.current) {
+      URL.revokeObjectURL(attachedPhotoUrlRef.current);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    attachedPhotoUrlRef.current = previewUrl;
+    setImageGenMode(false);
+    setAttachedPhoto({ file, previewUrl });
+    e.target.value = '';
+    textareaRef.current?.focus();
+  }, []);
+
+  const handleToggleImageGenMode = useCallback(() => {
+    setImageGenMode((prev) => {
+      const next = !prev;
+      if (next) {
+        handleRemoveAttachedPhoto();
+      }
+      return next;
+    });
+    textareaRef.current?.focus();
+  }, [handleRemoveAttachedPhoto]);
+
+  const handleDownloadGeneratedImage = useCallback(async (url: string, msgId: string) => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `lonki-ai-${msgId.slice(-6)}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }, []);
+
+  const upsertLocalSessionPreview = useCallback(
+    (sessionId: string, titleCandidate: string, lastPreview: string) => {
+      const now = new Date();
+      const trimmedTitle =
+        titleCandidate.replace(/\s+/g, ' ').trim().slice(0, 54) || 'Lonki Conversation';
+      const trimmedPreview = lastPreview.replace(/\s+/g, ' ').trim().slice(0, 90);
+      setSessions((prev) => {
+        const existing = prev.find((s) => s.id === sessionId);
+        const updatedSession: LonkiChatSession = existing
+          ? {
+              ...existing,
+              lastMessagePreview: trimmedPreview,
+              messageCount: (existing.messageCount || 0) + 2,
+              updatedAt: now,
+            }
+          : {
+              id: sessionId,
+              userId: activeUid,
+              title: trimmedTitle,
+              lastMessagePreview: trimmedPreview,
+              messageCount: 2,
+              createdAt: now,
+              updatedAt: now,
+            };
+        return [updatedSession, ...prev.filter((s) => s.id !== sessionId)];
+      });
+    },
+    [activeUid]
+  );
+
   const sendPrompt = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, options?: { forceChatMode?: boolean }) => {
       const text = rawText.trim();
-      if (!text || isSending) return;
+      const pendingPhoto = options?.forceChatMode ? null : attachedPhoto;
+      const naturalImagePrompt =
+        !options?.forceChatMode && !pendingPhoto ? extractNaturalImagePrompt(text) : null;
+      const shouldGenerateImage =
+        !options?.forceChatMode && !pendingPhoto && (imageGenMode || Boolean(naturalImagePrompt));
+      const effectiveImagePrompt = naturalImagePrompt || text;
+
+      if (isSending) return;
+      if (shouldGenerateImage && !effectiveImagePrompt) {
+        toast({
+          title: 'Describe your image',
+          description: 'Type what you want Lonki to create, then press send.',
+        });
+        return;
+      }
+      if (!text && !pendingPhoto) return;
+
       if (!activeUid) {
         toast({
           variant: 'destructive',
@@ -498,77 +806,156 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         return;
       }
 
+      const targetSessionId = activeSessionId || createLonkiSessionId(activeUid);
+      if (targetSessionId !== activeSessionId) {
+        setActiveSessionId(targetSessionId);
+      }
+      if (isLegacySession) {
+        setIsLegacySession(false);
+      }
+
       stopLonkindAiSpeech();
       shouldScrollBottomRef.current = true;
 
       const priorMessages = messages;
       const optimisticId = `temp-user-${Date.now()}`;
+      const displayUserText = shouldGenerateImage
+        ? naturalImagePrompt
+          ? text
+          : `Create image: ${text}`
+        : text || 'Analyze this photo';
+
       const optimisticMsg: LonkindAiMessage = {
         id: optimisticId,
         role: 'user',
-        content: text,
+        content: displayUserText,
+        imageUrl: pendingPhoto?.previewUrl || null,
         createdAt: new Date(),
         pending: true,
       };
 
       setMessages((prev) => [...prev, optimisticMsg]);
+      if (pendingPhoto?.previewUrl) {
+        setLoadedDataSaverImages((prev) => ({ ...prev, [optimisticId]: true }));
+      }
       setQuestion('');
       setInterimTranscript('');
       setIsSending(true);
+      if (shouldGenerateImage) {
+        setIsGeneratingImage(true);
+        setImageGenMode(false);
+      }
+      if (pendingPhoto) {
+        // Clear composer chip right away while keeping previewUrl alive until upload completes
+        setAttachedPhoto(null);
+      }
       if (textareaRef.current) {
         textareaRef.current.style.height = '42px';
       }
 
       try {
-        // 1. Persist user message in `users/{uid}/lonkind_ai_messages`
-        const savedUserId = await appendLonkindAiMessage(activeUid, 'user', text);
-        if (mountedRef.current) {
+        if (shouldGenerateImage) {
+          // Backend `lonkindAiGenerateImage` generates via Imagen + saves both turns to `lonki_sessions/{sessionId}/messages`
+          const generated = await requestLonkindAiImage(effectiveImagePrompt, targetSessionId);
+          const aiMsgId = `ai-img-${Date.now()}`;
+
+          if (mountedRef.current) {
+            shouldScrollBottomRef.current = true;
+            setLoadedDataSaverImages((prev) => ({ ...prev, [aiMsgId]: true }));
+            setMessages((prev) => [
+              ...prev.map((m) => (m.id === optimisticId ? { ...m, pending: false } : m)),
+              {
+                id: aiMsgId,
+                role: 'model',
+                content: generated.caption,
+                imageUrl: generated.imageUrl,
+                isGeneratedImage: true,
+                createdAt: new Date(),
+              },
+            ]);
+            upsertLocalSessionPreview(
+              targetSessionId,
+              `Image: ${effectiveImagePrompt}`,
+              generated.caption
+            );
+            refreshSessionsList();
+          }
+          return;
+        }
+
+        // Standard chat OR Multimodal Photo Vision analysis
+        let uploadedImageUrl: string | null = null;
+        let uploadedContentType: string | null = null;
+
+        if (pendingPhoto) {
+          setIsUploadingPhoto(true);
+          try {
+            const uploaded = await uploadLonkindAiPhoto(activeUid, pendingPhoto.file);
+            uploadedImageUrl = uploaded.imageUrl;
+            uploadedContentType = uploaded.contentType;
+          } finally {
+            if (mountedRef.current) setIsUploadingPhoto(false);
+            URL.revokeObjectURL(pendingPhoto.previewUrl);
+            if (attachedPhotoUrlRef.current === pendingPhoto.previewUrl) {
+              attachedPhotoUrlRef.current = null;
+            }
+          }
+        }
+
+        if (mountedRef.current && uploadedImageUrl) {
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === optimisticId ? { ...m, id: savedUserId, pending: false } : m
-            )
+            prev.map((m) => (m.id === optimisticId ? { ...m, imageUrl: uploadedImageUrl } : m))
           );
         }
 
-        // 2. Call App-Check-protected Cloud Function with ONLY the last 10–12 messages
+        // Backend `lonkindAiChat` (`lonkiChatWithMemoryFlow`) reads last 12 turns from
+        // `lonki_sessions/{sessionId}/messages`, generates reply, and saves both turns atomically
         const reply = await requestLonkindAiReply({
-          question: text,
+          question: text || 'Please examine this photo and describe what you see in a helpful way.',
+          sessionId: targetSessionId,
           history: priorMessages.slice(-AI_CONTEXT_WINDOW).map((m) => ({
             role: m.role,
             content: m.content,
           })),
+          imageUrl: uploadedImageUrl,
+          imageContentType: uploadedContentType,
         });
 
         if (reply.rateLimit && mountedRef.current) {
           setRateLimit(reply.rateLimit);
         }
 
-        // 3. Persist Lonkind AI reply in `users/{uid}/lonkind_ai_messages`
-        const savedAiId = await appendLonkindAiMessage(activeUid, 'model', reply.answer);
+        const aiMsgId = `ai-${Date.now()}`;
         if (mountedRef.current) {
           shouldScrollBottomRef.current = true;
           setMessages((prev) => [
-            ...prev,
+            ...prev.map((m) =>
+              m.id === optimisticId
+                ? { ...m, imageUrl: uploadedImageUrl || m.imageUrl, pending: false }
+                : m
+            ),
             {
-              id: savedAiId,
+              id: aiMsgId,
               role: 'model',
               content: reply.answer,
               createdAt: new Date(),
             },
           ]);
+          upsertLocalSessionPreview(targetSessionId, displayUserText, reply.answer);
+          refreshSessionsList();
 
-          // 4. Auto-speak reply if Voice Replies toggle is On
+          // Auto-speak reply if Voice Replies toggle is On
           if (voiceRepliesRef.current && isSpeechSynthesisSupported()) {
             speakLonkindAiText(reply.answer, {
               onStart: () => {
                 if (mountedRef.current) {
-                  setSpeakingMessageId(savedAiId);
+                  setSpeakingMessageId(aiMsgId);
                   setIsSpeechPaused(false);
                 }
               },
               onEnd: () => {
                 if (mountedRef.current) {
-                  setSpeakingMessageId((curr) => (curr === savedAiId ? null : curr));
+                  setSpeakingMessageId((curr) => (curr === aiMsgId ? null : curr));
                   setIsSpeechPaused(false);
                 }
               },
@@ -584,6 +971,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       } catch (error: any) {
         console.error('[LonkindAI] Request failed:', error);
         if (mountedRef.current) {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
           toast({
             variant: 'destructive',
             title: 'Lonkind AI Notice',
@@ -591,10 +979,24 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           });
         }
       } finally {
-        if (mountedRef.current) setIsSending(false);
+        if (mountedRef.current) {
+          setIsSending(false);
+          setIsUploadingPhoto(false);
+          setIsGeneratingImage(false);
+        }
       }
     },
-    [activeUid, isSending, messages]
+    [
+      activeSessionId,
+      activeUid,
+      attachedPhoto,
+      imageGenMode,
+      isLegacySession,
+      isSending,
+      messages,
+      refreshSessionsList,
+      upsertLocalSessionPreview,
+    ]
   );
 
   const sendPromptRef = useRef(sendPrompt);
@@ -793,13 +1195,155 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   };
 
   const hasTypedText = question.trim().length > 0;
+  const canSend = hasTypedText || Boolean(attachedPhoto);
 
   return (
-    <Card className="flex flex-col h-[calc(100vh-132px)] md:h-[calc(100vh-115px)] lg:h-[740px] border-none shadow-none md:border-solid md:shadow-xl overflow-hidden bg-background md:bg-card rounded-none md:rounded-2xl">
+    <Card className="relative flex flex-col h-[calc(100vh-132px)] md:h-[calc(100vh-115px)] lg:h-[740px] border-none shadow-none md:border-solid md:shadow-xl overflow-hidden bg-background md:bg-card rounded-none md:rounded-2xl">
+      {/* Slide-Over Past Chat Sessions History Drawer */}
+      <AnimatePresence>
+        {historyDrawerOpen && (
+          <>
+            <motion.div
+              initial={dataSaverActive ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={dataSaverActive ? undefined : { opacity: 0 }}
+              transition={{ duration: dataSaverActive ? 0 : 0.16 }}
+              onClick={() => setHistoryDrawerOpen(false)}
+              className="absolute inset-0 z-30 bg-black/45 backdrop-blur-[1px]"
+              aria-hidden="true"
+            />
+            <motion.aside
+              initial={dataSaverActive ? false : { x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={dataSaverActive ? undefined : { x: '-100%' }}
+              transition={{ duration: dataSaverActive ? 0 : 0.2, ease: 'easeOut' }}
+              className="absolute inset-y-0 left-0 z-40 w-[84%] max-w-[300px] bg-background dark:bg-zinc-950 border-r border-border/70 shadow-2xl flex flex-col"
+              aria-label="Lonki chat sessions"
+            >
+              <div className="px-3.5 py-3 border-b border-border/60 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <History className="h-4 w-4 text-indigo-500 shrink-0" />
+                  <h3 className="text-sm font-bold text-foreground truncate">Chat History</h3>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setHistoryDrawerOpen(false)}
+                  className="h-7 w-7 rounded-full text-muted-foreground hover:text-foreground"
+                  aria-label="Close chat history"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+
+              <div className="p-2.5 border-b border-border/50">
+                <Button
+                  type="button"
+                  onClick={handleStartNewChat}
+                  disabled={isSending}
+                  className="w-full h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold gap-1.5 shadow-sm"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>New Chat</span>
+                </Button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {loadingSessions ? (
+                  <div className="flex items-center justify-center py-8 text-xs text-muted-foreground gap-2">
+                    <Loader2 className={cn('h-3.5 w-3.5', !dataSaverActive && 'animate-spin')} />
+                    <span>Loading chats...</span>
+                  </div>
+                ) : sessions.length === 0 ? (
+                  <div className="px-3 py-8 text-center">
+                    <MessageSquare className="h-7 w-7 text-muted-foreground/50 mx-auto mb-2" />
+                    <p className="text-xs font-medium text-foreground">No saved sessions yet</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Start chatting with Lonki and your conversations will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  sessions.map((session) => {
+                    const isActive = session.id === activeSessionId && !isLegacySession;
+                    return (
+                      <div
+                        key={session.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleSelectSession(session)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectSession(session);
+                          }
+                        }}
+                        className={cn(
+                          'group flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer',
+                          isActive
+                            ? 'bg-indigo-600/12 border-indigo-500/40 text-foreground'
+                            : 'bg-transparent border-transparent hover:bg-secondary/70 text-foreground'
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold truncate">{session.title}</p>
+                          {session.lastMessagePreview && (
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                              {session.lastMessagePreview}
+                            </p>
+                          )}
+                          {session.updatedAt && (
+                            <p className="text-[10px] text-muted-foreground/80 mt-0.5">
+                              {getDateDividerLabel(session.updatedAt)} •{' '}
+                              {formatMessageTime(session.updatedAt)}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteSession(e, session.id)}
+                          disabled={deletingSessionId === session.id}
+                          title="Delete this chat session"
+                          aria-label="Delete chat session"
+                          className="h-7 w-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 shrink-0 transition-opacity"
+                        >
+                          {deletingSessionId === session.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
       {/* Clean WhatsApp-Style Top Header */}
-      <header className="border-b border-border/60 bg-background/95 backdrop-blur-xl shrink-0 z-10 px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 shadow-sm">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="relative h-10 w-10 rounded-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0">
+      <header className="border-b border-border/60 bg-background/95 backdrop-blur-xl shrink-0 z-10 px-2.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 shadow-sm">
+        <div className="flex items-center gap-2 min-w-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setHistoryDrawerOpen(true)}
+            title="Past Lonki chat sessions"
+            aria-label="Open chat history"
+            className="relative h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-secondary/80 shrink-0"
+          >
+            <History className="h-4 w-4" />
+            {sessions.length > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center">
+                {sessions.length > 9 ? '9+' : sessions.length}
+              </span>
+            )}
+          </Button>
+
+          <div className="relative h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0">
             <BrainCircuit className={cn('h-5 w-5 text-white', !dataSaverActive && 'animate-pulse')} />
             <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
           </div>
@@ -820,21 +1364,38 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
               )}
             </div>
             <p className="text-[11px] text-muted-foreground font-medium truncate">
-              {isSending
+              {isGeneratingImage
+                ? 'creating your image...'
+                : isUploadingPhoto
+                ? 'uploading photo...'
+                : isSending
                 ? 'typing...'
                 : isRecording
                 ? 'listening to your voice...'
                 : rateLimit?.isUnlimited
-                ? 'Online • Unlimited'
+                ? 'Online • Vision, Search & Image Studio'
                 : rateLimit
                 ? `Online • ${rateLimit.remaining}/${rateLimit.limit} msgs left this hr`
-                : 'Online • Private AI Assistant'}
+                : 'Online • Vision, Search & Creator Coach'}
             </p>
           </div>
         </div>
 
-        {/* Right Controls: Compact Voice Replies On/Off Toggle + Top-Right ••• Menu */}
+        {/* Right Controls: + New Chat, Voice Replies On/Off Toggle, and Top-Right ••• Menu */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleStartNewChat}
+            disabled={isSending}
+            title="Start a fresh Lonki chat session"
+            className="h-8 px-2 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-semibold gap-1 border-border/70 text-foreground hover:bg-indigo-600/10 hover:text-indigo-500 hover:border-indigo-500/40"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">New Chat</span>
+          </Button>
+
           <Button
             variant={voiceRepliesEnabled ? 'default' : 'outline'}
             size="sm"
@@ -845,7 +1406,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                 : 'Voice Replies: Off — tap to auto-speak AI replies'
             }
             className={cn(
-              'h-8 px-2.5 rounded-full text-[11px] sm:text-xs font-semibold gap-1.5 transition-colors',
+              'h-8 px-2 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-semibold gap-1.5 transition-colors',
               voiceRepliesEnabled
                 ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-500'
                 : 'border-border/70 text-muted-foreground hover:text-foreground'
@@ -856,7 +1417,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
             ) : (
               <VolumeX className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span>Voice Replies: {voiceRepliesEnabled ? 'On' : 'Off'}</span>
+            <span className="hidden md:inline">Voice: {voiceRepliesEnabled ? 'On' : 'Off'}</span>
           </Button>
 
           <DropdownMenu>
@@ -872,12 +1433,27 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48 rounded-xl p-1">
               <DropdownMenuItem
+                onClick={handleStartNewChat}
+                disabled={isSending}
+                className="gap-2 text-xs font-medium rounded-lg cursor-pointer"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-500" />
+                Start New Chat
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setHistoryDrawerOpen(true)}
+                className="gap-2 text-xs font-medium rounded-lg cursor-pointer"
+              >
+                <History className="h-3.5 w-3.5 text-muted-foreground" />
+                Chat History ({sessions.length})
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 onClick={() => setClearDialogOpen(true)}
                 disabled={messages.length === 0 || isClearing}
                 className="gap-2 text-xs font-medium text-rose-500 focus:text-rose-500 focus:bg-rose-500/10 rounded-lg cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Clear Chat History
+                Delete Current Chat
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -956,8 +1532,9 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
             </div>
             <h3 className="text-lg font-bold mb-1">Say hi to Lonki</h3>
             <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              Your personal Lonkind creator coach &amp; assistant. Pick a quick question below, type
-              a message, or tap/hold the mic to talk hands-free.
+              Your personal Lonkind creator coach &amp; AI assistant. Ask about space, science,
+              everyday life, or Lonkind — upload a photo for Vision analysis, tap the wand to
+              create custom images, or hold the mic to talk hands-free.
             </p>
           </div>
         ) : (
@@ -1005,8 +1582,77 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-indigo-500 dark:text-indigo-400">
                               <Sparkles className="h-2.5 w-2.5" />
-                              Lonkind AI
+                              {msg.isGeneratedImage ? 'Lonkind AI • Image Studio' : 'Lonkind AI'}
                             </span>
+                          </div>
+                        )}
+
+                        {/* Inline Uploaded Photo or AI-Generated Artwork (Data Saver Aware) */}
+                        {msg.imageUrl && (
+                          <div className="mb-2">
+                            {dataSaverActive && !loadedDataSaverImages[msg.id] ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLoadedDataSaverImages((prev) => ({
+                                    ...prev,
+                                    [msg.id]: true,
+                                  }))
+                                }
+                                className={cn(
+                                  'w-full flex items-center justify-center gap-2 px-3 py-4 rounded-xl border text-xs font-medium transition-colors',
+                                  isModel
+                                    ? 'bg-secondary/50 border-border/70 text-foreground hover:bg-secondary'
+                                    : 'bg-indigo-700/60 border-indigo-400/40 text-white hover:bg-indigo-700/80'
+                                )}
+                              >
+                                <ImageIcon className="h-4 w-4 shrink-0" />
+                                <span>
+                                  Tap to view {msg.isGeneratedImage ? 'AI image' : 'photo'} (Data Saver)
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="relative group overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-black/5">
+                                <a
+                                  href={msg.imageUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="block"
+                                  title="Open full image in new tab"
+                                >
+                                  <img
+                                    src={msg.imageUrl}
+                                    alt={msg.isGeneratedImage ? 'Lonki AI generated image' : 'Uploaded photo'}
+                                    loading="lazy"
+                                    className="w-full max-h-72 object-cover rounded-xl transition-transform duration-200 group-hover:scale-[1.01]"
+                                  />
+                                </a>
+                                {msg.isGeneratedImage && (
+                                  <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownloadGeneratedImage(msg.imageUrl!, msg.id)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-600/90 hover:bg-indigo-700 text-white text-[11px] font-semibold backdrop-blur-sm shadow-sm transition-colors"
+                                      title="Download generated image"
+                                    >
+                                      <Download className="h-3 w-3" />
+                                      <span>Download</span>
+                                    </button>
+                                    <a
+                                      href={msg.imageUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/70 hover:bg-black/85 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors"
+                                      title="Open full size"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -1091,14 +1737,24 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
               })}
             </AnimatePresence>
 
-            {/* WhatsApp-Style Typing Bubble */}
+            {/* WhatsApp-Style Typing / Generating Bubble */}
             {isSending && (
               <div className="flex w-full justify-start pt-1">
                 <div className="bg-background dark:bg-zinc-900 border border-border/60 rounded-2xl rounded-bl-sm px-3.5 py-2.5 shadow-sm flex items-center gap-2">
                   <span className="text-[10px] font-bold text-indigo-500 dark:text-indigo-400">
                     Lonkind AI
                   </span>
-                  {dataSaverActive ? (
+                  {isGeneratingImage ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Wand2 className={cn('h-3.5 w-3.5 text-indigo-500', !dataSaverActive && 'animate-pulse')} />
+                      Creating your image...
+                    </span>
+                  ) : isUploadingPhoto ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Loader2 className={cn('h-3.5 w-3.5 text-indigo-500', !dataSaverActive && 'animate-spin')} />
+                      Uploading photo...
+                    </span>
+                  ) : dataSaverActive ? (
                     <span className="text-xs text-muted-foreground">typing...</span>
                   ) : (
                     <div className="flex items-center gap-1">
@@ -1123,10 +1779,19 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         )}
       </div>
 
-      {/* Bottom WhatsApp-Style Message & Walkie-Talkie Voice Bar */}
+      {/* Bottom WhatsApp-Style Message, Vision Photo, Image Studio & Walkie-Talkie Voice Bar */}
       <div className="p-2.5 sm:p-3 bg-background/95 backdrop-blur-xl border-t border-border/60 shrink-0 space-y-2">
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handlePhotoSelected}
+          className="hidden"
+          aria-label="Upload photo for Lonki Vision"
+        />
+
         {/* Interactive Quick-Reply Suggestion Chips (Horizontal Scrollable) */}
-        {!isRecording && (
+        {!isRecording && !attachedPhoto && !imageGenMode && (
           <div
             className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-0.5 px-0.5"
             aria-label="Quick questions for Lonki"
@@ -1143,6 +1808,56 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                 <span>{chip}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Attached Photo Preview Bar (Vision Mode) */}
+        {!isRecording && attachedPhoto && (
+          <div className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-2xl bg-secondary/70 dark:bg-zinc-900 border border-indigo-500/35 shadow-sm">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={attachedPhoto.previewUrl}
+                alt="Attached preview"
+                className="h-11 w-11 rounded-xl object-cover border border-border/70 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground truncate">
+                  Photo ready for Lonki Vision
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  Ask a question about this photo or tap send
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleRemoveAttachedPhoto}
+              disabled={isSending}
+              className="h-7 w-7 rounded-full inline-flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 shrink-0 transition-colors"
+              aria-label="Remove attached photo"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Create Image Mode Banner */}
+        {!isRecording && imageGenMode && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-500/10 border border-indigo-500/35 text-indigo-600 dark:text-indigo-300 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wand2 className="h-4 w-4 shrink-0" />
+              <span className="font-medium truncate">
+                Create Image Mode — describe any artwork, scene, or creator thumbnail
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setImageGenMode(false)}
+              className="p-0.5 rounded-full hover:bg-indigo-500/20 shrink-0"
+              aria-label="Exit Create Image mode"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
@@ -1229,32 +1944,88 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
             </Button>
           </div>
         ) : (
-          /* Standard WhatsApp-Style Message Pill: Mic switches smoothly to Send when typing */
+          /* Standard WhatsApp-Style Message Pill: Photo + Image Studio + Textarea + Mic/Send */
           <div className="flex items-end gap-2">
-            <div className="flex-1 flex items-end bg-secondary/50 dark:bg-zinc-900/90 border border-border/80 rounded-3xl px-3.5 py-1 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500/50 transition-all">
+            <div
+              className={cn(
+                'flex-1 flex items-end gap-1 bg-secondary/50 dark:bg-zinc-900/90 border rounded-3xl px-2 py-1 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all',
+                imageGenMode
+                  ? 'border-indigo-500/60 focus-within:border-indigo-500'
+                  : 'border-border/80 focus-within:border-indigo-500/50'
+              )}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={isSending}
+                onClick={() => photoInputRef.current?.click()}
+                title="Upload a photo for Lonki to examine"
+                aria-label="Upload photo"
+                className={cn(
+                  'h-9 w-9 shrink-0 rounded-full mb-0.5 transition-colors',
+                  attachedPhoto
+                    ? 'text-indigo-500 bg-indigo-500/15 hover:bg-indigo-500/20'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-accent/70'
+                )}
+              >
+                <ImagePlus className="h-4 w-4" />
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={isSending}
+                onClick={handleToggleImageGenMode}
+                title={imageGenMode ? 'Exit Create Image Mode' : 'Create an AI image with Lonki'}
+                aria-label="Toggle Create Image Mode"
+                className={cn(
+                  'h-9 w-9 shrink-0 rounded-full mb-0.5 transition-colors',
+                  imageGenMode
+                    ? 'text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm'
+                    : 'text-muted-foreground hover:text-indigo-500 hover:bg-indigo-500/10'
+                )}
+              >
+                <Wand2 className="h-4 w-4" />
+              </Button>
+
               <Textarea
                 ref={textareaRef}
-                placeholder="Message Lonkind AI..."
+                placeholder={
+                  imageGenMode
+                    ? 'Describe the image you want Lonki to create...'
+                    : attachedPhoto
+                    ? 'Ask Lonki anything about this photo...'
+                    : 'Message Lonkind AI...'
+                }
                 value={question}
                 onChange={handleInput}
                 onKeyDown={handleKeyDown}
                 disabled={isSending}
-                className="min-h-[40px] max-h-[132px] resize-none border-0 focus-visible:ring-0 bg-transparent py-2.5 px-0 text-sm sm:text-[15px] no-scrollbar shadow-none"
+                className="min-h-[40px] max-h-[132px] resize-none border-0 focus-visible:ring-0 bg-transparent py-2.5 px-1.5 text-sm sm:text-[15px] no-scrollbar shadow-none"
                 rows={1}
               />
             </div>
 
-            {hasTypedText ? (
+            {canSend ? (
               <Button
                 type="button"
                 onClick={() => sendPrompt(question)}
                 disabled={isSending}
                 size="icon"
-                className="h-11 w-11 shrink-0 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition-transform active:scale-95"
-                aria-label="Send message"
+                className={cn(
+                  'h-11 w-11 shrink-0 rounded-full text-white shadow-md transition-transform active:scale-95',
+                  imageGenMode
+                    ? 'bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                )}
+                aria-label={imageGenMode ? 'Generate image' : 'Send message'}
               >
                 {isSending ? (
                   <Loader2 className={cn('h-4 w-4', !dataSaverActive && 'animate-spin')} />
+                ) : imageGenMode ? (
+                  <Wand2 className="h-5 w-5" />
                 ) : (
                   <Send className="h-5 w-5 ml-0.5" />
                 )}

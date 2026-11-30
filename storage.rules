@@ -133,6 +133,31 @@ service firebase.storage {
     }
 
     /* ====================================================================== */
+    /* LONKI USER PHOTO UPLOADS (`lonki_uploads/{userId}/...`) — max 5 MB     */
+    /* ====================================================================== */
+
+    // Lonki user photo uploads: max 5MB, images only, isolated per user
+    match /lonki_uploads/{userId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if request.auth != null
+                   && request.auth.uid == userId
+                   && request.resource != null
+                   && request.resource.size < 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    /* ====================================================================== */
+    /* LONKI AI GENERATED MEDIA (`lonkind_ai_media/{userId}/...`) — owner     */
+    /* ====================================================================== */
+
+    match /lonkind_ai_media/{userId}/{fileName} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isImageUnder5MB(fileName);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    /* ====================================================================== */
     /* PRIVATE DATABASE BACKUPS (`backups/**`) — SERVER ADMIN SDK ONLY        */
     /* ====================================================================== */
 
