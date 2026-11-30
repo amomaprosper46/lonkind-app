@@ -317,11 +317,11 @@ export default function SettingsHomePage() {
           },
           {
             id: 'refund-link',
-            title: 'Virtual Coins & Refund Policy',
-            subtitle: 'Flutterwave PCI-DSS security, 20% bonus & refund timelines',
+            title: 'Virtual Coins, Gifts, Ads & Refund Policy',
+            subtitle: 'Flutterwave PCI-DSS security, 20% bonus, Diamonds, ads & refund rules',
             icon: <Coins className="h-4 w-4 text-amber-500" />,
             href: '/refund-policy',
-            keywords: 'refund policy coins bonus flutterwave payouts',
+            keywords: 'virtual coins gifts ads refund policy bonus flutterwave payouts chargeback diamonds',
           },
           {
             id: 'help-center',

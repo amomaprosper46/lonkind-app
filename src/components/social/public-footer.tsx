@@ -29,7 +29,7 @@ export function PublicFooter() {
             Terms of Service
           </Link>
           <Link href="/refund-policy" className="hover:text-primary transition-colors">
-            Coins &amp; Refund Policy
+            Virtual Coins, Gifts, Ads &amp; Refund Policy
           </Link>
           <Link href="/contact" className="hover:text-primary transition-colors">
             Help &amp; Support

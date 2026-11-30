@@ -552,7 +552,7 @@ function SocialHomePageInner() {
                     <span className="hidden sm:inline opacity-50">•</span>
                     <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
                     <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Coins &amp; Refund Policy</Link>
+                    <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
                     <span className="hidden sm:inline opacity-50">•</span>
                     <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
                   </div>

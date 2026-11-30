@@ -53,7 +53,7 @@ export async function assertEmailVerifiedForAction(
     if (!authUser.emailVerified) {
       return {
         allowed: false,
-        error: `Please verify your Gmail address before unlocking ${actionLabel}. Check your inbox for the verification link.`,
+        error: `Please verify your Gmail address with your 6-digit code before unlocking ${actionLabel}.`,
       };
     }
 

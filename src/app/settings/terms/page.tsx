@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     'Official Lonkind (lonkind.com) Terms of Service governing user accounts, live-streaming guidelines, Creator Wallet virtual currency, and community standards.',
 };
 
-const LAST_UPDATED = 'November 29, 2026';
+const LAST_UPDATED = 'November 30, 2026';
 
 export default function SettingsTermsOfServicePage() {
   return (
@@ -51,7 +51,7 @@ export default function SettingsTermsOfServicePage() {
               1. Eligibility &amp; Account Responsibility
             </h2>
             <ul className="list-disc pl-5 space-y-2">
-              <li>You must be at least <strong className="text-foreground">18 years old</strong> with a verified Date of Birth, real first and last name, verified <code className="text-xs bg-muted px-1 py-0.5 rounded">@gmail.com</code> email, and unique verified phone number to use Lonkind, host live streams, purchase Coins, run Promotions, or withdraw Creator earnings.</li>
+              <li>You must be at least <strong className="text-foreground">18 years old</strong> with a verified Date of Birth, real first and last name, a verified <code className="text-xs bg-muted px-1 py-0.5 rounded">@gmail.com</code> email address, and a unique verified phone number (where applicable) to use Lonkind, host live streams, purchase Coins, run Promotions, or withdraw Creator earnings.</li>
               <li>You are responsible for safeguarding your login credentials and keeping your security settings up to date.</li>
               <li>Impersonating another person, brand, or official Lonkind staff member is strictly prohibited.</li>
             </ul>
@@ -108,9 +108,12 @@ export default function SettingsTermsOfServicePage() {
                 anti-fraud ledger verification, minimum withdrawal limits, and applicable local payment processor fees.
               </li>
               <li>
-                <strong className="text-foreground">Anti-Gift-Cycling, Fraud &amp; Chargebacks:</strong> Any fraudulent purchase,
-                unauthorized chargeback, duplicate-account bonus farming, or artificial gift-cycling scheme may result in immediate forfeiture of
-                disputed balances and permanent account suspension.
+                <strong className="text-foreground">Anti-Gift-Cycling, Fraud &amp; Chargebacks:</strong> Before initiating a bank or card chargeback, please contact Lonkind Support first under our 30-day informal resolution window. Any fraudulent purchase,
+                unwarranted or abusive chargeback, duplicate-account bonus farming, or artificial gift-cycling scheme may result in immediate account suspension, reversal/deduction of associated Virtual Coins, Diamonds, or ad credits, and permanent restriction from future purchases — see our{' '}
+                <Link href="/refund-policy#chargebacks" className="text-primary underline font-semibold">
+                  Virtual Coins, Gifts, Ads &amp; Refund Policy
+                </Link>
+                .
               </li>
             </ul>
           </section>

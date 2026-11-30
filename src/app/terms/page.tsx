@@ -40,8 +40,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.3';
-const LAST_UPDATED = 'November 29, 2026';
+const POLICY_VERSION = 'v3.4';
+const LAST_UPDATED = 'November 30, 2026';
 
 export default function TermsPage() {
   return (
@@ -107,10 +107,11 @@ export default function TermsPage() {
             </p>
             <p>
               <strong className="text-foreground">Authentic Identity &amp; Verification:</strong>{' '}
-              New accounts require a valid <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code>{' '}
-              address, realistic first and last names, and a unique verified mobile phone number.
-              Disposable email services, duplicate-account abuse, and impersonation of other
-              individuals or brands are strictly prohibited.
+              New accounts require a verified{' '}
+              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
+              address, realistic first and last names, and a unique verified mobile phone number
+              (where applicable). Disposable email services, duplicate-account abuse, and
+              impersonation of other individuals or brands are strictly prohibited.
             </p>
           </CardContent>
         </Card>
@@ -235,9 +236,26 @@ export default function TermsPage() {
             <p>
               <strong className="text-foreground">Supported Currencies &amp; Timelines:</strong> We
               support <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
-              Creator withdrawals require account verification and meeting the minimum payout
+              Creator withdrawals require account verification (18+, a verified{' '}
+              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
+              address, and verified phone number where applicable) and meeting the minimum payout
               threshold. Approved refunds via Flutterwave settle within{' '}
               <strong className="text-foreground">5–10 business days</strong>.
+            </p>
+            <p>
+              <strong className="text-foreground">Chargebacks &amp; Payment Disputes:</strong>{' '}
+              Before initiating any bank or card chargeback through Flutterwave or your card issuer,
+              you agree to contact Lonkind Support first under our 30-day informal resolution window.
+              Unwarranted, abusive, or fraudulent chargebacks may result in immediate account
+              suspension, reversal or deduction of associated Virtual Coins, Diamonds, or ad credits,
+              and permanent purchase restrictions, as detailed in our{' '}
+              <Link
+                href="/refund-policy#chargebacks"
+                className="text-primary underline font-semibold"
+              >
+                Virtual Coins, Gifts, Ads &amp; Refund Policy
+              </Link>
+              .
             </p>
           </CardContent>
         </Card>

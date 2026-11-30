@@ -27,11 +27,10 @@ import {
   RefreshCw,
   LogOut,
 } from 'lucide-react';
-import { auth, db } from '@/lib/firebase';
+import { auth, db, getAppCheckHeaders } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
   updateProfile,
-  sendEmailVerification,
   signInWithCustomToken,
   signOut,
   type User as FirebaseUser,
@@ -80,58 +79,79 @@ const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 100 }, (_, i) => String(CURRENT_YEAR - i));
 
 /**
- * Returns the Firebase Auth `actionCodeSettings` with a safe authorized continue URL
- * (`https://lonkind.com` in production, `window.location.origin` in local dev).
+ * Sends a 6-digit email verification code via Lonkind's secure Resend backend API.
  */
-export function buildVerificationActionCodeSettings() {
-  const isLocal =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  const continueUrl = isLocal ? window.location.origin : 'https://lonkind.com';
-  return {
-    url: continueUrl,
-    handleCodeInApp: false,
-  };
-}
-
-/**
- * Reliably sends Firebase Auth verification email with proper try/catch and fallback
- * if a custom continue URL is ever rejected by Firebase domain settings.
- */
-export async function sendReliableVerificationEmail(user: FirebaseUser): Promise<void> {
-  const actionCodeSettings = buildVerificationActionCodeSettings();
-  try {
-    await sendEmailVerification(user, actionCodeSettings);
-  } catch (err: any) {
-    const code = String(err?.code || '');
-    if (
-      code === 'auth/unauthorized-continue-uri' ||
-      code === 'auth/invalid-continue-uri'
-    ) {
-      // Fallback without custom continue URL so verification email still delivers
-      await sendEmailVerification(user);
-      return;
-    }
-    throw err;
+export async function sendReliableVerificationEmail(
+  user: FirebaseUser
+): Promise<{ alreadyVerified?: boolean }> {
+  const [token, appCheckHeaders] = await Promise.all([
+    user.getIdToken(),
+    getAppCheckHeaders(),
+  ]);
+  const res = await fetch('/api/auth/email-otp/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...appCheckHeaders,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Could not send your 6-digit verification code. Please try again.');
   }
+  return { alreadyVerified: Boolean(data.alreadyVerified) };
 }
 
 /**
- * Reusable Gmail Verification Pending Screen with 60-second Resend cooldown
- * and automatic 3-second polling so activating an account feels seamless.
+ * Verifies a 6-digit email verification code via backend Admin SDK and refreshes local auth state.
+ */
+export async function verifyEmailOtpCode(user: FirebaseUser, code: string): Promise<void> {
+  const cleanCode = code.replace(/\D/g, '').slice(0, 6);
+  if (cleanCode.length !== 6) {
+    throw new Error('Please enter the complete 6-digit verification code.');
+  }
+  const [token, appCheckHeaders] = await Promise.all([
+    user.getIdToken(),
+    getAppCheckHeaders(),
+  ]);
+  const res = await fetch('/api/auth/email-otp/verify', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...appCheckHeaders,
+    },
+    body: JSON.stringify({ code: cleanCode }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Invalid or expired verification code. Please try again.');
+  }
+  await user.reload().catch(() => {});
+  await user.getIdToken(true).catch(() => {});
+}
+
+/**
+ * Reusable 6-Digit Gmail Verification Screen with 60-second Resend cooldown.
+ * Users stay directly inside Lonkind — no link clicking or tab switching required.
  */
 export function EmailVerificationPendingScreen({
   email,
   onVerified,
   onSignOutAndBack,
+  initialCodeSent = false,
 }: {
   email?: string | null;
   onVerified: () => void;
   onSignOutAndBack?: () => void;
+  initialCodeSent?: boolean;
 }) {
-  const [isChecking, setIsChecking] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
-  const [cooldown, setCooldown] = useState(60);
+  const [cooldown, setCooldown] = useState(initialCodeSent ? 60 : 0);
+  const autoSentRef = React.useRef(initialCodeSent);
 
   // 60-second resend cooldown countdown
   useEffect(() => {
@@ -142,73 +162,63 @@ export function EmailVerificationPendingScreen({
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // Auto-poll Firebase Auth every 3 seconds for verification link click
+  // If a returning unverified user lands on this screen, automatically send a fresh 6-digit code once
   useEffect(() => {
-    const poll = setInterval(async () => {
-      try {
-        const current = auth.currentUser;
-        if (!current) return;
-        await current.reload();
-        if (current.emailVerified) {
-          clearInterval(poll);
-          await setDoc(
-            doc(db, 'users', current.uid),
-            { emailVerified: true, updatedAt: new Date().toISOString() },
-            { merge: true }
-          ).catch(() => {});
-          toast({
-            title: '🎉 Gmail Verified!',
-            description: 'Welcome to Lonkind! Your account is now active.',
-          });
+    if (autoSentRef.current) return;
+    const current = auth.currentUser;
+    if (!current) return;
+    autoSentRef.current = true;
+    sendReliableVerificationEmail(current)
+      .then((res) => {
+        if (res.alreadyVerified) {
           onVerified();
+        } else {
+          setCooldown(60);
         }
-      } catch {
-        // Ignore transient poll errors
-      }
-    }, 3000);
-    return () => clearInterval(poll);
+      })
+      .catch(() => {
+        // User can tap Resend manually if within cooldown
+      });
   }, [onVerified]);
 
-  const handleManualCheck = async () => {
-    setIsChecking(true);
+  const handleVerifyCode = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanCode.length !== 6) {
+      toast({
+        variant: 'destructive',
+        title: '6-Digit Code Required',
+        description: 'Please enter the 6-digit code sent to your Gmail.',
+      });
+      return;
+    }
+
+    const current = auth.currentUser;
+    if (!current) {
+      toast({
+        variant: 'destructive',
+        title: 'Session Not Found',
+        description: 'Please sign in with your Gmail and password to continue.',
+      });
+      return;
+    }
+
+    setIsVerifying(true);
     try {
-      const current = auth.currentUser;
-      if (!current) {
-        toast({
-          variant: 'destructive',
-          title: 'Session Not Found',
-          description: 'Please sign in with your Gmail and password to continue.',
-        });
-        return;
-      }
-      await current.reload();
-      if (current.emailVerified) {
-        await setDoc(
-          doc(db, 'users', current.uid),
-          { emailVerified: true, updatedAt: new Date().toISOString() },
-          { merge: true }
-        ).catch(() => {});
-        toast({
-          title: '🎉 Gmail Verified!',
-          description: 'Welcome to Lonkind! Your account is now active.',
-        });
-        onVerified();
-      } else {
-        toast({
-          variant: 'destructive',
-          title: 'Not Verified Yet',
-          description:
-            'Please open your Gmail Inbox or Spam folder and click the verification link first.',
-        });
-      }
+      await verifyEmailOtpCode(current, cleanCode);
+      toast({
+        title: '🎉 Gmail Verified!',
+        description: 'Welcome to Lonkind! Your email is now verified.',
+      });
+      onVerified();
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Verification Check Failed',
-        description: err?.message || 'Please try again.',
+        title: 'Verification Failed',
+        description: safeErrorMessage(err),
       });
     } finally {
-      setIsChecking(false);
+      setIsVerifying(false);
     }
   };
 
@@ -219,18 +229,27 @@ export function EmailVerificationPendingScreen({
 
     setIsResending(true);
     try {
-      await sendReliableVerificationEmail(current);
+      const res = await sendReliableVerificationEmail(current);
+      if (res.alreadyVerified) {
+        toast({
+          title: '🎉 Gmail Already Verified!',
+          description: 'Continuing to your Lonkind account...',
+        });
+        onVerified();
+        return;
+      }
       setCooldown(60);
+      setOtpCode('');
       toast({
-        title: '📧 Verification Email Resent!',
-        description: 'Check your Gmail Inbox or Spam folder for the fresh activation link.',
+        title: '📧 6-Digit Code Sent!',
+        description: 'Check your Gmail Inbox or Spam folder for your new 6-digit code.',
       });
     } catch (err: any) {
-      const msg =
-        err?.code === 'auth/too-many-requests'
-          ? 'Please wait a minute before requesting another verification email.'
-          : err?.message || 'Could not resend verification email.';
-      toast({ variant: 'destructive', title: 'Resend Failed', description: msg });
+      toast({
+        variant: 'destructive',
+        title: 'Resend Failed',
+        description: safeErrorMessage(err),
+      });
     } finally {
       setIsResending(false);
     }
@@ -242,19 +261,21 @@ export function EmailVerificationPendingScreen({
   };
 
   return (
-    <div className="flex flex-col items-center justify-center py-5 space-y-5 text-center">
+    <form
+      onSubmit={handleVerifyCode}
+      className="flex flex-col items-center justify-center py-4 space-y-5 text-center"
+    >
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
         <Mail className="h-8 w-8" />
       </div>
 
       <div className="space-y-2 max-w-sm mx-auto">
         <h3 className="text-xl font-extrabold text-foreground">
-          Verify Your Gmail Address
+          Enter Your 6-Digit Gmail Code
         </h3>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Verification link sent to your Gmail! Check your{' '}
-          <strong className="text-foreground">Inbox or Spam folder</strong> and click the link to
-          activate your account.
+          We sent a 6-digit verification code to your Gmail. Check your{' '}
+          <strong className="text-foreground">Inbox or Spam folder</strong> and enter it below.
         </p>
         {email && (
           <p className="text-xs font-mono bg-muted/60 rounded-lg px-3 py-1.5 inline-block text-foreground">
@@ -263,20 +284,29 @@ export function EmailVerificationPendingScreen({
         )}
       </div>
 
-      <div className="flex items-center gap-2 text-xs font-semibold text-primary bg-primary/10 px-4 py-2 rounded-full">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        <span>Waiting for you to click the link...</span>
+      <div className="w-full max-w-sm space-y-2">
+        <SixDigitOtpInput
+          value={otpCode}
+          onChange={setOtpCode}
+          disabled={isVerifying}
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Code expires in 10 minutes
+        </p>
       </div>
 
       <div className="space-y-2.5 w-full max-w-sm pt-1">
         <Button
-          type="button"
-          onClick={handleManualCheck}
-          className="w-full h-11 rounded-xl font-bold"
-          disabled={isChecking}
+          type="submit"
+          className="w-full h-11 rounded-xl font-bold gap-2"
+          disabled={isVerifying || otpCode.replace(/\D/g, '').length !== 6}
         >
-          {isChecking && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          I&apos;ve Verified My Gmail
+          {isVerifying ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4" />
+          )}
+          {isVerifying ? 'Verifying Code...' : 'Verify 6-Digit Code'}
         </Button>
 
         <Button
@@ -292,8 +322,8 @@ export function EmailVerificationPendingScreen({
             <RefreshCw className="h-4 w-4" />
           )}
           {cooldown > 0
-            ? `Resend Verification Email (${cooldown}s)`
-            : 'Resend Verification Email'}
+            ? `Resend 6-Digit Code (${cooldown}s)`
+            : 'Resend 6-Digit Code'}
         </Button>
 
         {onSignOutAndBack && (
@@ -309,7 +339,7 @@ export function EmailVerificationPendingScreen({
           </Button>
         )}
       </div>
-    </div>
+    </form>
   );
 }
 
@@ -486,22 +516,22 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         console.warn('[SignUp] Initial Firestore profile write warning:', profileErr?.message);
       }
 
-      // 4. Immediately send Firebase Email Verification Link with proper try/catch
+      // 4. Immediately send 6-digit Gmail Verification Code via backend API
       try {
         await sendReliableVerificationEmail(user);
         toast({
-          title: '📧 Verification Link Sent!',
+          title: '📧 6-Digit Code Sent!',
           description:
-            'Verification link sent to your Gmail! Check your Inbox or Spam folder and click the link to activate your account.',
+            'We sent a 6-digit verification code to your Gmail. Check your Inbox or Spam folder and enter it below.',
         });
       } catch (emailErr: any) {
-        console.error('[SignUp] sendEmailVerification failed:', emailErr);
+        console.error('[SignUp] email OTP send failed:', emailErr);
         toast({
           variant: 'destructive',
-          title: 'Account Created — Click Resend Email',
+          title: 'Account Created — Tap Resend Code',
           description: safeErrorMessage(
             emailErr,
-            'Account created, but we could not send the email right away. Click "Resend Verification Email" below.'
+            'Account created, but we could not send the code right away. Tap "Resend 6-Digit Code" below.'
           ),
         });
       }
@@ -653,6 +683,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
     return (
       <EmailVerificationPendingScreen
         email={registeredEmail || auth.currentUser?.email}
+        initialCodeSent={true}
         onVerified={onSignUp}
         onSignOutAndBack={() => setIsWaitingForEmail(false)}
       />

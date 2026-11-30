@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   RefreshCw,
   Lock,
+  Scale,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -27,13 +28,13 @@ export const metadata: Metadata = {
       'Transparent global policy for Virtual Coins, 20% first-time bonus, creator payouts, Flutterwave PCI-DSS Level 1 security, and ad refunds on lonkind.com.',
     url: 'https://lonkind.com/refund-policy',
     siteName: 'Lonkind',
-    images: [{ url: 'https://lonkind.com/og-banner.png', width: 1200, height: 630, alt: 'Lonkind Refund Policy' }],
+    images: [{ url: 'https://lonkind.com/og-banner.png', width: 1200, height: 630, alt: 'Lonkind Virtual Coins, Gifts, Ads & Refund Policy' }],
     type: 'website',
   },
 };
 
-const POLICY_VERSION = 'v3.3';
-const LAST_UPDATED = 'November 29, 2026';
+const POLICY_VERSION = 'v3.4';
+const LAST_UPDATED = 'November 30, 2026';
 
 export default function RefundPolicyPage() {
   return (
@@ -107,9 +108,11 @@ export default function RefundPolicyPage() {
             <p>
               <strong className="text-foreground">Supported Currencies &amp; Settlement Rules:</strong>{' '}
               We support <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
-              Creator payouts require account verification (18+, verified email, and verified phone)
-              and meeting the minimum payout threshold (1,000 Diamonds / $15 USD equivalent).
-              Approved refunds processed via Flutterwave settle within{' '}
+              Creator payouts require full account verification (18+ Date of Birth, a verified{' '}
+              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
+              address, and a verified mobile phone number where applicable) and meeting the minimum
+              payout threshold (1,000 Diamonds / $15 USD equivalent). Approved refunds processed via
+              Flutterwave settle within{' '}
               <strong className="text-foreground">5–10 business days</strong>.
             </p>
           </CardContent>
@@ -155,10 +158,32 @@ export default function RefundPolicyPage() {
                 3. Creator Earnings &amp; Payouts
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-sm text-muted-foreground leading-relaxed">
+            <CardContent className="text-sm text-muted-foreground space-y-2.5 leading-relaxed">
               <p>
-                Verified 18+ creators may withdraw genuine gift earnings once reaching the minimum
-                threshold. Promotional credits and ad spend are kept separate from withdrawable
+                <strong className="text-foreground">Virtual Gifts to Diamonds Conversion:</strong>{' '}
+                When viewers send virtual gifts purchased with Virtual Coins during live streams or
+                on posts, the recipient creator&apos;s earnings balance is credited in{' '}
+                <strong className="text-foreground">Diamonds</strong> based on Lonkind&apos;s
+                active gift-to-Diamond conversion schedule.
+              </p>
+              <p>
+                <strong className="text-foreground">Fees, Conversion Rates &amp; Minimum Withdrawal:</strong>{' '}
+                Creator payouts are calculated{' '}
+                <strong className="text-foreground">
+                  net of platform service fees / revenue share
+                </strong>{' '}
+                and any applicable Flutterwave payment processing or currency conversion fees.
+                Current Diamond-to-cash conversion rates and estimated net payout amounts are
+                displayed transparently inside your Creator Wallet dashboard prior to confirming any
+                withdrawal.
+              </p>
+              <p>
+                Verified 18+ creators (with a verified{' '}
+                <code className="text-xs bg-muted px-1 rounded">@gmail.com</code> email address and
+                verified phone number where applicable) may withdraw genuine Diamond earnings once
+                reaching the minimum payout threshold of{' '}
+                <strong className="text-foreground">1,000 Diamonds ($15 USD equivalent)</strong>.
+                Promotional bonus coins and ad spend are kept strictly separate from withdrawable
                 creator balances.
               </p>
             </CardContent>
@@ -168,27 +193,48 @@ export default function RefundPolicyPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base font-extrabold flex items-center gap-2">
                 <Megaphone className="h-5 w-5 text-sky-500" />
-                4. Sponsored Ads &amp; Refunds
+                4. Sponsored Ads &amp; Ad Refunds
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
+            <CardContent className="text-sm text-muted-foreground space-y-2.5 leading-relaxed">
               <p>
                 Official Lonkind promotions boost genuine interest-based reach for{' '}
                 <strong className="text-foreground">
                   Views, Likes, Live Stream Visitors, and External Link Clicks
                 </strong>{' '}
-                — never guaranteed or paid followers. User-submitted promotions are reviewed before
-                publication. If a promotion is not approved:
+                — never guaranteed or paid followers. All user-submitted promotions are reviewed
+                before publication:
               </p>
-              <ul className="list-disc pl-5 space-y-1">
+              <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong className="text-foreground">Coin-Paid Promotions:</strong> 100% of spent
-                  Coins are returned to your promotional Coin balance.
+                  <strong className="text-foreground">Pre-Publication Rejections:</strong> If a
+                  promotion is not approved prior to going live, Coin-paid promotions receive 100%
+                  of spent Coins back to the promotional Coin balance, and direct Flutterwave
+                  payments receive a full refund back to the original payment method within{' '}
+                  <strong className="text-foreground">5–10 business days</strong>.
                 </li>
                 <li>
-                  <strong className="text-foreground">Direct Payments:</strong> Full refunds are
-                  issued back to your original payment method via Flutterwave within{' '}
-                  <strong className="text-foreground">5–10 business days</strong>.
+                  <strong className="text-foreground">
+                    Paused or Completed Campaigns with Unspent Funds:
+                  </strong>{' '}
+                  If an advertiser voluntarily pauses a campaign or a campaign ends with unused
+                  budget, any unspent portion remains available as{' '}
+                  <strong className="text-foreground">non-withdrawable promotional ad credit</strong>{' '}
+                  for future approved campaigns (or, for direct Flutterwave payments where eligible
+                  upon support review or required by law, a pro-rata refund of the strictly unspent
+                  balance, excluding delivered impressions and non-refundable gateway processing
+                  fees).
+                </li>
+                <li>
+                  <strong className="text-foreground">
+                    Mid-Campaign Rejection for Policy Violations:
+                  </strong>{' '}
+                  If an approved promotion is halted or removed mid-campaign due to a violation of
+                  our Terms of Service, Acceptable Use, or Anti-Manipulation rules (such as altered
+                  destination links, prohibited claims, or follower-selling), the already-spent
+                  portion is strictly <strong className="text-foreground">non-refundable</strong>{' '}
+                  and any remaining unspent campaign balance may be{' '}
+                  <strong className="text-foreground">forfeited</strong>.
                 </li>
               </ul>
             </CardContent>
@@ -218,6 +264,42 @@ export default function RefundPolicyPage() {
               Technologies is not responsible for payments made to unauthorized third-party sites,
               and promotional credits or balances forfeited due to manipulation or policy violations
               are strictly non-refundable.
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card id="chargebacks" className="rounded-2xl border-amber-500/35 bg-amber-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+              <Scale className="h-5 w-5 text-amber-500" />
+              6. Chargebacks &amp; Payment Disputes
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground space-y-2.5 leading-relaxed">
+            <p>
+              <strong className="text-foreground">Contact Support First (30-Day Informal Resolution):</strong>{' '}
+              If you believe a charge was made in error, duplicated, or unauthorized, you agree to
+              contact Lonkind Support at{' '}
+              <a href="mailto:support@lonkind.com" className="text-primary underline font-semibold">
+                support@lonkind.com
+              </a>{' '}
+              (or via our Help &amp; Support Center) first under our{' '}
+              <strong className="text-foreground">30-day informal resolution window</strong> before
+              initiating a bank or card chargeback through Flutterwave or your card issuer.
+            </p>
+            <p>
+              <strong className="text-foreground">Abusive or Fraudulent Chargebacks:</strong>{' '}
+              Initiating an unwarranted, abusive, or fraudulent chargeback for delivered Virtual
+              Coins, sent virtual gifts, or delivered ad impressions may result in{' '}
+              <strong className="text-foreground">immediate account suspension</strong>,{' '}
+              <strong className="text-foreground">
+                reversal or deduction of associated Virtual Coins, Diamonds, or ad credits
+              </strong>
+              , and{' '}
+              <strong className="text-foreground">
+                permanent restriction from future purchases or creator payouts
+              </strong>
+              . Statutory consumer rights under applicable law remain unaffected.
             </p>
           </CardContent>
         </Card>

@@ -3,9 +3,10 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { collection, addDoc, doc, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
-import { sendEmailVerification } from 'firebase/auth';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, db, storage } from '@/lib/firebase';
+import { SixDigitOtpInput } from './six-digit-otp-input';
+import { sendReliableVerificationEmail, verifyEmailOtpCode } from './sign-up-form';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -665,8 +666,9 @@ export default function PreLiveStudio({
     }
   };
 
-  // Email Verification Gate Modal State (for regular newly registered Gmail users only)
+  // Email Verification Gate Modal State (6-digit email OTP for regular newly registered Gmail users)
   const [showEmailVerifyDialog, setShowEmailVerifyDialog] = useState(false);
+  const [emailOtpCode, setEmailOtpCode] = useState('');
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
   const [isResendingEmail, setIsResendingEmail] = useState(false);
   const [resendCooldownSec, setResendCooldownSec] = useState(0);
@@ -743,73 +745,66 @@ export default function PreLiveStudio({
     }
   };
 
-  const handleResendLiveVerificationEmail = async () => {
+  const handleResendLiveVerificationEmail = async (silent = false) => {
     const current = auth.currentUser;
     if (!current || isResendingEmail || resendCooldownSec > 0) return;
     setIsResendingEmail(true);
     try {
-      const continueUrl =
-        typeof window !== 'undefined' && window.location?.origin
-          ? window.location.origin
-          : 'https://lonkind.com';
-      try {
-        await sendEmailVerification(current, { url: continueUrl, handleCodeInApp: false });
-      } catch (firstErr: any) {
-        if (
-          firstErr?.code === 'auth/unauthorized-continue-uri' ||
-          firstErr?.code === 'auth/invalid-continue-uri'
-        ) {
-          await sendEmailVerification(current);
-        } else {
-          throw firstErr;
-        }
+      const res = await sendReliableVerificationEmail(current);
+      if (res.alreadyVerified) {
+        setShowEmailVerifyDialog(false);
+        startGoLiveCountdownNow();
+        return;
       }
       setResendCooldownSec(60);
-      toast({
-        title: 'Verification Link Sent',
-        description: `We sent a fresh verification link to ${current.email}. Check your Inbox or Spam folder.`,
-      });
+      setEmailOtpCode('');
+      if (!silent) {
+        toast({
+          title: '6-Digit Code Sent',
+          description: `We sent a 6-digit verification code to ${current.email}. Check your Inbox or Spam folder.`,
+        });
+      }
     } catch (err: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Could not resend link',
-        description: safeErrorMessage(err),
-      });
+      if (!silent) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not send code',
+          description: safeErrorMessage(err),
+        });
+      }
     } finally {
       setIsResendingEmail(false);
     }
   };
 
-  const handleRefreshAndGoLive = async () => {
+  const handleVerifyEmailCodeAndGoLive = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const current = auth.currentUser;
     if (!current || isCheckingVerification) return;
+    const cleanCode = emailOtpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanCode.length !== 6) {
+      toast({
+        variant: 'destructive',
+        title: '6-Digit Code Required',
+        description: 'Please enter the 6-digit verification code sent to your Gmail.',
+      });
+      return;
+    }
+
     setIsCheckingVerification(true);
     try {
-      await current.reload();
-      if (auth.currentUser?.emailVerified) {
-        await setDoc(
-          doc(db, 'users', current.uid),
-          { emailVerified: true, updatedAt: new Date().toISOString() },
-          { merge: true }
-        ).catch(() => {});
-        setShowEmailVerifyDialog(false);
-        toast({
-          title: 'Gmail Verified!',
-          description: 'Your email is verified — starting your live stream now.',
-        });
-        startGoLiveCountdownNow();
-      } else {
-        toast({
-          variant: 'destructive',
-          title: 'Still waiting for verification',
-          description:
-            'Please open the verification email in your Gmail Inbox or Spam folder, click the link, then tap "I\'ve Verified — Refresh".',
-        });
-      }
+      await verifyEmailOtpCode(current, cleanCode);
+      setShowEmailVerifyDialog(false);
+      setEmailOtpCode('');
+      toast({
+        title: 'Gmail Verified!',
+        description: 'Your email is verified — starting your live stream now.',
+      });
+      startGoLiveCountdownNow();
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Refresh failed',
+        title: 'Verification Failed',
         description: safeErrorMessage(err),
       });
     } finally {
@@ -825,6 +820,10 @@ export default function PreLiveStudio({
       const canGoLive = await checkEmailVerificationBeforeLive();
       if (!canGoLive) {
         setShowEmailVerifyDialog(true);
+        // Automatically send a fresh 6-digit code if not already within cooldown
+        if (resendCooldownSec === 0) {
+          handleResendLiveVerificationEmail(true);
+        }
         return;
       }
       startGoLiveCountdownNow();
@@ -1640,7 +1639,7 @@ export default function PreLiveStudio({
         </section>
       </main>
 
-      {/* Clean Email Verification Popup for Unverified New Gmail Accounts */}
+      {/* Clean 6-Digit Email Verification Popup for Unverified New Gmail Accounts */}
       <Dialog open={showEmailVerifyDialog} onOpenChange={setShowEmailVerifyDialog}>
         <DialogContent className="max-w-md rounded-2xl border-zinc-800 bg-zinc-950 text-zinc-100">
           <DialogHeader>
@@ -1651,47 +1650,53 @@ export default function PreLiveStudio({
               Please verify your Gmail address before going live
             </DialogTitle>
             <DialogDescription className="text-center text-xs sm:text-sm text-zinc-400 leading-relaxed pt-1">
-              We sent a verification link to{' '}
+              Enter the 6-digit verification code sent to{' '}
               <span className="font-semibold text-zinc-200">
                 {auth.currentUser?.email || 'your Gmail address'}
-              </span>
-              . Click the link in your Inbox or Spam folder, then tap refresh below to start
-              streaming immediately.
+              </span>{' '}
+              (check your Inbox or Spam folder).
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-2.5 pt-2">
-            <Button
-              type="button"
-              onClick={handleRefreshAndGoLive}
+          <form onSubmit={handleVerifyEmailCodeAndGoLive} className="space-y-4 pt-2">
+            <SixDigitOtpInput
+              value={emailOtpCode}
+              onChange={setEmailOtpCode}
               disabled={isCheckingVerification}
-              className="w-full h-11 rounded-xl font-bold bg-indigo-600 hover:bg-indigo-700 text-white gap-2"
-            >
-              {isCheckingVerification ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4" />
-              )}
-              I&apos;ve Verified — Refresh
-            </Button>
+            />
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleResendLiveVerificationEmail}
-              disabled={isResendingEmail || resendCooldownSec > 0}
-              className="w-full h-10 rounded-xl font-semibold border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 gap-2"
-            >
-              {isResendingEmail ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-              {resendCooldownSec > 0
-                ? `Resend Verification Link (${resendCooldownSec}s)`
-                : 'Resend Verification Link'}
-            </Button>
-          </div>
+            <div className="space-y-2.5">
+              <Button
+                type="submit"
+                disabled={isCheckingVerification || emailOtpCode.replace(/\D/g, '').length !== 6}
+                className="w-full h-11 rounded-xl font-bold bg-indigo-600 hover:bg-indigo-700 text-white gap-2"
+              >
+                {isCheckingVerification ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                Verify Code &amp; Go Live
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleResendLiveVerificationEmail(false)}
+                disabled={isResendingEmail || resendCooldownSec > 0}
+                className="w-full h-10 rounded-xl font-semibold border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 gap-2"
+              >
+                {isResendingEmail ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                {resendCooldownSec > 0
+                  ? `Resend 6-Digit Code (${resendCooldownSec}s)`
+                  : 'Resend 6-Digit Code'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

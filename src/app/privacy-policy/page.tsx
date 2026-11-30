@@ -39,8 +39,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.2';
-const LAST_UPDATED = 'November 28, 2026';
+const POLICY_VERSION = 'v3.4';
+const LAST_UPDATED = 'November 30, 2026';
 
 export default function PrivacyPolicyContent() {
   return (
@@ -100,9 +100,9 @@ export default function PrivacyPolicyContent() {
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
                 <strong className="text-foreground">Account &amp; Verification Information:</strong>{' '}
-                Your full name, verified <code className="text-xs bg-muted px-1 rounded">@gmail.com</code>{' '}
-                address, verified phone number, Date of Birth (to confirm 18+ eligibility), username,
-                profile photo, and optional bio.
+                Your full name, a verified <code className="text-xs bg-muted px-1 rounded">@gmail.com</code>{' '}
+                email address, a verified phone number (where applicable), Date of Birth (to confirm
+                18+ eligibility), username, profile photo, and optional bio.
               </li>
               <li>
                 <strong className="text-foreground">Content &amp; Activity:</strong> Posts,
@@ -163,7 +163,12 @@ export default function PrivacyPolicyContent() {
               <strong className="text-foreground">Zero Card Storage Guarantee:</strong> Lonkind
               Technologies never collects, views, or stores raw card numbers, CVVs, or bank login
               credentials. Payment credentials are encrypted and handled directly by Flutterwave
-              under <strong className="text-foreground">PCI-DSS Level 1</strong> standards.
+              under <strong className="text-foreground">PCI-DSS Level 1</strong> standards. For
+              purchase, creator payout, ad budget, and chargeback terms, please review our{' '}
+              <Link href="/refund-policy" className="text-primary underline font-semibold">
+                Virtual Coins, Gifts, Ads &amp; Refund Policy
+              </Link>
+              .
             </p>
           </CardContent>
         </Card>

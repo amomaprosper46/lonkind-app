@@ -733,6 +733,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only hashed 6-digit email verification codes (Admin SDK only)
+    match /email_otp_verifications/{uid} {
+      allow read, write: if false;
+    }
+
     // Server-only Lonkind AI hourly quota counters (Cloud Function Admin SDK only)
     match /ai_rate_limits/{uid} {
       allow read, write: if false;
