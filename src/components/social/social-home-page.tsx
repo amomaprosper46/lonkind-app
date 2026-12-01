@@ -182,6 +182,8 @@ function SocialHomePageInner() {
   const [user, isLoading, error] = useAuthState(auth as any);
   const [authView, setAuthView] = React.useState<'signIn' | 'signUp'>('signIn');
   const [isOnline, setIsOnline] = React.useState(true);
+  const [isCheckingProfile, setIsCheckingProfile] = React.useState(false);
+  const [checkedUid, setCheckedUid] = React.useState<string | null>(null);
   const [isNewUser, setIsNewUser] = React.useState(false);
   const [needsEmailVerification, setNeedsEmailVerification] = React.useState(false);
   const [needsPhoneVerification, setNeedsPhoneVerification] = React.useState(false);
@@ -241,31 +243,45 @@ function SocialHomePageInner() {
   }, []);
 
     React.useEffect(() => {
+    let cancelled = false;
     const checkIsNewUser = async () => {
       if (user) {
+        setIsCheckingProfile(true);
         try {
           // Refresh Firebase Auth profile before checking emailVerified so freshly verified Gmail users never see stale false state
           if (user.email && !user.emailVerified) {
             await user.reload().catch(() => {});
           }
+          if (cancelled) return;
           const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
 
           const userDocRef = doc(db, 'users', user.uid);
-          const userDoc = await getDoc(userDocRef);
-          
+          let userDoc = await getDoc(userDocRef);
+
+          // Brief retry if initial signup `setDoc` is still in flight right after `createUserWithEmailAndPassword`
+          if (!userDoc.exists()) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            if (cancelled) return;
+            userDoc = await getDoc(userDocRef);
+          }
+
+          if (cancelled) return;
+
           if (userDoc.exists() && userDoc.data()?.isBanned) {
               toast({ variant: 'destructive', title: 'Account Banned', description: 'Your account has been permanently suspended.' });
               await signOut(auth);
               return;
           }
-          
+
           if (!userDoc.exists()) {
-            // Newly created Gmail signup may still be writing its initial doc; show email verification first if unverified
+            // Newly created Gmail signup: route straight to 6-digit Gmail verification if unverified
             if (user.email && !latestEmailVerified) {
               setNeedsEmailVerification(true);
+              setNeedsPhoneVerification(false);
               setIsNewUser(false);
             } else {
               setNeedsEmailVerification(false);
+              setNeedsPhoneVerification(false);
               setIsNewUser(true);
             }
           } else {
@@ -275,17 +291,14 @@ function SocialHomePageInner() {
               uData.isAdmin === true ||
               String(uData.handle || '').toLowerCase() === 'mow';
             const hasVerifiedEmail = Boolean(latestEmailVerified || uData.emailVerified === true);
-            const hasVerifiedPhone = Boolean(uData.phoneVerified === true && uData.phoneNumber);
             if (latestEmailVerified && uData.emailVerified === false) {
               setDoc(userDocRef, { emailVerified: true, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
             }
-            // Only gate unverified newly registered email accounts (never block @mow, legacy, or phone-only accounts)
+            // Gate ONLY unverified newly registered Gmail accounts; let verified users enter Lonkind immediately
+            // (phone verification is handled cleanly for creator payouts & optional account security in Settings)
             if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false) {
               setNeedsEmailVerification(true);
               setNeedsPhoneVerification(false);
-            } else if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
-              setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(true);
             } else {
               setNeedsEmailVerification(false);
               setNeedsPhoneVerification(false);
@@ -294,18 +307,30 @@ function SocialHomePageInner() {
           }
         } catch (error: any) {
           console.error("Error fetching user profile:", error);
-          toast({ variant: 'destructive', title: 'Connection Issue', description: safeErrorMessage(error) });
-          setNeedsEmailVerification(false);
-          setNeedsPhoneVerification(false);
-          setIsNewUser(false);
+          if (!cancelled) {
+            toast({ variant: 'destructive', title: 'Connection Issue', description: safeErrorMessage(error) });
+            setNeedsEmailVerification(false);
+            setNeedsPhoneVerification(false);
+            setIsNewUser(false);
+          }
+        } finally {
+          if (!cancelled) {
+            setCheckedUid(user.uid);
+            setIsCheckingProfile(false);
+          }
         }
       } else {
+        setCheckedUid(null);
+        setIsCheckingProfile(false);
         setNeedsEmailVerification(false);
         setNeedsPhoneVerification(false);
         setIsNewUser(false);
       }
     };
     checkIsNewUser();
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const handleAuthSuccess = () => {
@@ -358,7 +383,14 @@ function SocialHomePageInner() {
   
   const AppContent = () => {
       if (user) {
-        if (needsEmailVerification && user.email && !user.emailVerified) {
+        if (isCheckingProfile || checkedUid !== user.uid) {
+            return (
+              <div className="flex min-h-screen items-center justify-center bg-background">
+                <Loader2 className="h-10 w-10 animate-spin text-primary" />
+              </div>
+            );
+        }
+        if (needsEmailVerification && user.email) {
             return (
               <div className="min-h-screen flex items-center justify-center bg-background p-4">
                 <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
@@ -367,7 +399,7 @@ function SocialHomePageInner() {
                       email={user.email}
                       onVerified={() => {
                         setNeedsEmailVerification(false);
-                        setNeedsPhoneVerification(true);
+                        setNeedsPhoneVerification(false);
                       }}
                       onSignOutAndBack={handleSignOut}
                     />

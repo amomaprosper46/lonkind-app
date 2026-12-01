@@ -173,80 +173,108 @@ async function dispatchViaSendChamp(
   phoneE164: string,
   otpCode: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const apiKey = process.env.SENDCHAMP_API_KEY || '';
-  const senderId = process.env.SENDCHAMP_SENDER_ID || 'Lonkind';
+  const apiKey = (process.env.SENDCHAMP_API_KEY || process.env.SENDCHAMP_PUBLIC_KEY || '').trim();
+  const configuredSender = (process.env.SENDCHAMP_SENDER_ID || 'Lonkind').trim();
   if (!apiKey || apiKey.includes('xxxxxxx')) {
     return { ok: false, error: 'SendChamp API key is not configured.' };
   }
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch('https://api.sendchamp.com/api/v1/sms/send', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        to: [phoneE164.replace(/^\+/, '')],
-        message: `Your Lonkind verification code is ${otpCode}. Valid for 10 minutes. Never share this code.`,
-        sender_name: senderId,
-        route: 'dnd',
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
+  const sendersToTry = Array.from(
+    new Set(['Sendchamp', configuredSender, 'N-Alert', 'AFRICA'].filter(Boolean))
+  );
+  let lastError = 'SendChamp delivery failed.';
 
-    const data = await res.json().catch(() => null);
-    if (res.ok && (data?.status === 'success' || data?.code === 200)) {
-      return { ok: true };
+  for (const senderName of sendersToTry) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch('https://api.sendchamp.com/api/v1/sms/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          to: [phoneE164.replace(/^\+/, '')],
+          message: `Your Lonkind verification code is ${otpCode}. Valid for 10 minutes. Never share this code.`,
+          sender_name: senderName,
+          route: 'dnd',
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      const data = await res.json().catch(() => null);
+      if (
+        res.ok &&
+        (data?.status === 'success' || data?.code === 200 || String(data?.code) === '200')
+      ) {
+        return { ok: true };
+      }
+      lastError = String(data?.message || data?.error || `SendChamp HTTP ${res.status}`);
+    } catch (err: any) {
+      lastError = err?.message || 'SendChamp network timeout';
     }
-    return {
-      ok: false,
-      error: String(data?.message || data?.error || `SendChamp HTTP ${res.status}`),
-    };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'SendChamp network timeout' };
   }
+
+  return { ok: false, error: lastError };
 }
 
 async function dispatchViaBackupSms(
   phoneE164: string,
   otpCode: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const backupApiKey = process.env.BACKUP_SMS_API_KEY || process.env.TERMII_API_KEY || '';
-  const backupSender = process.env.BACKUP_SMS_SENDER_ID || process.env.TERMII_SENDER_ID || 'Lonkind';
+  const backupApiKey = (process.env.BACKUP_SMS_API_KEY || process.env.TERMII_API_KEY || '').trim();
+  const configuredSender = (
+    process.env.BACKUP_SMS_SENDER_ID ||
+    process.env.TERMII_SENDER_ID ||
+    'Lonkind'
+  ).trim();
   const baseUrl = (process.env.TERMII_BASE_URL || 'https://v3.api.termii.com').replace(/\/$/, '');
 
-  // Adapter A: Termii / generic backup SMS key
+  // Adapter A: Termii / generic backup SMS key with automatic sender fallback
   if (backupApiKey && !backupApiKey.includes('xxxxxxx')) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
-      const res = await fetch(`${baseUrl}/api/sms/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: phoneE164.replace(/^\+/, ''),
-          from: backupSender,
-          sms: `Your Lonkind verification code is ${otpCode}. Valid for 10 minutes.`,
-          type: 'plain',
-          channel: 'generic',
-          api_key: backupApiKey,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-      const data = await res.json().catch(() => null);
-      if (res.ok && (data?.message_id || data?.code === 'ok')) {
-        return { ok: true };
+    const attempts: Array<{ from: string; channel: 'dnd' | 'generic' }> = [
+      { from: configuredSender, channel: 'generic' },
+      { from: 'N-Alert', channel: 'dnd' },
+      { from: 'talert', channel: 'generic' },
+      { from: 'Termii', channel: 'generic' },
+    ];
+    let lastError = 'Backup SMS delivery failed.';
+
+    for (const attempt of attempts) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        const res = await fetch(`${baseUrl}/api/sms/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: phoneE164.replace(/^\+/, ''),
+            from: attempt.from,
+            sms: `Your Lonkind verification code is ${otpCode}. Valid for 10 minutes.`,
+            type: 'plain',
+            channel: attempt.channel,
+            api_key: backupApiKey,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        const data = await res.json().catch(() => null);
+        if (res.ok && (data?.message_id || data?.code === 'ok')) {
+          return { ok: true };
+        }
+        lastError = String(data?.message || `Backup SMS HTTP ${res.status}`);
+        // Only retry alternate sender IDs when the error is sender-ID approval related
+        if (!/sender|not registered|not approved|not found/i.test(lastError)) {
+          break;
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'Backup SMS network timeout';
       }
-      return { ok: false, error: String(data?.message || `Backup SMS HTTP ${res.status}`) };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Backup SMS network timeout' };
     }
+    return { ok: false, error: lastError };
   }
 
   // Adapter B: Twilio REST fallback if configured

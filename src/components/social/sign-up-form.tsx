@@ -78,29 +78,70 @@ const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0')
 const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 100 }, (_, i) => String(CURRENT_YEAR - i));
 
+// Per-UID deduplication prevents double-sends when `SignUpForm` unmounts into `EmailVerificationPendingScreen`
+const inFlightEmailOtpByUid = new Map<string, Promise<{ alreadyVerified?: boolean }>>();
+const recentEmailOtpSentAtByUid = new Map<string, number>();
+
+export function getRemainingEmailOtpCooldown(uid?: string | null): number {
+  if (!uid) return 0;
+  const sentAt = recentEmailOtpSentAtByUid.get(uid) || 0;
+  if (!sentAt) return 0;
+  const elapsedSec = Math.floor((Date.now() - sentAt) / 1000);
+  return Math.max(0, 60 - elapsedSec);
+}
+
 /**
  * Sends a 6-digit email verification code via Lonkind's secure Resend backend API.
+ * Deduplicates simultaneous calls for the same UID so a new signup only ever sends ONE code.
  */
 export async function sendReliableVerificationEmail(
-  user: FirebaseUser
-): Promise<{ alreadyVerified?: boolean }> {
-  const [token, appCheckHeaders] = await Promise.all([
-    user.getIdToken(),
-    getAppCheckHeaders(),
-  ]);
-  const res = await fetch('/api/auth/email-otp/send', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...appCheckHeaders,
-    },
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.success) {
-    throw new Error(data?.error || 'Could not send your 6-digit verification code. Please try again.');
+  user: FirebaseUser,
+  options?: { isAuto?: boolean }
+): Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }> {
+  const uid = user.uid;
+
+  // If a send is already in flight for this UID, share that exact promise instead of firing a duplicate
+  const existingPromise = inFlightEmailOtpByUid.get(uid);
+  if (existingPromise) {
+    return existingPromise;
   }
-  return { alreadyVerified: Boolean(data.alreadyVerified) };
+
+  // If an automatic mount-send fires right after signup already sent a code, skip silently
+  if (options?.isAuto && getRemainingEmailOtpCooldown(uid) > 5) {
+    return { skippedRecent: true };
+  }
+
+  const runSend = (async () => {
+    const [token, appCheckHeaders] = await Promise.all([
+      user.getIdToken(),
+      getAppCheckHeaders(),
+    ]);
+    const res = await fetch('/api/auth/email-otp/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...appCheckHeaders,
+      },
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      throw new Error(
+        data?.error || 'Could not send your 6-digit verification code. Please try again.'
+      );
+    }
+    if (!data.alreadyVerified) {
+      recentEmailOtpSentAtByUid.set(uid, Date.now());
+    }
+    return { alreadyVerified: Boolean(data.alreadyVerified) };
+  })();
+
+  inFlightEmailOtpByUid.set(uid, runSend);
+  try {
+    return await runSend;
+  } finally {
+    inFlightEmailOtpByUid.delete(uid);
+  }
 }
 
 /**
@@ -150,7 +191,10 @@ export function EmailVerificationPendingScreen({
   const [otpCode, setOtpCode] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
-  const [cooldown, setCooldown] = useState(initialCodeSent ? 60 : 0);
+  const [cooldown, setCooldown] = useState(() => {
+    const existingCooldown = getRemainingEmailOtpCooldown(auth.currentUser?.uid);
+    return initialCodeSent ? Math.max(60, existingCooldown) : existingCooldown;
+  });
   const autoSentRef = React.useRef(initialCodeSent);
 
   // 60-second resend cooldown countdown
@@ -168,16 +212,17 @@ export function EmailVerificationPendingScreen({
     const current = auth.currentUser;
     if (!current) return;
     autoSentRef.current = true;
-    sendReliableVerificationEmail(current)
+    sendReliableVerificationEmail(current, { isAuto: true })
       .then((res) => {
         if (res.alreadyVerified) {
           onVerified();
         } else {
-          setCooldown(60);
+          const remaining = getRemainingEmailOtpCooldown(current.uid);
+          setCooldown(remaining > 0 ? remaining : 60);
         }
       })
       .catch(() => {
-        // User can tap Resend manually if within cooldown
+        // User can tap Resend manually if needed
       });
   }, [onVerified]);
 
@@ -488,7 +533,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         canonicalEmail,
         emailVerified: false,
         phoneVerified: false,
-        phoneVerificationRequired: true,
+        phoneVerificationRequired: false,
         dob: dobString,
         dateOfBirth: dobString,
         age: calculatedAge,
@@ -679,6 +724,18 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
     }
   }
 
+  const handleFormInvalid = (errors: Record<string, any>) => {
+    const firstKey = Object.keys(errors)[0];
+    const firstMsg =
+      (firstKey && typeof errors[firstKey]?.message === 'string' && errors[firstKey].message) ||
+      'Please check all required fields before continuing.';
+    toast({
+      variant: 'destructive',
+      title: 'Check Your Details',
+      description: firstMsg,
+    });
+  };
+
   if (isWaitingForEmail) {
     return (
       <EmailVerificationPendingScreen
@@ -765,7 +822,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         <TabsContent value="email">
           <Form {...emailForm}>
             <form
-              onSubmit={emailForm.handleSubmit(createEmailAccount)}
+              onSubmit={emailForm.handleSubmit(createEmailAccount, handleFormInvalid)}
               className="space-y-3.5 pt-3"
             >
               <FormField
@@ -815,7 +872,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
                       />
                     </FormControl>
                     <p className="text-[11px] text-muted-foreground">
-                      We&apos;ll send an activation link to this @gmail.com address.
+                      We&apos;ll send a 6-digit verification code to this @gmail.com address.
                     </p>
                     <FormMessage className="text-xs" />
                   </FormItem>
@@ -899,7 +956,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
                 disabled={isLoading || isUnderage}
               >
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {isLoading ? 'Creating Account...' : 'Create Account & Send Verification Link'}
+                {isLoading ? 'Creating Account...' : 'Create Account & Send 6-Digit Code'}
               </Button>
             </form>
           </Form>
@@ -950,7 +1007,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
           ) : (
             <Form {...phoneForm}>
               <form
-                onSubmit={phoneForm.handleSubmit(onPhoneSubmit)}
+                onSubmit={phoneForm.handleSubmit(onPhoneSubmit, handleFormInvalid)}
                 className="space-y-3.5 pt-3"
               >
                 <FormField
