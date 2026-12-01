@@ -200,6 +200,7 @@ export type SecurityAuditAction =
   | 'database_backup_created'
   | 'database_backup_downloaded'
   | 'sms_provider_failover'
+  | 'email_delivery_alert'
   | 'abnormal_follow_spike'
   | 'unauthorized_automation_blocked';
 
