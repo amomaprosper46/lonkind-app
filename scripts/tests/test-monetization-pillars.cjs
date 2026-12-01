@@ -9,6 +9,7 @@ const { loadTsModule } = require('./helpers.cjs');
 const adsSchema = loadTsModule('src/lib/ads-schema.ts');
 const proMembership = loadTsModule('src/lib/pro-membership.ts');
 const creatorMonetization = loadTsModule('src/lib/creator-monetization.ts');
+const shareUrl = loadTsModule('src/lib/share-url.ts');
 
 const results = [];
 async function runTest(name, fn) {
@@ -117,6 +118,30 @@ async function main() {
     ]) {
       assert.ok(rules.includes(`match /${coll}/`), `Missing Firestore rule block for ${coll}`);
     }
+  });
+
+  await runTest('8. Share URLs always canonicalize to https://lonkind.com (never impactful-ideas.web.app)', async () => {
+    assert.strictEqual(
+      shareUrl.buildCanonicalShareUrl('/live/abc123', 'https://impactful-ideas.web.app'),
+      'https://lonkind.com/live/abc123'
+    );
+    assert.strictEqual(
+      shareUrl.buildCanonicalShareUrl('/?post=p99', 'https://impactful-ideas.firebaseapp.com'),
+      'https://lonkind.com/?post=p99'
+    );
+    assert.strictEqual(
+      shareUrl.buildCanonicalShareUrl('/profile/mow', 'https://lonkind.com'),
+      'https://lonkind.com/profile/mow'
+    );
+    assert.strictEqual(
+      shareUrl.buildCanonicalShareUrl('/live/dev', 'http://localhost:9002'),
+      'http://localhost:9002/live/dev'
+    );
+    const appFavicon = fs.readFileSync(path.join(process.cwd(), 'src', 'app', 'favicon.ico'));
+    const pubFavicon = fs.readFileSync(path.join(process.cwd(), 'public', 'favicon.ico'));
+    assert.strictEqual(appFavicon.readUInt16LE(0), 0);
+    assert.strictEqual(appFavicon.readUInt16LE(2), 1);
+    assert.strictEqual(Buffer.compare(appFavicon, pubFavicon), 0);
   });
 
   const passed = results.filter((r) => r.passed).length;

@@ -49,8 +49,12 @@ export const metadata: Metadata = {
   },
   manifest: '/manifest.json',
   icons: {
-    icon: '/logo.png',
-    apple: '/icon-192x192.png',
+    icon: [
+      { url: '/favicon.ico?v=4', sizes: 'any' },
+      { url: '/logo.png?v=4', type: 'image/png', sizes: '512x512' },
+    ],
+    shortcut: '/favicon.ico?v=4',
+    apple: '/icon-192x192.png?v=4',
   },
   openGraph: {
     title: 'Lonkind — Connect, Share, Chat & Go Live',

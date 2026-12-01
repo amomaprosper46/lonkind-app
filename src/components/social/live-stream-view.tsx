@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
+import { buildCanonicalShareUrl } from '@/lib/share-url';
 import KingLionGift from './gifts/KingLionGift';
 import GoldenLionSvgGift, { GoldenLionSvgPreview } from './gifts/GoldenLionSvgGift';
 import RoyalCrownSvgGift, { RoyalCrownSvgPreview } from './gifts/RoyalCrownSvgGift';
@@ -432,7 +433,7 @@ function LiveStreamViewInner({
 
   const handleShareLiveStream = async () => {
     const cleanHostId = (hostUid || validUserId).replace(/^live_/, '');
-    const shareUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://lonkind.com'}/live/${cleanHostId}`;
+    const shareUrl = buildCanonicalShareUrl(`/live/${cleanHostId}`);
     const shareTitle = `🔴 LIVE: ${streamTitle || (isHost ? validUserName : (streamHostInfo?.name || 'Live Stream'))} on Lonkind!`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {

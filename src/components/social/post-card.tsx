@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import ReactionListDialog from './reaction-list-dialog';
 import { toast } from '@/hooks/use-toast';
+import { buildCanonicalShareUrl } from '@/lib/share-url';
 import { translateText } from '@/ai/flows/translate-text';
 import { translateImageText } from '@/ai/flows/translate-image-text';
 import { PulseLoader } from 'react-spinners';
@@ -312,21 +313,35 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
         return 'Just now';
     }, [timestamp]);
 
-    const handleShare = () => {
-        const profileUrl = `${window.location.origin}/profile/${author.handle}`;
-        navigator.clipboard.writeText(profileUrl).then(() => {
+    const handleShare = async () => {
+        const postUrl = buildCanonicalShareUrl(`/?post=${encodeURIComponent(post.id)}`);
+        const shareTitle = `${author.name} (@${author.handle}) on Lonkind`;
+        try {
+            if (typeof navigator !== 'undefined' && navigator.share) {
+                await navigator.share({
+                    title: shareTitle,
+                    text: (content || `Check out ${author.name}'s post on Lonkind!`).slice(0, 140),
+                    url: postUrl,
+                });
+                return;
+            }
+        } catch {
+            // Fall back to clipboard copy
+        }
+        try {
+            await navigator.clipboard.writeText(postUrl);
             toast({
-                title: 'Link Copied!',
-                description: `A link to ${author.name}'s profile has been copied to your clipboard.`,
+                title: 'Post Link Copied!',
+                description: `${postUrl} has been copied to your clipboard.`,
             });
-        }).catch(err => {
+        } catch (err) {
             console.error('Failed to copy: ', err);
             toast({
                 variant: 'destructive',
                 title: 'Failed to Copy',
                 description: 'Could not copy the link.',
             });
-        });
+        }
     };
 
     const handleTranslate = async () => {

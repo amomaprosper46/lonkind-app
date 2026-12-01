@@ -51,6 +51,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { collection, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
+import { buildCanonicalShareUrl } from '@/lib/share-url';
 import { Input } from '@/components/ui/input';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
@@ -231,8 +232,7 @@ const ProfileView = ({
   };
 
   const handleShareProfile = async () => {
-    const profileUrl =
-      typeof window !== 'undefined' ? `${window.location.origin}/profile/${user.handle}` : `/profile/${user.handle}`;
+    const profileUrl = buildCanonicalShareUrl(`/profile/${user.handle}`);
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({

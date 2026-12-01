@@ -31,15 +31,39 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
+const LEGACY_FIREBASE_HOSTS = new Set([
+  'impactful-ideas.web.app',
+  'impactful-ideas.firebaseapp.com',
+]);
+
 /**
  * Defense-in-Depth Middleware:
+ * - Redirects legacy Firebase Hosting page visits (`impactful-ideas.web.app` / `.firebaseapp.com`)
+ *   to canonical `https://lonkind.com` while preserving Firebase Auth (`/__/auth/*`) & API routes.
  * - Enforces strict CORS on `/api/*` allowing only `https://lonkind.com` & local dev origins.
  * - Attaches standard HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`,
  *   `Referrer-Policy`) to all matched responses.
  */
 export function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
   const origin = req.headers.get('origin') || '';
+
+  // Canonicalize legacy Firebase Hosting browser visits to https://lonkind.com
+  const rawHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+
+  if (
+    LEGACY_FIREBASE_HOSTS.has(rawHost) &&
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    !pathname.startsWith('/api/') &&
+    !pathname.startsWith('/__/auth') &&
+    !pathname.startsWith('/_next/')
+  ) {
+    return NextResponse.redirect(`https://lonkind.com${pathname}${search}`, 301);
+  }
 
   if (pathname.startsWith('/api/')) {
     const allowed = isAllowedOrigin(origin);
@@ -91,5 +115,8 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/api/:path*'],
+  matcher: [
+    '/api/:path*',
+    '/((?!_next/static|_next/image|__/auth|favicon.ico|robots.txt|sitemap.xml|manifest.json|sw.js|firebase-messaging-sw.js).*)',
+  ],
 };

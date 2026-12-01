@@ -190,7 +190,7 @@ export async function POST(req: NextRequest) {
           uid: adminUser.uid,
           name: 'Lonkind',
           handle: 'lonkind',
-          avatarUrl: 'https://impactful-ideas.web.app/logo.png',
+          avatarUrl: 'https://lonkind.com/logo.png',
         },
         messageSnippet: `🎁 Lonkind Event Reward: You received +${numAmount.toLocaleString()} ${fieldToIncrement.toUpperCase()}! (${reason || 'Admin Event Gift'})`,
         timestamp: FieldValue.serverTimestamp(),

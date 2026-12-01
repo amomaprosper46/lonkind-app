@@ -71,12 +71,12 @@ export async function POST(request: Request) {
         : {
             name: 'Lonkind',
             handle: 'lonkind',
-            avatarUrl: 'https://impactful-ideas.web.app/logo.png',
+            avatarUrl: 'https://lonkind.com/logo.png',
           };
 
       const adminName = adminData?.name || 'Lonkind';
       const adminHandle = adminData?.handle || 'lonkind';
-      const adminAvatar = adminData?.avatarUrl || 'https://impactful-ideas.web.app/logo.png';
+      const adminAvatar = adminData?.avatarUrl || 'https://lonkind.com/logo.png';
 
       // 1. Mark welcome pack claimed and increment new user's followingCount (+1 for following @lonkind) — NO free coins
       tx.set(
