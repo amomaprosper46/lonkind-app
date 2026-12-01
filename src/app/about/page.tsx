@@ -17,16 +17,16 @@ import { Badge } from '@/components/ui/badge';
 import { PublicFooter } from '@/components/social/public-footer';
 
 export const metadata: Metadata = {
-  title: 'About Lonkind — Live Streams & Global Creator Community',
+  title: 'About Lonkind — Global Social Media & Creator Platform',
   description:
-    'Learn about Lonkind (lonkind.com), a global live-streaming, interactive gifting, and creator community platform connecting creators and audiences across every continent.',
+    'Learn about Lonkind (lonkind.com), a feature-rich global social media platform for feeds, videos, communities, messaging, AI tools, live streaming, and creator monetization.',
   alternates: {
     canonical: '/about',
   },
   openGraph: {
-    title: 'About Lonkind — Live Streams & Global Creator Community',
+    title: 'About Lonkind — Global Social Media & Creator Platform',
     description:
-      'Lonkind is a worldwide live-streaming and creator economy platform connecting creators and audiences globally with real-time broadcasts and transparent payouts.',
+      'Lonkind is a worldwide social media platform connecting people and creators through feeds, groups, messaging, calls, AI tools, live streaming, and transparent creator payouts.',
     url: 'https://lonkind.com/about',
     siteName: 'Lonkind',
     images: [{ url: 'https://lonkind.com/og-banner.png', width: 1200, height: 630, alt: 'About Lonkind' }],
@@ -34,9 +34,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'About Lonkind — Live Streams & Global Creator Community',
+    title: 'About Lonkind — Global Social Media & Creator Platform',
     description:
-      'Learn about Lonkind (lonkind.com), a global live-streaming and creator community platform.',
+      'Learn about Lonkind (lonkind.com), a global social media platform connecting people and creators everywhere.',
     images: ['https://lonkind.com/og-banner.png'],
   },
 };
@@ -78,7 +78,7 @@ export default function AboutPage() {
             className="border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold px-3 py-1"
           >
             <Globe className="h-3.5 w-3.5 mr-1.5" />
-            Live Streams &amp; Global Creator Community
+            All-in-One Global Social Media Platform
           </Badge>
 
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight">
@@ -87,14 +87,16 @@ export default function AboutPage() {
 
           <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-3xl">
             <strong className="text-foreground">Lonkind</strong> (
-            <span className="font-semibold text-foreground">lonkind.com</span>) is a global
-            live-streaming, interactive gifting, and creator economy platform connecting creators,
-            entertainers, educators, and communities across every continent. Lonkind is owned and
-            operated globally by <strong className="text-foreground">Lonkind Technologies</strong>,
-            a company duly registered under the{' '}
+            <span className="font-semibold text-foreground">lonkind.com</span>) is a feature-rich
+            global social media platform connecting friends, creators, communities, and businesses
+            across every continent through social feeds, short &amp; long videos, groups, real-time
+            messaging &amp; calls, AI tools, interactive live streaming, and creator monetization.
+            Lonkind is owned and operated globally by{' '}
+            <strong className="text-foreground">Lonkind Technologies</strong>, a company duly
+            registered under the{' '}
             <strong className="text-foreground">Corporate Affairs Commission (CAC) of Nigeria</strong>,
-            supporting multi-currency payments (USD, GBP, EUR, NGN, GHS, KES, ZAR), real-time
-            co-hosting, encrypted messaging, and transparent creator payouts worldwide.
+            supporting multi-currency payments (USD, GBP, EUR, NGN, GHS, KES, ZAR) and transparent
+            creator payouts worldwide.
           </p>
         </section>
 

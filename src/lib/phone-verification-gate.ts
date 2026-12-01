@@ -1,23 +1,31 @@
 import { adminDb } from '@/lib/firebase-admin';
 
 /**
- * Mandatory Phone Verification Gate:
+ * Progressive Phone Verification Gate:
  *  - Super-Admin (`role === 'super_admin'` / `@mow`) is ALWAYS allowed without lockout.
- *  - New signups (`phoneVerificationRequired === true`) MUST verify a unique phone number
- *    before unlocking coin purchases, live streaming, promotions, and creator payouts.
- *  - Legacy accounts (`phoneVerificationRequired !== true`) are grandfathered for general
- *    features, and prompted cleanly to verify a phone number on their next creator payout
- *    request when `enforceForLegacyPayouts: true`.
+ *  - Signup, browsing, messaging, live streaming, coin purchases, and promotions do NOT require
+ *    a phone number — Gmail 6-digit OTP is sufficient for regular onboarding.
+ *  - Withdrawals / Creator Payouts (`enforceForLegacyPayouts: true`) ALWAYS require a verified
+ *    unique phone number (`phoneVerified === true && phoneNumber`) for financial security.
  */
 export async function assertPhoneVerifiedForAction(
   uid: string,
   actionLabel: string,
   options?: { enforceForLegacyPayouts?: boolean }
 ): Promise<{ allowed: true } | { allowed: false; error: string; code: 'PHONE_VERIFICATION_REQUIRED' }> {
+  // Only enforce phone verification on payout / withdrawal actions
+  if (!options?.enforceForLegacyPayouts) {
+    return { allowed: true };
+  }
+
   try {
     const snap = await adminDb.collection('users').doc(uid).get();
     if (!snap.exists) {
-      return { allowed: true };
+      return {
+        allowed: false,
+        code: 'PHONE_VERIFICATION_REQUIRED',
+        error: `Please verify your phone number via 6-digit SMS code before ${actionLabel}.`,
+      };
     }
     const data = snap.data() || {};
 
@@ -31,19 +39,11 @@ export async function assertPhoneVerifiedForAction(
       return { allowed: true };
     }
 
-    const isNewMandatoryAccount = data.phoneVerificationRequired === true;
-    const mustVerifyForPayout = Boolean(options?.enforceForLegacyPayouts);
-
-    if (isNewMandatoryAccount || mustVerifyForPayout) {
-      return {
-        allowed: false,
-        code: 'PHONE_VERIFICATION_REQUIRED',
-        error: `Please verify your phone number via 6-digit SMS OTP before ${actionLabel}.`,
-      };
-    }
-
-    // Legacy user grandfathered for non-payout features
-    return { allowed: true };
+    return {
+      allowed: false,
+      code: 'PHONE_VERIFICATION_REQUIRED',
+      error: `Please verify your phone number via 6-digit SMS code before ${actionLabel}.`,
+    };
   } catch {
     return { allowed: true };
   }

@@ -87,23 +87,23 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   }
 
   return {
-    title: 'Lonkind — Live Streams & Global Creator Community',
-    description: 'Watch live broadcasts, join PK battles, support creators, and connect with friends worldwide on Lonkind.',
+    title: 'Lonkind — Connect, Share, Chat & Go Live',
+    description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
     alternates: {
       canonical: '/',
     },
     openGraph: {
-      title: 'Lonkind — Live Streams & Global Creator Community',
-      description: 'Watch live broadcasts, join PK battles, support creators, and connect with friends worldwide on Lonkind.',
+      title: 'Lonkind — Connect, Share, Chat & Go Live',
+      description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
       url: siteUrl,
       siteName: 'Lonkind',
-      images: [{ url: `${siteUrl}/og-banner.png`, width: 1200, height: 630, alt: 'Lonkind — Live Streams & Creator Platform' }],
+      images: [{ url: `${siteUrl}/og-banner.png`, width: 1200, height: 630, alt: 'Lonkind — Global Social Media Platform' }],
       type: 'website',
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'Lonkind — Live Streams & Global Creator Community',
-      description: 'Watch live broadcasts, join PK battles, support creators, and connect with friends worldwide on Lonkind.',
+      title: 'Lonkind — Connect, Share, Chat & Go Live',
+      description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
       images: [`${siteUrl}/og-banner.png`],
     },
   };

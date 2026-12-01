@@ -1,5 +1,6 @@
 'use client';
 
+import React, { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -16,18 +17,22 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
-import { Loader2 } from 'lucide-react';
-import React, { useState } from 'react';
+import { Eye, EyeOff, Loader2, Mail, Phone } from 'lucide-react';
 import { auth } from '@/lib/firebase';
-import { signInWithEmailAndPassword, signInWithPhoneNumber, signInWithCustomToken, ConfirmationResult } from 'firebase/auth';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  signInWithEmailAndPassword,
+  signInWithCustomToken,
+  type ConfirmationResult,
+} from 'firebase/auth';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { countries } from '@/lib/countries';
-import { Separator } from '../ui/separator';
-import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
-import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
-import { resetAdminPassword } from '@/ai/flows/reset-admin-password';
-import { SixDigitOtpInput } from './six-digit-otp-input';
-
+import { OtpVerificationPanel } from './otp-verification-panel';
 
 declare global {
   interface Window {
@@ -35,21 +40,13 @@ declare global {
   }
 }
 
-const formSchema = z.object({
-  identifier: z.string().min(1, { message: 'Please enter your email or phone number.' }),
-  password: z.string().optional(),
+const emailSignInSchema = z.object({
+  identifier: z
+    .string()
+    .trim()
+    .email({ message: 'Please enter a valid email address.' }),
+  password: z.string().min(1, { message: 'Password is required.' }),
 });
-
-const phoneFormSchema = z.object({
-    countryCode: z.string().min(1, "Please select a country."),
-    phone: z.string().min(5, { message: 'Please enter a valid phone number.'}),
-    deliveryMethod: z.enum(['sms', 'notification', 'whatsapp'], { required_error: 'You need to select a delivery method.' }),
-});
-
-const codeFormSchema = z.object({
-    code: z.string().min(6, { message: 'Code must be 6 digits.'}),
-});
-
 
 type SignInFormProps = {
   onSignIn: () => void;
@@ -58,377 +55,373 @@ type SignInFormProps = {
 };
 
 export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInFormProps) {
-  const [isLoading, setIsLoading] = React.useState(false);
-  const [authMode, setAuthMode] = useState<'email-password' | 'phone-code'>('email-password');
-  const [showCodeForm, setShowCodeForm] = useState(false);
-  const [showAdminReset, setShowAdminReset] = useState(false);
-  const [isResettingAdmin, setIsResettingAdmin] = useState(false);
+  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
+  const [isLoading, setIsLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Phone sign-in state (kept cleanly inside the same card)
+  const [countryCode, setCountryCode] = useState('+234');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [deliveryChannel, setDeliveryChannel] = useState<'sms' | 'whatsapp'>('sms');
+  const [phoneStep, setPhoneStep] = useState<'enter_phone' | 'enter_code'>('enter_phone');
   const [phoneForOtp, setPhoneForOtp] = useState('');
-  
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const [otpCode, setOtpCode] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  const emailForm = useForm<z.infer<typeof emailSignInSchema>>({
+    resolver: zodResolver(emailSignInSchema),
     defaultValues: { identifier: '', password: '' },
   });
 
-  const phoneForm = useForm<z.infer<typeof phoneFormSchema>>({
-      resolver: zodResolver(phoneFormSchema),
-      defaultValues: { countryCode: '+234', phone: '', deliveryMethod: 'sms' },
-  });
-
-  const codeForm = useForm<z.infer<typeof codeFormSchema>>({
-      resolver: zodResolver(codeFormSchema),
-      defaultValues: { code: '' },
-  });
-  
-  const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
-
-    const handleAdminReset = async () => {
-    setIsResettingAdmin(true);
+  const handleEmailSubmit = async (data: z.infer<typeof emailSignInSchema>) => {
+    setIsLoading(true);
     try {
-        const result = await resetAdminPassword({
-            masterSecretToken: 'admin_emergency_reset',
-            newSecurePassword: 'LonkindAdminPassword2026!',
-        });
-        toast({
-            title: 'Admin Reset Successful',
-            description: result.message,
-        });
-        setShowAdminReset(false);
-    } catch (error) {
-        toast({
-            variant: 'destructive',
-            title: 'Reset Failed',
-            description: 'Could not reset the admin password. Please check the logs.',
-        });
+      await signInWithEmailAndPassword(auth, data.identifier.trim(), data.password);
+      toast({
+        title: 'Signed In!',
+        description: 'Welcome back to Lonkind!',
+      });
+      onSignIn();
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Sign In Failed',
+        description: safeErrorMessage(error, 'Please check your email and password and try again.'),
+      });
     } finally {
-        setIsResettingAdmin(false);
+      setIsLoading(false);
     }
   };
 
-
-
-  async function onSubmit(data: z.infer<typeof formSchema>) {
-    setIsLoading(true);
-    setShowAdminReset(false);
-    if (isEmail(data.identifier)) {
-        // Email sign in
-        if (!data.password) {
-            form.setError('password', { type: 'manual', message: 'Password is required.' });
-            setIsLoading(false);
-            return;
-        }
-        try {
-            await signInWithEmailAndPassword(auth, data.identifier, data.password);
-            toast({
-                title: 'Signed In!',
-                description: "Welcome back!",
-            });
-            onSignIn();
-        } catch(error: any) {
-            toast({
-                variant: "destructive",
-                title: 'Sign In Failed',
-                description: safeErrorMessage(error, 'Please check your email and password and try again.'),
-            });
-        } finally {
-            setIsLoading(false);
-        }
-    } else {
-        // Not an email, likely a phone number
-        toast({
-            variant: 'default',
-            title: 'Phone Number Detected',
-            description: 'To sign in with your phone, please use the "Sign In with Phone" option below.',
-        });
-        setIsLoading(false);
-    }
-  }
-
-  async function onPhoneSubmit(data: z.infer<typeof phoneFormSchema>) {
-    setIsLoading(true);
-    let rawDigits = data.phone.replace(/\D/g, '');
+  const buildNormalizedPhone = () => {
+    let rawDigits = phoneInput.replace(/\D/g, '');
     if (rawDigits.startsWith('0')) {
       rawDigits = rawDigits.slice(1);
     }
-    const fullPhoneNumber = data.countryCode + rawDigits;
-    setPhoneForOtp(fullPhoneNumber);
+    return `${countryCode}${rawDigits}`;
+  };
 
+  const dispatchPhoneOtp = async (targetPhone: string): Promise<boolean> => {
+    setPhoneError(null);
+    setIsLoading(true);
     try {
       const res = await fetch('/api/sendchamp/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          phoneNumber: fullPhoneNumber,
-          channel: data.deliveryMethod === 'whatsapp' ? 'whatsapp' : 'sms',
+          phoneNumber: targetPhone,
+          channel: deliveryChannel,
         }),
       });
-
-      let resData: any = {};
       const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        resData = await res.json();
-      } else {
-        const textResponse = await res.text();
-        console.error('Non-JSON send-otp response:', textResponse);
-        throw new Error('Server temporarily busy. Please try again.');
+      const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (!res.ok || resData?.error) {
+        throw new Error(
+          resData?.error || 'Could not send verification code. Please check your phone number and try again.'
+        );
       }
 
-      if (!res.ok || resData.error) {
-        throw new Error(resData.error || 'Could not send verification code. Please try again.');
-      }
-
-      setShowCodeForm(true);
-
+      setPhoneForOtp(targetPhone);
+      setOtpCode('');
+      setPhoneStep('enter_code');
       toast({
-        title: '📱 Verification Code Sent!',
-        description: resData.message || `A verification code has been sent via SMS to ${fullPhoneNumber}.`,
+        title: 'Verification Code Sent',
+        description:
+          resData?.message || `We sent a 6-digit verification code to ${targetPhone}.`,
       });
-    } catch(error: any) {
-        console.error("Phone auth error: ", error);
-        toast({ variant: 'destructive', title: 'Could not send code', description: safeErrorMessage(error, 'Please check the phone number and try again.')});
+      return true;
+    } catch (error: any) {
+      const msg = safeErrorMessage(
+        error,
+        'Could not send verification code. Please check your phone number and try again.'
+      );
+      setPhoneError(msg);
+      toast({ variant: 'destructive', title: 'Could Not Send Code', description: msg });
+      return false;
     } finally {
-        setIsLoading(false);
+      setIsLoading(false);
     }
-  }
+  };
 
-  async function onCodeSubmit(data: z.infer<typeof codeFormSchema>) {
-      setIsLoading(true);
-      try {
-          const res = await fetch('/api/sendchamp/verify-otp', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              phoneNumber: phoneForOtp,
-              code: data.code,
-            }),
-          });
+  const handlePhoneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = phoneInput.replace(/\D/g, '');
+    if (digits.length < 6) {
+      setPhoneError('Please enter a valid mobile phone number.');
+      return;
+    }
+    const fullPhone = buildNormalizedPhone();
+    await dispatchPhoneOtp(fullPhone);
+  };
 
-          let resData: any = {};
-          const contentType = res.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            resData = await res.json();
-          } else {
-            const textResponse = await res.text();
-            console.error('Non-JSON verify-otp response:', textResponse);
-            throw new Error('Server response format error. Please try again.');
-          }
+  const handleVerifyPhoneCode = async (submittedCode: string) => {
+    setPhoneError(null);
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/sendchamp/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: phoneForOtp,
+          code: submittedCode,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
 
-          if (!res.ok || resData.error || !resData.customToken) {
-            throw new Error(resData.error || 'Verification failed.');
-          }
-
-          // Sign in using custom token
-          await signInWithCustomToken(auth, resData.customToken);
-
-          toast({ title: '🎉 Verified & Signed In!', description: 'Welcome to Lonkind!'});
-          onSignIn();
-      } catch(error: any) {
-           console.error("Code verification error: ", error);
-           toast({ variant: 'destructive', title: 'Verification Failed', description: safeErrorMessage(error, 'The code you entered is invalid. Please try again.')});
-      } finally {
-           setIsLoading(false);
+      if (!res.ok || resData?.error || !resData?.customToken) {
+        throw new Error(resData?.error || 'Invalid or expired 6-digit code. Please try again.');
       }
-  }
-  
-  if (authMode === 'phone-code') {
-    return (
-        <>
-            {showCodeForm ? (
-                 <Form {...codeForm}>
-                    <form onSubmit={codeForm.handleSubmit(onCodeSubmit)} className="space-y-4 pt-4">
-                        <FormField
-                            control={codeForm.control}
-                            name="code"
-                            render={({ field }) => (
-                            <FormItem>
-                                <FormLabel className="text-center block text-sm font-semibold">Enter 6-Digit SMS Code</FormLabel>
-                                <FormControl>
-                                    <SixDigitOtpInput
-                                        value={field.value}
-                                        onChange={field.onChange}
-                                        disabled={isLoading}
-                                    />
-                                </FormControl>
-                                <FormMessage />
-                            </FormItem>
-                            )}
-                        />
-                        <Button type="submit" className="w-full" disabled={isLoading}>
-                            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            Verify & Sign In
-                        </Button>
-                        <Button variant="link" size="sm" className="w-full" onClick={() => setShowCodeForm(false)}>Use a different phone number</Button>
-                    </form>
-                </Form>
-             ) : (
-                <Form {...phoneForm}>
-                    <form onSubmit={phoneForm.handleSubmit(onPhoneSubmit)} className="space-y-4 pt-4">
-                        <div className="space-y-2">
-                            <Label>Phone Number</Label>
-                            <div className="flex gap-2">
-                                <FormField
-                                    control={phoneForm.control}
-                                    name="countryCode"
-                                    render={({ field }) => (
-                                        <Select onValueChange={field.onChange} defaultValue={field.value}>
-                                            <FormControl>
-                                                <SelectTrigger className="w-28">
-                                                    <SelectValue placeholder="Code" />
-                                                </SelectTrigger>
-                                            </FormControl>
-                                            <SelectContent>
-                                                {countries.map(country => (
-                                                    <SelectItem key={country.code} value={country.dial_code}>
-                                                        {country.code} ({country.dial_code})
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                />
-                                 <FormField
-                                    control={phoneForm.control}
-                                    name="phone"
-                                    render={({ field }) => (
-                                        <FormControl>
-                                            <Input type="tel" placeholder="123 456 7890" {...field} />
-                                        </FormControl>
-                                    )}
-                                />
-                            </div>
-                            <p className="text-sm font-medium text-destructive">{phoneForm.formState.errors.phone?.message || phoneForm.formState.errors.countryCode?.message}</p>
-                        </div>
-                        <FormField
-                            control={phoneForm.control}
-                            name="deliveryMethod"
-                            render={({ field }) => (
-                                <FormItem className="space-y-3">
-                                    <FormLabel>How to get the code?</FormLabel>
-                                    <FormControl>
-                                        <RadioGroup
-                                        onValueChange={field.onChange}
-                                        defaultValue={field.value}
-                                        className="flex flex-col space-y-1"
-                                        >
-                                        <FormItem className="flex items-center space-x-3 space-y-0">
-                                            <FormControl>
-                                            <RadioGroupItem value="sms" />
-                                            </FormControl>
-                                            <FormLabel className="font-normal">
-                                            SMS message
-                                            </FormLabel>
-                                        </FormItem>
-                                        <FormItem className="flex items-center space-x-3 space-y-0">
-                                            <FormControl>
-                                            <RadioGroupItem value="whatsapp" />
-                                            </FormControl>
-                                            <FormLabel className="font-normal">
-                                            WhatsApp Message
-                                            </FormLabel>
-                                        </FormItem>
-                                        <FormItem className="flex items-center space-x-3 space-y-0">
-                                            <FormControl>
-                                            <RadioGroupItem value="notification" />
-                                            </FormControl>
-                                            <FormLabel className="font-normal">
-                                            Lonkind Notification
-                                            </FormLabel>
-                                        </FormItem>
-                                        </RadioGroup>
-                                    </FormControl>
-                                    <FormMessage />
-                                </FormItem>
-                            )}
-                        />
-                        <Button type="submit" className="w-full" disabled={isLoading}>
-                            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            Send Verification Code
-                        </Button>
-                    </form>
-                </Form>
-             )}
-             <div className="mt-4 text-center text-sm">
-                <Button variant="link" className="p-0 h-auto" onClick={() => setAuthMode('email-password')}>
-                    Sign in with Email instead
-                </Button>
-            </div>
-             <div className="mt-4 text-center text-sm">
-                Don't have an account?{" "}
-                <Button variant="link" className="p-0 h-auto" onClick={onShowSignUp}>
-                    Sign up
-                </Button>
-            </div>
-        </>
-    );
-  }
+
+      await signInWithCustomToken(auth, resData.customToken);
+      toast({
+        title: 'Signed In!',
+        description: 'Welcome back to Lonkind!',
+      });
+      onSignIn();
+    } catch (error: any) {
+      const msg = safeErrorMessage(error, 'The code you entered is invalid or expired. Please try again.');
+      setPhoneError(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const switchMethod = (next: 'email' | 'phone') => {
+    if (next === authMethod) return;
+    setAuthMethod(next);
+    setPhoneError(null);
+    setPhoneStep('enter_phone');
+    setOtpCode('');
+  };
 
   return (
-    <>
-        <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                <FormField
-                control={form.control}
-                name="identifier"
-                render={({ field }) => (
-                    <FormItem>
-                    <FormLabel>Email</FormLabel>
-                    <FormControl>
-                        <Input type="text" placeholder="you@example.com" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                    </FormItem>
-                )}
-                />
-                <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                    <FormItem>
-                    <div className="flex justify-between items-center">
-                        <FormLabel>Password</FormLabel>
-                        <Button variant="link" size="sm" className="p-0 h-auto" type="button" onClick={onForgotPassword}>Forgot Password?</Button>
-                    </div>
-                    <FormControl>
-                        <Input type="password" placeholder="********" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                    </FormItem>
-                )}
-                />
-                <Button type="submit" className="w-full h-11 rounded-xl font-bold text-sm shadow-md" disabled={isLoading}>
-                    {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    Sign In
-                </Button>
-            </form>
-        </Form>
-        <div className="mt-4 text-center text-sm text-muted-foreground">
-            Don&apos;t have an account?{" "}
-            <Button variant="link" className="p-0 h-auto font-semibold text-primary" onClick={onShowSignUp}>
-                Create one (Sign Up)
-            </Button>
-        </div>
-         {showAdminReset && (
-            <Alert variant="destructive" className="mt-4">
-                <AlertTitle>Admin Login Failed</AlertTitle>
-                <AlertDescription className="space-y-2">
-                    <p>You can reset the admin password to the default (&apos;password123&apos;).</p>
-                    <Button
-                        variant="link"
-                        className="p-0 h-auto font-bold text-destructive-foreground"
-                        onClick={handleAdminReset}
-                        disabled={isResettingAdmin}
+    <div className="space-y-4">
+      {/* Seamless In-Card Email / Phone Segmented Switcher */}
+      <div
+        role="tablist"
+        aria-label="Sign in method"
+        className="grid grid-cols-2 p-1 rounded-xl bg-muted/70 border border-border/60"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={authMethod === 'email'}
+          onClick={() => switchMethod('email')}
+          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
+            authMethod === 'email'
+              ? 'bg-background text-foreground shadow-sm border border-border/60'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          Email
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={authMethod === 'phone'}
+          onClick={() => switchMethod('phone')}
+          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
+            authMethod === 'phone'
+              ? 'bg-background text-foreground shadow-sm border border-border/60'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Phone className="h-3.5 w-3.5" />
+          Phone
+        </button>
+      </div>
+
+      {authMethod === 'email' ? (
+        <Form {...emailForm}>
+          <form onSubmit={emailForm.handleSubmit(handleEmailSubmit)} className="space-y-3.5">
+            <FormField
+              control={emailForm.control}
+              name="identifier"
+              render={({ field }) => (
+                <FormItem className="space-y-1">
+                  <FormLabel className="text-xs font-semibold">Email Address</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="email"
+                      autoComplete="email"
+                      placeholder="yourname@gmail.com"
+                      className="h-10"
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={emailForm.control}
+              name="password"
+              render={({ field }) => (
+                <FormItem className="space-y-1">
+                  <div className="flex justify-between items-center">
+                    <FormLabel className="text-xs font-semibold">Password</FormLabel>
+                    <button
+                      type="button"
+                      onClick={onForgotPassword}
+                      className="text-xs font-semibold text-primary hover:underline"
                     >
-                        {isResettingAdmin && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                        Click here to reset admin password
-                    </Button>
-                </AlertDescription>
-            </Alert>
-        )}
-        <div className="mt-3">
-          <Button variant="outline" className="w-full h-10 rounded-xl" onClick={() => setAuthMode('phone-code')}>
-              Sign In with Phone
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <FormControl>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        placeholder="Enter your password"
+                        className="h-10 pr-10"
+                        {...field}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </FormControl>
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+            <Button
+              type="submit"
+              className="w-full h-11 rounded-xl font-bold text-sm shadow-md active:scale-[0.98] transition-transform"
+              disabled={isLoading}
+            >
+              {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isLoading ? 'Signing In...' : 'Sign In'}
+            </Button>
+          </form>
+        </Form>
+      ) : phoneStep === 'enter_code' ? (
+        <OtpVerificationPanel
+          title="Enter 6-Digit SMS Code"
+          description={`Enter the 6-digit code sent via ${deliveryChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to sign in to Lonkind.`}
+          email={phoneForOtp}
+          code={otpCode}
+          onCodeChange={(val) => {
+            setOtpCode(val);
+            if (phoneError) setPhoneError(null);
+          }}
+          onVerify={handleVerifyPhoneCode}
+          onResend={async () => {
+            const ok = await dispatchPhoneOtp(phoneForOtp);
+            return ok ? 60 : 0;
+          }}
+          isVerifying={isLoading}
+          isResending={isLoading}
+          errorMessage={phoneError}
+          initialCooldownSeconds={60}
+          expiresLabel="Code expires in 5 minutes"
+          verifyButtonLabel="Verify & Sign In"
+          backLabel="Change phone number"
+          onBack={() => {
+            setPhoneStep('enter_phone');
+            setPhoneError(null);
+            setOtpCode('');
+          }}
+          icon={<Phone className="h-7 w-7" />}
+        />
+      ) : (
+        <form onSubmit={handlePhoneSubmit} className="space-y-3.5">
+          <div className="space-y-1.5">
+            <Label htmlFor="signin-phone-input" className="text-xs font-semibold">
+              Phone Number
+            </Label>
+            <div className="flex gap-2">
+              <Select value={countryCode} onValueChange={setCountryCode}>
+                <SelectTrigger className="w-[108px] h-10 text-xs shrink-0" aria-label="Country code">
+                  <SelectValue placeholder="Code" />
+                </SelectTrigger>
+                <SelectContent className="max-h-64">
+                  {countries.map((country) => (
+                    <SelectItem key={`${country.code}-${country.dial_code}`} value={country.dial_code}>
+                      {country.code} ({country.dial_code})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                id="signin-phone-input"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel-national"
+                placeholder="801 234 5678"
+                value={phoneInput}
+                onChange={(e) => {
+                  setPhoneInput(e.target.value);
+                  if (phoneError) setPhoneError(null);
+                }}
+                className="h-10 flex-1"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground font-medium">Receive code via:</span>
+            <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5">
+              <button
+                type="button"
+                onClick={() => setDeliveryChannel('sms')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  deliveryChannel === 'sms'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                SMS
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeliveryChannel('whatsapp')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  deliveryChannel === 'whatsapp'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                WhatsApp
+              </button>
+            </div>
+          </div>
+
+          {phoneError && (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {phoneError}
+            </p>
+          )}
+
+          <Button
+            type="submit"
+            className="w-full h-11 rounded-xl font-bold text-sm shadow-md active:scale-[0.98] transition-transform"
+            disabled={isLoading || phoneInput.replace(/\D/g, '').length < 6}
+          >
+            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isLoading ? 'Sending Code...' : 'Send 6-Digit Code'}
           </Button>
-        </div>
-    </>
+        </form>
+      )}
+
+      <p className="text-center text-sm text-muted-foreground pt-1">
+        Don&apos;t have an account?{' '}
+        <button
+          type="button"
+          onClick={onShowSignUp}
+          className="font-semibold text-primary hover:underline"
+        >
+          Sign Up
+        </button>
+      </p>
+    </div>
   );
 }

@@ -8,48 +8,68 @@ import englishTranslations from '@/lib/translations.json';
 export type TranslationKey = keyof typeof englishTranslations;
 type Translations = Record<TranslationKey, string>;
 
+const I18N_CACHE_PREFIX = 'lonkind_i18n_v1_';
+
 export function useLocalization() {
+  // Never block initial paint with a spinner — English defaults are synchronously available.
   const [translations, setTranslations] = useState<Translations>(englishTranslations);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [language, setLanguage] = useState('en');
 
   useEffect(() => {
+    let cancelled = false;
     async function fetchTranslations() {
-      // Get browser language, default to 'en'
-      const browserLang = navigator.language.split('-')[0] || 'en';
+      const browserLang = (navigator.language || 'en').split('-')[0].toLowerCase() || 'en';
       setLanguage(browserLang);
 
-      // If it's English, we don't need to do anything.
       if (browserLang === 'en') {
-        setTranslations(englishTranslations);
-        setIsLoading(false);
         return;
       }
-      
-      // For other languages, fetch translations from our AI flow.
+
+      // 1. Instant hit from localStorage cache for non-English browsers
       try {
-        setIsLoading(true);
+        const cached = window.localStorage.getItem(`${I18N_CACHE_PREFIX}${browserLang}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && typeof parsed === 'object' && !cancelled) {
+            setTranslations({ ...englishTranslations, ...parsed } as Translations);
+            return;
+          }
+        }
+      } catch {
+        // Ignore storage errors in private mode
+      }
+
+      // 2. Fetch in background without blocking the app shell
+      try {
         const translatedContent = await getLocalization({
           jsonContent: englishTranslations,
           languageCode: browserLang,
         });
-        
-        // Ensure all keys from the original englishTranslations are present
+        if (cancelled) return;
         const finalTranslations = { ...englishTranslations, ...translatedContent };
-
         setTranslations(finalTranslations as Translations);
+        try {
+          window.localStorage.setItem(
+            `${I18N_CACHE_PREFIX}${browserLang}`,
+            JSON.stringify(translatedContent)
+          );
+        } catch {
+          // Ignore quota errors
+        }
       } catch (error) {
-        console.error("Failed to fetch translations, falling back to English.", error);
-        setTranslations(englishTranslations); // Fallback on error
+        console.warn("Background translation skipped; using English defaults.", error);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     fetchTranslations();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // A function to get a specific translation string
   const t = (key: TranslationKey): string => {
     return translations[key] || englishTranslations[key];
   };

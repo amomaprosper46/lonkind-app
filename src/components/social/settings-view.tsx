@@ -36,7 +36,9 @@ import {
   Database,
   X,
   CheckCircle2,
+  Phone,
 } from 'lucide-react';
+import { PhoneVerificationDialog } from './phone-verification-dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -119,6 +121,8 @@ export default function SettingsView({
   // Multi-layered nested settings navigation state ("Settings on Top of Settings")
   const [activeRoute, setActiveRoute] = useState<SettingsRouteId>('root');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isPhoneDialogOpen, setIsPhoneDialogOpen] = useState(false);
+  const [localVerifiedPhone, setLocalVerifiedPhone] = useState<string | null>(null);
 
   // Persisted Firestore + localStorage User Settings state manager
   const { settings, isSaving: isSavingSettings, updateSettings } = useUserSettings(user?.uid);
@@ -749,6 +753,30 @@ export default function SettingsView({
                 </Button>
               </div>
 
+              <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-sm flex items-center gap-1.5">
+                    <Phone className="h-4 w-4 text-emerald-500" />
+                    Phone Number &amp; Payout Verification
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
+                      ? `Verified phone: ${localVerifiedPhone || (user as any).phoneNumber}`
+                      : 'Add and verify a phone number via 6-digit SMS code (required for payouts).'}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsPhoneDialogOpen(true)}
+                  className="rounded-xl self-start sm:self-center"
+                >
+                  {localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
+                    ? 'Update Phone'
+                    : 'Add Phone Number'}
+                </Button>
+              </div>
+
               <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-950/10">
                 <div>
                   <p className="font-semibold text-sm text-rose-400 flex items-center gap-1.5">
@@ -992,6 +1020,14 @@ export default function SettingsView({
           </Card>
         </div>
       )}
+
+      <PhoneVerificationDialog
+        open={isPhoneDialogOpen}
+        onOpenChange={setIsPhoneDialogOpen}
+        title="Link & Verify Phone Number"
+        subtitle="Add a verified mobile number via 6-digit SMS code for extra account security and Diamond payouts."
+        onVerified={(phone) => setLocalVerifiedPhone(phone)}
+      />
     </div>
   );
 }

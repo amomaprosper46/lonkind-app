@@ -26,10 +26,13 @@ import {
   ShieldCheck,
   Eye,
   EyeOff,
+  Mail,
+  Phone,
 } from 'lucide-react';
 import { auth, db } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
+  signInWithCustomToken,
   updateProfile,
   signOut,
   type User as FirebaseUser,
@@ -42,7 +45,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { PhoneOtpVerificationScreen } from './phone-otp-verification-screen';
+import { countries } from '@/lib/countries';
 import { OtpVerificationPanel } from './otp-verification-panel';
 import {
   OtpClientError,
@@ -336,8 +339,8 @@ export function EmailVerificationPendingScreen({
 
 const signUpSchema = z.object({
   name: realFullNameSchema,
-  email: strictGmailSchema,
-  password: lonkindPasswordSchema,
+  email: z.string().optional().default(''),
+  password: z.string().optional().default(''),
   agreeTermsAndGuidelines: z.boolean().refine((v) => v === true, {
     message:
       'Please confirm you are 18+ and agree to Lonkind Terms, Privacy Policy & Community Guidelines.',
@@ -361,11 +364,20 @@ export function SignUpForm({
   onSignupComplete,
   signInHref = '/',
 }: SignUpFormProps) {
+  const [signupMethod, setSignupMethod] = useState<'email' | 'phone'>('email');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  // Seamless in-card Phone Sign-Up state (zero page redirects)
+  const [countryCode, setCountryCode] = useState('+234');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [deliveryChannel, setDeliveryChannel] = useState<'sms' | 'whatsapp'>('sms');
+  const [phoneOtpCode, setPhoneOtpCode] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
   const [postSignupStep, setPostSignupStep] = useState<
     | { stage: 'email_otp'; email: string; codeSent: boolean; requestId?: string }
-    | { stage: 'phone_otp'; email: string }
+    | { stage: 'phone_signup_otp'; phone: string; formattedName: string }
     | null
   >(null);
 
@@ -426,7 +438,60 @@ export function SignUpForm({
       return;
     }
 
-    const localEmail = validateStrictGmail(data.email);
+    const formattedName = localName.formattedName;
+
+    // PHONE SIGN-UP PATH (inline in the exact same card — zero page switch!)
+    if (signupMethod === 'phone') {
+      setPhoneError(null);
+      let rawDigits = phoneInput.replace(/\D/g, '');
+      if (rawDigits.startsWith('0')) rawDigits = rawDigits.slice(1);
+      const fullPhone = `${countryCode}${rawDigits}`;
+      if (!/^\+[1-9]\d{6,14}$/.test(fullPhone)) {
+        const msg = 'Please enter a valid mobile phone number.';
+        setPhoneError(msg);
+        toast({ variant: 'destructive', title: 'Valid Phone Required', description: msg });
+        return;
+      }
+
+      setIsLoading(true);
+      onSignupStart?.();
+      try {
+        const res = await fetch('/api/sendchamp/send-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phoneNumber: fullPhone,
+            channel: deliveryChannel,
+          }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+        if (!res.ok || resData?.error) {
+          throw new Error(resData?.error || 'Could not send your 6-digit SMS verification code.');
+        }
+
+        setPhoneOtpCode('');
+        setPostSignupStep({ stage: 'phone_signup_otp', phone: fullPhone, formattedName });
+        toast({
+          title: '6-Digit Code Sent!',
+          description: resData?.message || `We sent a 6-digit verification code to ${fullPhone}.`,
+        });
+      } catch (err: any) {
+        const msg = safeErrorMessage(
+          err,
+          'Could not send your 6-digit verification code. Please check your phone number and try again.'
+        );
+        setPhoneError(msg);
+        toast({ variant: 'destructive', title: 'Could Not Send Code', description: msg });
+        onSignupAbort?.();
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // EMAIL SIGN-UP PATH
+    const localEmail = validateStrictGmail(data.email || '');
     if (!localEmail.valid) {
       form.setError('email', {
         type: 'manual',
@@ -440,7 +505,20 @@ export function SignUpForm({
       return;
     }
 
-    const formattedName = localName.formattedName;
+    const pwCheck = validateLonkindPassword(data.password || '');
+    if (!pwCheck.valid) {
+      form.setError('password', {
+        type: 'manual',
+        message: pwCheck.error || 'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+      });
+      toast({
+        variant: 'destructive',
+        title: 'Check Your Password',
+        description: pwCheck.error || 'Please meet all password requirements.',
+      });
+      return;
+    }
+
     const normalizedEmail = localEmail.normalizedEmail;
     const canonicalEmail = localEmail.canonicalEmail || normalizedEmail;
 
@@ -475,7 +553,7 @@ export function SignUpForm({
       const userCredential = await createUserWithEmailAndPassword(
         auth,
         normalizedEmail,
-        data.password
+        data.password || ''
       );
       createdUser = userCredential.user;
       await updateProfile(createdUser, { displayName: formattedName }).catch((pErr) => {
@@ -528,7 +606,7 @@ export function SignUpForm({
       canonicalEmail,
       emailVerified: false,
       phoneVerified: false,
-      phoneVerificationRequired: true,
+      phoneVerificationRequired: false,
       dob: dobString,
       dateOfBirth: dobString,
       age: calculatedAge,
@@ -598,18 +676,94 @@ export function SignUpForm({
     }
   };
 
+  const handleVerifyPhoneSignupOtp = async (submittedCode: string) => {
+    if (postSignupStep?.stage !== 'phone_signup_otp') return;
+    setPhoneError(null);
+    setIsLoading(true);
+    try {
+      const legalConsent: LegalConsentRecord = {
+        consentVersion: CONSENT_VERSION,
+        agreedAt: new Date().toISOString(),
+        termsAndPrivacyAccepted: true,
+        ageVerified: true,
+        realNameAndGuidelinesAccepted: true,
+      };
+      const res = await fetch('/api/sendchamp/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: postSignupStep.phone,
+          code: submittedCode,
+          name: postSignupStep.formattedName,
+          dob: dobString,
+          isSignup: true,
+          legalConsent,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (!res.ok || resData?.error || !resData?.customToken) {
+        throw new Error(resData?.error || 'Invalid or expired 6-digit verification code.');
+      }
+
+      await signInWithCustomToken(auth, resData.customToken);
+      onSignupAbort?.();
+      setPostSignupStep(null);
+      toast({
+        title: 'Welcome to Lonkind!',
+        description: 'Your phone number is verified and your account is ready.',
+      });
+      onSignUp();
+    } catch (err: any) {
+      setPhoneError(
+        safeErrorMessage(err, 'Invalid or expired 6-digit verification code. Please try again.')
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendPhoneSignupOtp = async (): Promise<number | void> => {
+    if (postSignupStep?.stage !== 'phone_signup_otp') return 0;
+    setPhoneError(null);
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/sendchamp/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: postSignupStep.phone,
+          channel: deliveryChannel,
+        }),
+      });
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok || resData?.error) {
+        throw new Error(resData?.error || 'Could not resend your verification code.');
+      }
+      setPhoneOtpCode('');
+      toast({
+        title: 'New 6-Digit Code Sent',
+        description: `We sent a fresh code to ${postSignupStep.phone}.`,
+      });
+      return 60;
+    } catch (err: any) {
+      setPhoneError(safeErrorMessage(err, 'Please wait a moment before requesting another code.'));
+      return 0;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   if (postSignupStep?.stage === 'email_otp') {
     return (
       <EmailVerificationPendingScreen
         email={postSignupStep.email}
         initialCodeSent={postSignupStep.codeSent}
         initialRequestId={postSignupStep.requestId}
-        onVerified={() =>
-          setPostSignupStep({
-            stage: 'phone_otp',
-            email: postSignupStep.email,
-          })
-        }
+        onVerified={() => {
+          setPostSignupStep(null);
+          onSignUp();
+        }}
         onSignOutAndBack={() => {
           setPostSignupStep(null);
           onShowSignIn?.();
@@ -618,20 +772,82 @@ export function SignUpForm({
     );
   }
 
-  if (postSignupStep?.stage === 'phone_otp') {
+  if (postSignupStep?.stage === 'phone_signup_otp') {
     return (
-      <PhoneOtpVerificationScreen
-        onVerified={() => onSignUp()}
-        onSignOutAndBack={() => {
-          setPostSignupStep(null);
-          onShowSignIn?.();
+      <OtpVerificationPanel
+        title="Verify Your Phone Number"
+        description={`Enter the 6-digit code we sent via ${deliveryChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to finish creating your Lonkind account.`}
+        email={postSignupStep.phone}
+        code={phoneOtpCode}
+        onCodeChange={(val) => {
+          setPhoneOtpCode(val);
+          if (phoneError) setPhoneError(null);
         }}
+        onVerify={handleVerifyPhoneSignupOtp}
+        onResend={handleResendPhoneSignupOtp}
+        isVerifying={isLoading}
+        isResending={isLoading}
+        errorMessage={phoneError}
+        initialCooldownSeconds={60}
+        expiresLabel="Code expires in 5 minutes"
+        verifyButtonLabel="Verify & Create Account"
+        backLabel="Edit phone number or switch to Email"
+        onBack={() => {
+          onSignupAbort?.();
+          setPostSignupStep(null);
+          setPhoneOtpCode('');
+          setPhoneError(null);
+        }}
+        icon={<Phone className="h-7 w-7" />}
       />
     );
   }
 
   return (
     <div className="space-y-4">
+      {/* Seamless In-Card Email / Phone Segmented Switcher (Zero Page Redirects) */}
+      <div
+        role="tablist"
+        aria-label="Sign up method"
+        className="grid grid-cols-2 p-1 rounded-xl bg-muted/70 border border-border/60"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={signupMethod === 'email'}
+          onClick={() => {
+            setSignupMethod('email');
+            setPhoneError(null);
+          }}
+          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
+            signupMethod === 'email'
+              ? 'bg-background text-foreground shadow-sm border border-border/60'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          Email
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={signupMethod === 'phone'}
+          onClick={() => {
+            setSignupMethod('phone');
+            form.clearErrors(['email', 'password']);
+            setPhoneError(null);
+          }}
+          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
+            signupMethod === 'phone'
+              ? 'bg-background text-foreground shadow-sm border border-border/60'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Phone className="h-3.5 w-3.5" />
+          Phone
+        </button>
+      </div>
+
       <Form {...form}>
         <form
           onSubmit={form.handleSubmit(handleCreateAccount, handleFormInvalid)}
@@ -667,29 +883,96 @@ export function SignUpForm({
             }}
           />
 
-          {/* 2. Gmail Address */}
-          <FormField
-            control={form.control}
-            name="email"
-            render={({ field }) => (
-              <FormItem className="space-y-1">
-                <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
-                <FormControl>
-                  <Input
-                    type="email"
-                    placeholder="yourname@gmail.com"
-                    autoComplete="email"
-                    className="h-10"
-                    {...field}
-                  />
-                </FormControl>
-                <p className="text-[11px] text-muted-foreground">
-                  Must be a primary Google @gmail.com address (no disposable emails or + aliases).
+          {/* 2. Contact Input — Smooth In-Place Swap Between Gmail & Phone Number */}
+          {signupMethod === 'email' ? (
+            <FormField
+              control={form.control}
+              name="email"
+              render={({ field }) => (
+                <FormItem className="space-y-1">
+                  <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="email"
+                      placeholder="yourname@gmail.com"
+                      autoComplete="email"
+                      className="h-10"
+                      {...field}
+                    />
+                  </FormControl>
+                  <p className="text-[11px] text-muted-foreground">
+                    Must be a primary Google @gmail.com address (no disposable emails or + aliases).
+                  </p>
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="signup-phone-input" className="text-xs font-semibold">
+                Phone Number
+              </Label>
+              <div className="flex gap-2">
+                <Select value={countryCode} onValueChange={setCountryCode}>
+                  <SelectTrigger className="w-[108px] h-10 text-xs shrink-0" aria-label="Country code">
+                    <SelectValue placeholder="Code" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-64">
+                    {countries.map((country) => (
+                      <SelectItem key={`${country.code}-${country.dial_code}`} value={country.dial_code}>
+                        {country.code} ({country.dial_code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  id="signup-phone-input"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel-national"
+                  placeholder="801 234 5678"
+                  value={phoneInput}
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value);
+                    if (phoneError) setPhoneError(null);
+                  }}
+                  className="h-10 flex-1"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[11px] text-muted-foreground">Send 6-digit code via:</span>
+                <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryChannel('sms')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                      deliveryChannel === 'sms'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    SMS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryChannel('whatsapp')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                      deliveryChannel === 'whatsapp'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    WhatsApp
+                  </button>
+                </div>
+              </div>
+              {phoneError && (
+                <p role="alert" className="text-xs font-medium text-destructive">
+                  {phoneError}
                 </p>
-                <FormMessage className="text-xs" />
-              </FormItem>
-            )}
-          />
+              )}
+            </div>
+          )}
 
           {/* 3. Date of Birth (18+ Check) */}
           <div className="space-y-1.5">
@@ -748,7 +1031,8 @@ export function SignUpForm({
             </div>
           </div>
 
-          {/* 4. Password with Show/Hide Eye Toggle & Live Requirement Checklist */}
+          {/* 4. Password (Email sign-up only) with Show/Hide Eye Toggle & Live Requirement Checklist */}
+          {signupMethod === 'email' && (
           <FormField
             control={form.control}
             name="password"
@@ -809,6 +1093,7 @@ export function SignUpForm({
               );
             }}
           />
+          )}
 
           {/* 5. Single Combined Terms, Privacy, 18+ & Real-Name Guidelines Checkbox */}
           <FormField
@@ -868,11 +1153,17 @@ export function SignUpForm({
 
           <Button
             type="submit"
-            className="w-full h-11 rounded-xl font-bold text-sm shadow-md"
+            className="w-full h-11 rounded-xl font-bold text-sm shadow-md active:scale-[0.98] transition-transform"
             disabled={isLoading || isUnderage}
           >
             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isLoading ? 'Creating Account...' : 'Create Account'}
+            {isLoading
+              ? signupMethod === 'phone'
+                ? 'Sending 6-Digit Code...'
+                : 'Creating Account...'
+              : signupMethod === 'phone'
+              ? 'Send 6-Digit SMS Code'
+              : 'Create Account'}
           </Button>
         </form>
       </Form>

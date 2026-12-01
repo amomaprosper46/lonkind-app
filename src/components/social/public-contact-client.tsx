@@ -43,7 +43,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Is Lonkind available outside Nigeria?',
-    a: 'Yes! Lonkind is a global live-streaming and creator community platform open to adult users (18+) worldwide across North America, Europe, Africa, Asia, and South America, with multi-currency checkout and automatic local timezone support.',
+    a: 'Yes! Lonkind is a global social media platform open to adult users (18+) worldwide across North America, Europe, Africa, Asia, and South America — featuring posts, videos, communities, messaging, AI tools, live streaming, multi-currency checkout, and automatic local timezone support.',
   },
 ];
 

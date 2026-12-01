@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb as db } from '@/lib/firebase-admin';
 import * as admin from 'firebase-admin';
 import { validateRealFullName } from '@/lib/real-name-validation';
+import { calculateAgeFromDob } from '@/lib/age-and-ad-safety';
 import {
   CONSENT_VERSION,
   DEFAULT_USER_SETTINGS_SERVER as DEFAULT_USER_SETTINGS,
@@ -19,7 +20,7 @@ import {
  */
 export async function POST(req: NextRequest) {
   try {
-    const { phoneNumber, code, name, isSignup, legalConsent } = await req.json();
+    const { phoneNumber, code, name, isSignup, legalConsent, dob } = await req.json();
 
     if (!phoneNumber || !code) {
       return NextResponse.json({ error: 'Phone number and verification code are required.' }, { status: 400 });
@@ -147,24 +148,64 @@ export async function POST(req: NextRequest) {
         ? (validatedFormattedName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user') + '_' + userRecord.uid.slice(-4)
         : `user_${cleanPhone.slice(-4)}`;
 
+      const cleanDob = typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dob.trim()) ? dob.trim() : null;
+      const computedAge = cleanDob ? calculateAgeFromDob(cleanDob) : null;
+      if (isSignup && computedAge !== null && computedAge < 18) {
+        return NextResponse.json(
+          { error: 'Lonkind is an 18+ platform. You must be at least 18 years old to register.' },
+          { status: 400 }
+        );
+      }
+
+      const [birthYearStr, birthMonthStr, birthDayStr] = cleanDob ? cleanDob.split('-') : [];
+
       await userDocRef.set({
         uid: userRecord.uid,
         name: finalName,
+        fullName: finalName,
         handle: baseHandle,
         phone: cleanPhone,
         phoneNumber: cleanPhone,
+        phoneVerified: true,
+        phoneVerifiedAt: new Date().toISOString(),
+        phoneVerificationRequired: false,
+        role: 'user',
+        ...(cleanDob && computedAge !== null
+          ? {
+              dob: cleanDob,
+              dateOfBirth: cleanDob,
+              age: computedAge,
+              isAdult: true,
+              birthYear: parseInt(birthYearStr, 10),
+              birthMonth: parseInt(birthMonthStr, 10),
+              birthDay: parseInt(birthDayStr, 10),
+            }
+          : {}),
         avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(userRecord.uid)}`,
         isProfessional: false,
         bio: 'Hey there! I am using Lonkind.',
         followersCount: 0,
         followingCount: 0,
         balance: 0,
+        coinBalance: 0,
         coins: 0,
         diamonds: 0,
         settings: DEFAULT_USER_SETTINGS,
         ...(validatedConsent ? { legalConsent: validatedConsent, onboardingLayerCompleted: 1 } : {}),
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: new Date().toISOString(),
       });
+    } else if (!userSnap.data()?.phoneVerified) {
+      await userDocRef
+        .set(
+          {
+            phone: cleanPhone,
+            phoneNumber: cleanPhone,
+            phoneVerified: true,
+            phoneVerifiedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        )
+        .catch(() => {});
     }
 
     // Create Firebase custom auth token
@@ -172,7 +213,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Phone number verified successfully via Sendchamp!',
+      message: 'Phone number verified successfully!',
       customToken,
       uid: userRecord.uid,
       formattedName: validatedFormattedName || userRecord.displayName || undefined,

@@ -21,6 +21,7 @@ import {
   Moon,
   Sun,
   KeyRound,
+  Phone,
   Info,
   FileText,
   Scale,
@@ -70,6 +71,7 @@ export default function SettingsHomePage() {
     blockedUsers,
     onSignOut,
     onPasswordReset,
+    onOpenPhoneVerification,
   } = useSettingsContext();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -292,6 +294,20 @@ export default function SettingsHomePage() {
             keywords: 'security password email change otp 2fa two factor active sessions',
           },
           {
+            id: 'phone-verification',
+            title: 'Phone Number & Payout Verification',
+            subtitle:
+              (currentUser as any)?.phoneVerified && (currentUser as any)?.phoneNumber
+                ? `Verified: ${(currentUser as any).phoneNumber}`
+                : 'Add & verify a mobile number (required before requesting payouts)',
+            icon: <Phone className="h-4 w-4 text-emerald-500" />,
+            badge: (currentUser as any)?.phoneVerified ? 'Verified' : undefined,
+            onClick: () => {
+              onOpenPhoneVerification();
+            },
+            keywords: 'phone number mobile sms otp payout withdrawal verification link',
+          },
+          {
             id: 'about-lonkind',
             title: 'About Lonkind Technologies',
             subtitle: 'Global creator platform (CAC, Nigeria)',
@@ -345,6 +361,7 @@ export default function SettingsHomePage() {
     isDark,
     setTheme,
     onPasswordReset,
+    onOpenPhoneVerification,
   ]);
 
   if (!currentUser) {

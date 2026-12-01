@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -12,7 +12,6 @@ import { db, storage, auth } from '@/lib/firebase';
 import { collection, addDoc, getDocs, doc, updateDoc, increment, serverTimestamp, query, orderBy, getDoc, writeBatch, where, limit, onSnapshot, collectionGroup, deleteDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { type User as FirebaseUser, updateProfile, deleteUser } from 'firebase/auth';
-import { AccountSecurityDialog } from './account-security-dialog';
 import Link from 'next/link';
 import { requestNotificationPermission, setupForegroundMessageListener } from '@/lib/fcm';
 import { sendPushNotification } from '@/app/actions/sendNotification';
@@ -26,20 +25,22 @@ import dynamic from 'next/dynamic';
 import { STATUS } from 'react-joyride';
 
 const Joyride = dynamic<any>(() => import('react-joyride').then(mod => mod.Joyride as any), { ssr: false });
-import PersonalAiView from './personal-ai-view';
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
-import AICommandCenterView from './ai-command-center-view';
-import LeaderboardView from './leaderboard-view';
-import StoryGeneratorView from './story-generator-view';
 
 import type { ProfileData } from './edit-profile-dialog';
 import HomeFeed from './home-feed';
-import SuperGiftOverlay from './super-gift-overlay';
 import type { ScheduledStreamDoc } from './upcoming-lives-banner';
 
 import { DockedChatProvider, useDockedChat } from './docked-chat-context';
-import DockedChatContainer from './docked-chat-container';
-import IncomingCallOverlay from './incoming-call-overlay';
+
+// Dynamically code-split heavy overlays & secondary screens so initial Home Feed paints fast
+const SuperGiftOverlay = dynamic(() => import('./super-gift-overlay'), { ssr: false });
+const DockedChatContainer = dynamic(() => import('./docked-chat-container'), { ssr: false });
+const IncomingCallOverlay = dynamic(() => import('./incoming-call-overlay'), { ssr: false });
+const AccountSecurityDialog = dynamic(
+  () => import('./account-security-dialog').then((m) => m.AccountSecurityDialog),
+  { ssr: false }
+);
 
 // ✅ Decoupled Import Architecture
 import { searchPosts } from '@/ai/flows/search-posts';
@@ -64,6 +65,7 @@ const MobileNavItem = ({
     label,
     active,
     onClick,
+    onPreload,
     href,
     badge,
 }: {
@@ -71,13 +73,14 @@ const MobileNavItem = ({
     label: string;
     active: boolean;
     onClick?: () => void;
+    onPreload?: () => void;
     href?: string;
     badge?: React.ReactNode;
 }) => {
     const content = (
         <div
             className={cn(
-                "relative flex flex-col items-center justify-center gap-1 py-1.5 w-full rounded-xl transition-all duration-200",
+                "relative flex flex-col items-center justify-center gap-1 py-1.5 w-full rounded-xl transition-transform duration-150 active:scale-[0.92] select-none",
                 active ? "text-indigo-400" : "text-muted-foreground hover:text-foreground"
             )}
         >
@@ -85,7 +88,7 @@ const MobileNavItem = ({
                 <span className="absolute -top-1.5 w-6 h-0.5 rounded-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.8)]" />
             )}
             <div className="relative">
-                <Icon className={cn("h-5 w-5 transition-transform duration-200", active ? "scale-110" : "scale-100")} />
+                <Icon className={cn("h-5 w-5 transition-transform duration-150", active ? "scale-110" : "scale-100")} />
                 {badge}
             </div>
             <span className={cn("text-[10px] leading-none tracking-tight", active ? "font-bold text-indigo-400" : "font-medium")}>
@@ -96,14 +99,21 @@ const MobileNavItem = ({
 
     if (href) {
         return (
-            <Link href={href} className="flex items-center justify-center w-full" aria-label={label}>
+            <Link href={href} prefetch={true} className="flex items-center justify-center w-full" aria-label={label}>
                 {content}
             </Link>
         );
     }
 
     return (
-        <button type="button" onClick={onClick} className="flex items-center justify-center w-full" aria-label={label}>
+        <button
+            type="button"
+            onClick={onClick}
+            onPointerEnter={onPreload}
+            onTouchStart={onPreload}
+            className="flex items-center justify-center w-full"
+            aria-label={label}
+        >
             {content}
         </button>
     );
@@ -117,6 +127,9 @@ import {
   SettingsRowSkeleton,
 } from '@/components/ui/skeletons';
 
+const PersonalAiView = dynamic(() => import('./personal-ai-view'), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
+const AICommandCenterView = dynamic(() => import('./ai-command-center-view'), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
+const LeaderboardView = dynamic(() => import('./leaderboard-view'), { loading: () => <SettingsRowSkeleton count={5} />, ssr: false });
 const MessagingView = dynamic(() => import('./messaging-view').then(mod => mod.default), { loading: () => <SettingsRowSkeleton count={5} />, ssr: false });
 const SettingsView = dynamic(() => import('./settings-view').then(mod => mod.default), { loading: () => <SettingsRowSkeleton count={5} />, ssr: false });
 const VideosView = dynamic(() => import('./videos-view').then(mod => mod.default), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
@@ -134,6 +147,34 @@ const ProfileView = dynamic(() => import('./profile-view').then(mod => mod.defau
 const SuggestionsPage = dynamic(() => import('@/app/suggestions/page').then(m => m.default), { loading: () => <SettingsRowSkeleton count={5} />, ssr: false });
 const FriendRequestsPage = dynamic(() => import('@/app/friend-requests/page').then(m => m.default), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
+
+// Background & Hover/Touch Chunk Preloader Registry for Native-Speed Tab Switching
+const VIEW_CHUNK_LOADERS: Partial<Record<View, () => Promise<unknown>>> = {
+  explore: () => import('./explore-view'),
+  messages: () => import('./messaging-view'),
+  profile: () => import('./profile-view'),
+  friends: () => import('./friends-view'),
+  videos: () => import('./videos-view'),
+  wallet: () => import('./wallet-view'),
+  'personal-ai': () => import('./personal-ai-view'),
+  settings: () => import('./settings-view'),
+  groups: () => import('./groups-view'),
+  saved: () => import('./saved-view'),
+  live: () => import('./live-stream-view'),
+  leaderboard: () => import('./leaderboard-view'),
+  admin: () => import('./admin-dashboard-view'),
+};
+const preloadedViewChunks = new Set<View>();
+
+function preloadViewChunk(view: View) {
+  if (preloadedViewChunks.has(view)) return;
+  const loader = VIEW_CHUNK_LOADERS[view];
+  if (!loader) return;
+  preloadedViewChunks.add(view);
+  loader().catch(() => {
+    preloadedViewChunks.delete(view);
+  });
+}
 
 type SocialDashboardProps = {
   user: FirebaseUser;
@@ -224,19 +265,22 @@ interface NavigationItemProps {
     icon: React.ComponentType<{ className?: string }>;
     active: boolean;
     onClick: () => void;
+    onPreload?: () => void;
     badgeCount?: number;
     badgeText?: string;
     badgeVariant?: 'default' | 'live';
     id?: string;
 }
-function NavigationItem({ label, icon: Icon, active, onClick, badgeCount, badgeText, badgeVariant, id }: NavigationItemProps) {
+function NavigationItem({ label, icon: Icon, active, onClick, onPreload, badgeCount, badgeText, badgeVariant, id }: NavigationItemProps) {
     return (
         <Button
             id={id}
             variant="ghost"
             onClick={onClick}
+            onPointerEnter={onPreload}
+            onTouchStart={onPreload}
             className={cn(
-                "w-full justify-start gap-3.5 h-10 px-3 rounded-xl font-medium text-sm transition-all relative group",
+                "w-full justify-start gap-3.5 h-10 px-3 rounded-xl font-medium text-sm transition-all duration-150 active:scale-[0.97] relative group",
                 active 
                     ? "bg-indigo-600 hover:bg-indigo-600 text-white shadow-md shadow-indigo-600/10" 
                     : "text-muted-foreground hover:text-foreground hover:bg-accent border border-transparent hover:border-border/40"
@@ -301,12 +345,45 @@ function DropdownMenuWrapper({ currentUser, onSignOut, changeView }: { currentUs
 function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   const searchParams = useSearchParams();
   const [currentView, setCurrentView] = useState<View>('home');
+  const [isPendingView, startViewTransition] = useTransition();
+  // Keep visited core tabs mounted in memory so switching Home / Explore / Messages / Friends / Profile is 0ms instant
+  const [mountedCoreTabs, setMountedCoreTabs] = useState<Record<string, boolean>>({ home: true });
   const [initialConversationId, setInitialConversationId] = useState<string | undefined>(undefined);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [selectedLiveHostUid, setSelectedLiveHostUid] = useState<string | null>(null);
   const [selectedScheduledStream, setSelectedScheduledStream] = useState<ScheduledStreamDoc | null>(null);
   const [activeLiveStreams, setActiveLiveStreams] = useState<any[]>([]);
   const [isAccountSecurityOpen, setIsAccountSecurityOpen] = useState(false);
+
+  // Warm core navigation chunks during browser idle time right after Home Feed paints
+  useEffect(() => {
+    const warmCoreChunks = () => {
+      preloadViewChunk('explore');
+      preloadViewChunk('messages');
+      preloadViewChunk('profile');
+      preloadViewChunk('friends');
+      preloadViewChunk('wallet');
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = (window as any).requestIdleCallback(warmCoreChunks, { timeout: 2500 });
+      return () => (window as any).cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(warmCoreChunks, 1200);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Ensure URL-driven views (e.g., ?view=explore) also mark the core tab mounted
+  useEffect(() => {
+    if (
+      currentView === 'home' ||
+      currentView === 'explore' ||
+      currentView === 'messages' ||
+      currentView === 'friends' ||
+      currentView === 'profile'
+    ) {
+      setMountedCoreTabs((prev) => (prev[currentView] ? prev : { ...prev, [currentView]: true }));
+    }
+  }, [currentView]);
 
   // Real-time listener for all active streams
   useEffect(() => {
@@ -1085,20 +1162,34 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         if (view !== 'personal-ai') {
             stopLonkindAiSpeech();
         }
-        setCurrentView(view);
-        setActiveGroupId(groupId);
-        const url = new URL(window.location.href);
-        url.searchParams.set('view', view);
-        if (groupId) {
-             url.searchParams.set('groupId', groupId);
-        } else {
-             url.searchParams.delete('groupId');
+        preloadViewChunk(view);
+        startViewTransition(() => {
+            setCurrentView(view);
+            setActiveGroupId(groupId);
+            if (
+                view === 'home' ||
+                view === 'explore' ||
+                view === 'messages' ||
+                view === 'friends' ||
+                view === 'profile'
+            ) {
+                setMountedCoreTabs((prev) => (prev[view] ? prev : { ...prev, [view]: true }));
+            }
+        });
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.set('view', view);
+            if (groupId) {
+                url.searchParams.set('groupId', groupId);
+            } else {
+                url.searchParams.delete('groupId');
+            }
+            if (view !== 'messages') {
+                url.searchParams.delete('conversationId');
+            }
+            window.history.pushState({}, '', url);
         }
-        if (view !== 'messages') {
-            url.searchParams.delete('conversationId');
-        }
-        window.history.pushState({}, '', url);
-    }
+    };
     
     const handleReportPost = async (postToReport: Post) => {
         if (!currentUser) return;
@@ -1487,19 +1578,20 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 {/* Clean, Minimal Left Side Navigation Panel (Hidden on Mobile) */}
                 <aside className="hidden md:block col-span-12 md:col-span-3 space-y-2.5 sticky top-24">
                     <NavigationItem label="Home Feed" icon={Home} active={currentView === 'home'} onClick={() => changeView('home')} />
-                    <NavigationItem label="Explore" icon={Compass} active={currentView === 'explore'} onClick={() => changeView('explore')} />
-                    <NavigationItem label="Friends" icon={Users} active={currentView === 'friends' || currentView === 'suggestions' || currentView === 'friend-requests'} onClick={() => changeView('friends')} badgeCount={friendRequests.length} />
-                    <NavigationItem label="Messages" icon={MessageSquare} active={currentView === 'messages'} onClick={() => changeView('messages')} badgeCount={0} />
+                    <NavigationItem label="Explore" icon={Compass} active={currentView === 'explore'} onPreload={() => preloadViewChunk('explore')} onClick={() => changeView('explore')} />
+                    <NavigationItem label="Friends" icon={Users} active={currentView === 'friends' || currentView === 'suggestions' || currentView === 'friend-requests'} onPreload={() => preloadViewChunk('friends')} onClick={() => changeView('friends')} badgeCount={friendRequests.length} />
+                    <NavigationItem label="Messages" icon={MessageSquare} active={currentView === 'messages'} onPreload={() => preloadViewChunk('messages')} onClick={() => changeView('messages')} badgeCount={0} />
                     <NavigationItem 
                         label="Go Live" 
                         icon={Radio} 
                         active={currentView === 'live'} 
                         badgeText={activeLiveCount > 0 ? `${activeLiveCount} LIVE` : undefined}
                         badgeVariant="live"
+                        onPreload={() => preloadViewChunk('live')}
                         onClick={() => { setSelectedLiveHostUid(null); changeView('live'); }} 
                     />
-                    <NavigationItem label="Lonkind AI" icon={BrainCircuit} active={currentView === 'personal-ai'} onClick={() => changeView('personal-ai')} />
-                    <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onClick={() => changeView('profile')} />
+                    <NavigationItem label="Lonkind AI" icon={BrainCircuit} active={currentView === 'personal-ai'} onPreload={() => preloadViewChunk('personal-ai')} onClick={() => changeView('personal-ai')} />
+                    <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onPreload={() => preloadViewChunk('profile')} onClick={() => changeView('profile')} />
 
                     <div className="pt-3 mt-3 border-t border-border/50 space-y-1.5">
                         <Link href="/settings/promotions" className="block">
@@ -1541,146 +1633,176 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     )}
                 </aside>
 
-                {/* Center Rendered View Matrix Switchboard */}
-                <main className="col-span-12 md:col-span-9 lg:col-span-6 space-y-6">
+                {/* Center Rendered View Matrix Switchboard (Native Keep-Alive Core Tabs + Instant Transitions) */}
+                <main className="col-span-12 md:col-span-9 lg:col-span-6 space-y-6 relative">
+                    {isPendingView && (
+                        <div className="fixed top-0 left-0 right-0 z-[120] h-[2.5px] bg-gradient-to-r from-indigo-500 via-cyan-400 to-indigo-500 animate-pulse" />
+                    )}
                     <Suspense fallback={<LoadingComponent />}>
-                        {currentView === 'home' && isClient && (
-                            <HomeFeed 
-                                currentUser={currentUser} 
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onReact={handleReact}
-                                onSavePost={handleSavePost}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onDeletePost={handleDeletePost}
-                                onReportPost={handleReportPost}
-                                onMuteUser={handleMuteUser}
-                                activeHashtag={activeHashtag}
-                                onClearHashtag={handleClearHashtag}
-                                onWatchLive={(hostUid) => {
-                                    setSelectedScheduledStream(null);
-                                    setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
-                                    changeView('live');
-                                }}
-                                onGoLive={() => {
-                                    setSelectedScheduledStream(null);
-                                    setSelectedLiveHostUid(null);
-                                    changeView('live');
-                                }}
-                                onStartScheduledLive={(event) => {
-                                    setSelectedScheduledStream(event);
-                                    setSelectedLiveHostUid(null);
-                                    changeView('live');
-                                }}
-                            />
+                        {/* Core Tab 1: Home Feed (Kept alive once mounted for 0ms return & preserved scroll) */}
+                        {isClient && mountedCoreTabs.home && (
+                            <div className={currentView === 'home' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'home'}>
+                                <HomeFeed 
+                                    currentUser={currentUser} 
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onReact={handleReact}
+                                    onSavePost={handleSavePost}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onDeletePost={handleDeletePost}
+                                    onReportPost={handleReportPost}
+                                    onMuteUser={handleMuteUser}
+                                    activeHashtag={activeHashtag}
+                                    onClearHashtag={handleClearHashtag}
+                                    onWatchLive={(hostUid) => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
+                                        changeView('live');
+                                    }}
+                                    onGoLive={() => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(null);
+                                        changeView('live');
+                                    }}
+                                    onStartScheduledLive={(event) => {
+                                        setSelectedScheduledStream(event);
+                                        setSelectedLiveHostUid(null);
+                                        changeView('live');
+                                    }}
+                                />
+                            </div>
                         )}
-                        {currentView === 'explore' && (
-                            <ExploreView 
-                                currentUser={currentUser} 
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onReact={handleReact}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onSavePost={handleSavePost}
-                                onDeletePost={handleDeletePost}
-                                onReportPost={handleReportPost}
-                                onMuteUser={handleMuteUser}
-                                mutedUids={mutedUidsSet}
-                                blockedUids={blockedUidsSet}
-                                activeLiveUids={activeLiveUidsSet}
-                                onWatchLive={(hostUid) => {
-                                    setSelectedScheduledStream(null);
-                                    setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
-                                    changeView('live');
-                                }}
-                                onStartScheduledLive={(event) => {
-                                    setSelectedScheduledStream(event);
-                                    setSelectedLiveHostUid(null);
-                                    changeView('live');
-                                }}
-                                onOpenVideos={() => changeView('videos')}
-                                initialSearchQuery={exploreInitialSearchQuery}
-                            />
+                        {/* Core Tab 2: Explore (Kept alive once visited for 0ms switching) */}
+                        {mountedCoreTabs.explore && (
+                            <div className={currentView === 'explore' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'explore'}>
+                                <ExploreView 
+                                    currentUser={currentUser} 
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onReact={handleReact}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onSavePost={handleSavePost}
+                                    onDeletePost={handleDeletePost}
+                                    onReportPost={handleReportPost}
+                                    onMuteUser={handleMuteUser}
+                                    mutedUids={mutedUidsSet}
+                                    blockedUids={blockedUidsSet}
+                                    activeLiveUids={activeLiveUidsSet}
+                                    onWatchLive={(hostUid) => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
+                                        changeView('live');
+                                    }}
+                                    onStartScheduledLive={(event) => {
+                                        setSelectedScheduledStream(event);
+                                        setSelectedLiveHostUid(null);
+                                        changeView('live');
+                                    }}
+                                    onOpenVideos={() => changeView('videos')}
+                                    initialSearchQuery={exploreInitialSearchQuery}
+                                />
+                            </div>
                         )}
-                        {currentView === 'groups' && <GroupsView currentUser={currentUser} onGroupSelect={(id: string) => changeView('group-details', id)} />}
-                        {currentView === 'suggestions' && <SuggestionsPage />}
-                        {currentView === 'friend-requests' && <FriendRequestsPage />}
-                        {currentView === 'friends' && <FriendsView currentUser={currentUser} friendRequests={friendRequests} friendSuggestions={friendSuggestions} onAcceptRequest={handleAcceptFriendRequest} onAddFriend={handleAddFriend} sentRequests={sentFriendRequests} />}
+                        {currentView === 'groups' && <div className="lonkind-view-enter"><GroupsView currentUser={currentUser} onGroupSelect={(id: string) => changeView('group-details', id)} /></div>}
+                        {currentView === 'suggestions' && <div className="lonkind-view-enter"><SuggestionsPage /></div>}
+                        {currentView === 'friend-requests' && <div className="lonkind-view-enter"><FriendRequestsPage /></div>}
+                        {/* Core Tab 3: Friends (Kept alive once visited) */}
+                        {mountedCoreTabs.friends && (
+                            <div className={currentView === 'friends' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'friends'}>
+                                <FriendsView currentUser={currentUser} friendRequests={friendRequests} friendSuggestions={friendSuggestions} onAcceptRequest={handleAcceptFriendRequest} onAddFriend={handleAddFriend} sentRequests={sentFriendRequests} />
+                            </div>
+                        )}
                         {currentView === 'group-details' && activeGroupId && (
-                            <GroupDetailsView 
-                                groupId={activeGroupId} 
-                                onBack={() => changeView('groups')} 
-                                currentUser={currentUser}
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onReact={handleReact}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onSavePost={handleSavePost}
-                                onDeletePost={handleDeletePost}
-                            />
+                            <div className="lonkind-view-enter">
+                                <GroupDetailsView 
+                                    groupId={activeGroupId} 
+                                    onBack={() => changeView('groups')} 
+                                    currentUser={currentUser}
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onReact={handleReact}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onSavePost={handleSavePost}
+                                    onDeletePost={handleDeletePost}
+                                />
+                            </div>
                         )}
-                        {currentView === 'messages' && <MessagingView initialConversationId={initialConversationId} />}
+                        {/* Core Tab 4: Messages (Kept alive once visited for instant chat resume) */}
+                        {mountedCoreTabs.messages && (
+                            <div className={currentView === 'messages' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'messages'}>
+                                <MessagingView initialConversationId={initialConversationId} />
+                            </div>
+                        )}
                         {currentView === 'videos' && (
-                            <VideosView 
-                                currentUser={currentUser} 
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onReact={handleReact}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onSavePost={handleSavePost}
-                                onDeletePost={handleDeletePost}
-                            />
+                            <div className="lonkind-view-enter">
+                                <VideosView 
+                                    currentUser={currentUser} 
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onReact={handleReact}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onSavePost={handleSavePost}
+                                    onDeletePost={handleDeletePost}
+                                />
+                            </div>
                         )}
                         {currentView === 'saved' && (
-                            <SavedView 
-                                currentUser={currentUser} 
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onReact={handleReact}
-                                onSavePost={handleSavePost}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onDeletePost={handleDeletePost}
-                            />
+                            <div className="lonkind-view-enter">
+                                <SavedView 
+                                    currentUser={currentUser} 
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onReact={handleReact}
+                                    onSavePost={handleSavePost}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onDeletePost={handleDeletePost}
+                                />
+                            </div>
                         )}
-                        {currentView === 'personal-ai' && <PersonalAiView currentUser={currentUser as any} />}
+                        {currentView === 'personal-ai' && <div className="lonkind-view-enter"><PersonalAiView currentUser={currentUser as any} /></div>}
                         {(currentView === 'ai-command-center' || currentView === 'story-writer') && (
-                            <AICommandCenterView
-                                currentUser={currentUser}
-                                initialTab={currentView === 'story-writer' ? 'story' : 'assistant'}
-                            />
+                            <div className="lonkind-view-enter">
+                                <AICommandCenterView
+                                    currentUser={currentUser}
+                                    initialTab={currentView === 'story-writer' ? 'story' : 'assistant'}
+                                />
+                            </div>
                         )}
-                        {currentView === 'spaces' && <SpacesView currentUser={currentUser} />}
-                        {currentView === 'wallet' && <WalletView currentUser={currentUser} />}
-                        {currentView === 'leaderboard' && <LeaderboardView />}
-                        {currentView === 'profile' && currentUser && (
-                            <ProfileView
-                                user={currentUser as any}
-                                posts={myPosts}
-                                currentUser={currentUser}
-                                isCurrentUser={true}
-                                friendStatus="friends"
-                                onFriendAction={() => {}}
-                                onMessage={() => changeView('messages')}
-                                onReact={handleReact}
-                                onComment={(post) => setSelectedPostForComments(post)}
-                                onSavePost={handleSavePost}
-                                onDeletePost={handleDeletePost}
-                                userReactions={userReactions}
-                                savedPostIds={savedPostIds}
-                                onStartCall={() => {}}
-                                onUpdateProfile={handleUpdateProfile}
-                                onOpenSettings={() => changeView('settings')}
-                                onWatchLive={(hostUid) => {
-                                    setSelectedScheduledStream(null);
-                                    setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
-                                    changeView('live');
-                                }}
-                                onStartScheduledLive={(event) => {
-                                    setSelectedScheduledStream(event);
-                                    setSelectedLiveHostUid(null);
-                                    changeView('live');
-                                }}
-                            />
+                        {currentView === 'spaces' && <div className="lonkind-view-enter"><SpacesView currentUser={currentUser} /></div>}
+                        {currentView === 'wallet' && <div className="lonkind-view-enter"><WalletView currentUser={currentUser} /></div>}
+                        {currentView === 'leaderboard' && <div className="lonkind-view-enter"><LeaderboardView /></div>}
+                        {/* Core Tab 5: Profile (Kept alive once visited for 0ms return) */}
+                        {mountedCoreTabs.profile && currentUser && (
+                            <div className={currentView === 'profile' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'profile'}>
+                                <ProfileView
+                                    user={currentUser as any}
+                                    posts={myPosts}
+                                    currentUser={currentUser}
+                                    isCurrentUser={true}
+                                    friendStatus="friends"
+                                    onFriendAction={() => {}}
+                                    onMessage={() => changeView('messages')}
+                                    onReact={handleReact}
+                                    onComment={(post) => setSelectedPostForComments(post)}
+                                    onSavePost={handleSavePost}
+                                    onDeletePost={handleDeletePost}
+                                    userReactions={userReactions}
+                                    savedPostIds={savedPostIds}
+                                    onStartCall={() => {}}
+                                    onUpdateProfile={handleUpdateProfile}
+                                    onOpenSettings={() => changeView('settings')}
+                                    onWatchLive={(hostUid) => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
+                                        changeView('live');
+                                    }}
+                                    onStartScheduledLive={(event) => {
+                                        setSelectedScheduledStream(event);
+                                        setSelectedLiveHostUid(null);
+                                        changeView('live');
+                                    }}
+                                />
+                            </div>
                         )}
                         {currentView === 'settings' && (
                             <SettingsView 
@@ -1855,18 +1977,21 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                             icon={Compass}
                             label="Explore"
                             active={currentView === 'explore'}
+                            onPreload={() => preloadViewChunk('explore')}
                             onClick={() => changeView('explore')}
                         />
                         <MobileNavItem
                             icon={MessageSquare}
                             label="Messages"
                             active={currentView === 'messages'}
+                            onPreload={() => preloadViewChunk('messages')}
                             onClick={() => changeView('messages')}
                         />
                         <MobileNavItem
                             icon={User}
                             label="Profile"
                             active={currentView === 'profile'}
+                            onPreload={() => preloadViewChunk('profile')}
                             onClick={() => changeView('profile')}
                         />
                         <MobileNavItem
@@ -1907,7 +2032,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 // Root Wrapper to Safely Mount useSearchParams Hook Constraints
 export default function SocialDashboard(props: SocialDashboardProps) {
     return (
-        <Suspense fallback={<div className="min-h-screen bg-background flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-indigo-500" /></div>}>
+        <Suspense fallback={<div className="min-h-screen bg-background p-4 max-w-2xl mx-auto pt-20 space-y-4"><FeedCardSkeleton /><FeedCardSkeleton withMedia={false} /></div>}>
             <DockedChatProvider>
                 <SocialDashboardInternal {...props} />
                 <DockedChatContainer />

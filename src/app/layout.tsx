@@ -14,20 +14,21 @@ const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Lonkind — Live Streams & Global Creator Community',
+    default: 'Lonkind — Connect, Share, Chat & Go Live',
     template: '%s | Lonkind',
   },
   description:
-    'Lonkind is the global live-streaming and creator community platform. Watch interactive live broadcasts, co-host with creators, send 3D virtual gifts, and share live clips.',
+    'Lonkind is a global social media platform packed with features — share posts and videos, join communities, chat and call in real time, explore AI tools, earn as a creator, and go live.',
   keywords: [
     'Lonkind',
-    'live streaming',
+    'social media',
+    'social network',
     'creator community',
-    'watch live',
-    'co-host live',
+    'messaging',
+    'groups',
+    'videos',
+    'live streaming',
     'virtual gifts',
-    'live clips',
-    'social video platform',
   ],
   authors: [{ name: 'Prosper Amoma', url: SITE_URL }],
   creator: 'Prosper Amoma',
@@ -52,9 +53,9 @@ export const metadata: Metadata = {
     apple: '/icon-192x192.png',
   },
   openGraph: {
-    title: 'Lonkind — Live Streams & Global Creator Community',
+    title: 'Lonkind — Connect, Share, Chat & Go Live',
     description:
-      'Watch interactive live streams, join multi-guest broadcasts, send 3D virtual gifts, and connect with creators worldwide on Lonkind.',
+      'A global social media platform packed with feeds, videos, communities, real-time messaging & calls, AI tools, creator monetization, and live streaming.',
     url: SITE_URL,
     siteName: 'Lonkind',
     images: [
@@ -62,7 +63,7 @@ export const metadata: Metadata = {
         url: '/og-banner.png',
         width: 1200,
         height: 630,
-        alt: 'Lonkind — Global Live Streaming & Creator Community',
+        alt: 'Lonkind — Global Social Media & Creator Platform',
       },
     ],
     locale: 'en_US',
@@ -72,9 +73,9 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@lonkind',
     creator: '@lonkind',
-    title: 'Lonkind — Live Streams & Global Creator Community',
+    title: 'Lonkind — Connect, Share, Chat & Go Live',
     description:
-      'Watch interactive live streams, join multi-guest broadcasts, send 3D virtual gifts, and connect with creators worldwide on Lonkind.',
+      'A global social media platform packed with feeds, videos, communities, real-time messaging & calls, AI tools, creator monetization, and live streaming.',
     images: ['/og-banner.png'],
   },
   verification: {
@@ -97,6 +98,11 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-title" content="Lonkind" />
         <meta name="theme-color" content="#000000" />
         <link rel="apple-touch-icon" href="/icon-192x192.png" />
+        <link rel="preconnect" href="https://firestore.googleapis.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
+        <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
       </head>
 
       <body className="font-sans antialiased">

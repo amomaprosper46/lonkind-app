@@ -7,7 +7,6 @@ import {
   EmailVerificationPendingScreen,
 } from '@/components/social/sign-up-form';
 import { ForgotPasswordOtpDialog } from '@/components/social/forgot-password-otp-dialog';
-import { PhoneOtpVerificationScreen } from '@/components/social/phone-otp-verification-screen';
 import { SignInForm } from '@/components/social/sign-in-form';
 import { Loader2, WifiOff, AlertTriangle } from 'lucide-react';
 import SocialDashboard from './social-dashboard';
@@ -20,17 +19,66 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import PresenceSystem from './presence-system';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { FeedCardSkeleton, ShimmerBlock } from '@/components/ui/skeletons';
 
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { ssr: false });
+const QuickStartGuide = dynamic(() => import('./quick-start-guide'), { ssr: false });
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
-import { addDummyFollowers } from '@/ai/flows/add-dummy-followers';
 import { useLocalization } from '@/hooks/use-localization';
-import QuickStartGuide from './quick-start-guide';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import placeholderImages from '@/lib/placeholder-images.json';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
+
+const VERIFIED_SESSION_UID_KEY = 'lonkind_verified_session_uid_v1';
+
+/**
+ * Native-app-style boot shell skeleton matching the real top bar, sidebar, feed, and mobile bottom nav.
+ * Eliminates harsh blank-screen spinners and layout shift during auth/profile hydration.
+ */
+const AppShellBootSkeleton = () => (
+  <div className="min-h-screen bg-background text-foreground flex flex-col">
+    <header className="sticky top-0 z-40 h-14 sm:h-16 border-b border-border/60 bg-background/90 backdrop-blur-xl px-4 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-2.5">
+        <Image
+          src="/logo.png"
+          alt="Lonkind"
+          width={32}
+          height={32}
+          priority
+          className="h-8 w-8 rounded-xl object-cover border border-cyan-400/30"
+        />
+        <span className="text-lg font-black tracking-tight">Lonkind</span>
+      </div>
+      <ShimmerBlock className="hidden sm:block h-9 w-64 rounded-full" />
+      <div className="flex items-center gap-2.5">
+        <ShimmerBlock className="h-8 w-8 rounded-full" />
+        <ShimmerBlock className="h-8 w-8 rounded-full" />
+      </div>
+    </header>
+    <div className="container max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-12 gap-6 flex-1">
+      <aside className="hidden md:flex md:col-span-3 flex-col gap-2.5">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <ShimmerBlock key={i} className="h-10 w-full rounded-xl" />
+        ))}
+      </aside>
+      <main className="col-span-12 md:col-span-6 space-y-4">
+        <FeedCardSkeleton withMedia={true} />
+        <FeedCardSkeleton withMedia={false} />
+      </main>
+      <aside className="hidden lg:flex lg:col-span-3 flex-col gap-3">
+        <ShimmerBlock className="h-44 w-full rounded-2xl" />
+        <ShimmerBlock className="h-32 w-full rounded-2xl" />
+      </aside>
+    </div>
+    <nav className="md:hidden fixed bottom-0 inset-x-0 h-16 border-t border-border/60 bg-background/95 backdrop-blur-xl px-4 flex items-center justify-around">
+      {Array.from({ length: 5 }).map((_, i) => (
+        <ShimmerBlock key={i} className="h-7 w-7 rounded-xl" />
+      ))}
+    </nav>
+  </div>
+);
 
 declare global {
   interface Window {
@@ -192,7 +240,6 @@ function SocialHomePageInner() {
   const [checkedUid, setCheckedUid] = React.useState<string | null>(null);
   const [isNewUser, setIsNewUser] = React.useState(false);
   const [needsEmailVerification, setNeedsEmailVerification] = React.useState(false);
-  const [needsPhoneVerification, setNeedsPhoneVerification] = React.useState(false);
   const [showTutorial, setShowTutorial] = React.useState(false);
   
   const [isResetDialogOpen, setIsResetDialogOpen] = React.useState(false);
@@ -203,7 +250,7 @@ function SocialHomePageInner() {
   const guestIdRef = React.useRef<string>(`guest_${Math.floor(100000 + Math.random() * 900000)}`);
   
   const recaptchaContainerRef = React.useRef<HTMLDivElement>(null);
-  const { t, isLoading: isLoadingTranslations } = useLocalization();
+  const { t } = useLocalization();
 
 
   React.useEffect(() => {
@@ -246,25 +293,43 @@ function SocialHomePageInner() {
     };
   }, []);
 
-    React.useEffect(() => {
+  React.useEffect(() => {
     let cancelled = false;
     const checkIsNewUser = async () => {
       if (user) {
-        setIsCheckingProfile(true);
+        // Fast-path: if this UID was already verified in this browser session,
+        // mount SocialDashboard immediately while silently revalidating in the background.
+        let hasWarmSession = false;
         try {
-          // Refresh Firebase Auth profile before checking emailVerified so freshly verified Gmail users never see stale false state
-          if (user.email && !user.emailVerified) {
-            await user.reload().catch(() => {});
-          }
-          if (cancelled) return;
-          const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
+          hasWarmSession =
+            typeof window !== 'undefined' &&
+            window.sessionStorage.getItem(VERIFIED_SESSION_UID_KEY) === user.uid;
+        } catch {
+          hasWarmSession = false;
+        }
 
+        if (hasWarmSession) {
+          setCheckedUid(user.uid);
+          setIsCheckingProfile(false);
+        } else {
+          setIsCheckingProfile(true);
+        }
+
+        try {
           const userDocRef = doc(db, 'users', user.uid);
-          let userDoc = await getDoc(userDocRef);
+          // Run reload (only if needed) and Firestore lookup in parallel — never sequentially!
+          const [, initialDoc] = await Promise.all([
+            user.email && !user.emailVerified ? user.reload().catch(() => {}) : Promise.resolve(),
+            getDoc(userDocRef),
+          ]);
+          if (cancelled) return;
+
+          const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
+          let userDoc = initialDoc;
 
           // Brief retry if initial signup `setDoc` is still in flight right after `createUserWithEmailAndPassword`
           if (!userDoc.exists()) {
-            await new Promise((resolve) => setTimeout(resolve, 600));
+            await new Promise((resolve) => setTimeout(resolve, 450));
             if (cancelled) return;
             userDoc = await getDoc(userDocRef);
           }
@@ -272,20 +337,27 @@ function SocialHomePageInner() {
           if (cancelled) return;
 
           if (userDoc.exists() && userDoc.data()?.isBanned) {
-              toast({ variant: 'destructive', title: 'Account Banned', description: 'Your account has been permanently suspended.' });
-              await signOut(auth);
-              return;
+            try {
+              window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
+            } catch {}
+            toast({
+              variant: 'destructive',
+              title: 'Account Banned',
+              description: 'Your account has been permanently suspended.',
+            });
+            await signOut(auth);
+            return;
           }
 
           if (!userDoc.exists()) {
-            // Brand-new email signup still finishing write -> strictly require 6-digit email OTP before account access
+            try {
+              window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
+            } catch {}
             if (user.email && !latestEmailVerified) {
               setNeedsEmailVerification(true);
-              setNeedsPhoneVerification(false);
               setIsNewUser(false);
             } else {
               setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(false);
               setIsNewUser(true);
             }
           } else {
@@ -295,30 +367,38 @@ function SocialHomePageInner() {
               uData.isAdmin === true ||
               String(uData.handle || '').toLowerCase() === 'mow';
             const hasVerifiedEmail = Boolean(latestEmailVerified || uData.emailVerified === true);
-            const hasVerifiedPhone = Boolean(uData.phoneVerified === true && uData.phoneNumber);
             if (latestEmailVerified && uData.emailVerified === false) {
-              setDoc(userDocRef, { emailVerified: true, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+              setDoc(
+                userDocRef,
+                { emailVerified: true, updatedAt: new Date().toISOString() },
+                { merge: true }
+              ).catch(() => {});
             }
-            // Enforce 6-digit Gmail OTP verification FIRST before Phone OTP or full account access.
-            // Never block super-admin (`mow`) or legacy accounts.
+
+            // Enforce 6-digit Gmail OTP for newly registered unverified accounts only.
+            // Phone verification is progressive (required only for creator payouts or via Settings).
             if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false) {
+              try {
+                window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
+              } catch {}
               setNeedsEmailVerification(true);
-              setNeedsPhoneVerification(false);
-            } else if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
-              setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(true);
             } else {
               setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(false);
+              try {
+                window.sessionStorage.setItem(VERIFIED_SESSION_UID_KEY, user.uid);
+              } catch {}
             }
             setIsNewUser(false);
           }
         } catch (error: any) {
-          console.error("Error fetching user profile:", error);
+          console.error('Error fetching user profile:', error);
           if (!cancelled) {
-            toast({ variant: 'destructive', title: 'Connection Issue', description: safeErrorMessage(error) });
+            toast({
+              variant: 'destructive',
+              title: 'Connection Issue',
+              description: safeErrorMessage(error),
+            });
             setNeedsEmailVerification(false);
-            setNeedsPhoneVerification(false);
             setIsNewUser(false);
           }
         } finally {
@@ -328,10 +408,12 @@ function SocialHomePageInner() {
           }
         }
       } else {
+        try {
+          window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
+        } catch {}
         setCheckedUid(null);
         setIsCheckingProfile(false);
         setNeedsEmailVerification(false);
-        setNeedsPhoneVerification(false);
         setIsNewUser(false);
       }
     };
@@ -344,28 +426,23 @@ function SocialHomePageInner() {
   const handleAuthSuccess = () => {
     setIsGuestAuthModalOpen(false);
   };
-  
+
   const handleSignOut = async () => {
+    try {
+      window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
+    } catch {}
     await signOut(auth);
   };
 
-  if (isLoading || isLoadingTranslations) {
-    return (
-        <div className="flex min-h-screen items-center justify-center bg-background">
-            <Loader2 className="h-12 w-12 animate-spin text-primary" />
-        </div>
-    );
+  if (isLoading) {
+    return <AppShellBootSkeleton />;
   }
 
   let mainContent: ReactNode;
 
   if (user) {
     if (isCheckingProfile || checkedUid !== user.uid) {
-      mainContent = (
-        <div className="flex min-h-screen items-center justify-center bg-background">
-          <Loader2 className="h-10 w-10 animate-spin text-primary" />
-        </div>
-      );
+      mainContent = <AppShellBootSkeleton />;
     } else if (needsEmailVerification && user.email) {
       mainContent = (
         <div className="min-h-screen flex items-center justify-center bg-background p-4">
@@ -373,38 +450,12 @@ function SocialHomePageInner() {
             <CardContent className="p-6">
               <EmailVerificationPendingScreen
                 email={user.email}
-                onVerified={async () => {
+                onVerified={() => {
                   setNeedsEmailVerification(false);
                   try {
-                    const snap = await getDoc(doc(db, 'users', user.uid));
-                    const uData = snap.data() || {};
-                    const isSuperAdminAccount =
-                      uData.role === 'super_admin' ||
-                      uData.isAdmin === true ||
-                      String(uData.handle || '').toLowerCase() === 'mow';
-                    const hasVerifiedPhone = Boolean(uData.phoneVerified === true && uData.phoneNumber);
-                    if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
-                      setNeedsPhoneVerification(true);
-                    } else {
-                      setNeedsPhoneVerification(false);
-                    }
-                  } catch {
-                    setNeedsPhoneVerification(false);
-                  }
+                    window.sessionStorage.setItem(VERIFIED_SESSION_UID_KEY, user.uid);
+                  } catch {}
                 }}
-                onSignOutAndBack={handleSignOut}
-              />
-            </CardContent>
-          </Card>
-        </div>
-      );
-    } else if (needsPhoneVerification) {
-      mainContent = (
-        <div className="min-h-screen flex items-center justify-center bg-background p-4">
-          <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
-            <CardContent className="p-6 space-y-4">
-              <PhoneOtpVerificationScreen
-                onVerified={() => setNeedsPhoneVerification(false)}
                 onSignOutAndBack={handleSignOut}
               />
             </CardContent>
@@ -521,7 +572,7 @@ function SocialHomePageInner() {
                 </Link>
                 <p className="text-sm text-muted-foreground">
                   {authView === 'signIn'
-                    ? 'Sign in to continue to your live & creator community.'
+                    ? 'Sign in to connect, share, message, and explore Lonkind.'
                     : 'Create your Lonkind account in under a minute.'}
                 </p>
               </div>
@@ -533,7 +584,7 @@ function SocialHomePageInner() {
                     <CardHeader className="pb-3 text-center">
                       <CardTitle className="text-xl font-extrabold">Sign In</CardTitle>
                       <CardDescription className="text-xs sm:text-sm">
-                        Enter your email and password to access Lonkind.
+                        Sign in with your email or phone number to access Lonkind.
                       </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -549,7 +600,7 @@ function SocialHomePageInner() {
                     <CardHeader className="pb-3 text-center">
                       <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
                       <CardDescription className="text-xs sm:text-sm">
-                        Join Lonkind — 18+ global live &amp; creator community.
+                        Join Lonkind — your all-in-one global social media platform.
                       </CardDescription>
                     </CardHeader>
                     <CardContent>

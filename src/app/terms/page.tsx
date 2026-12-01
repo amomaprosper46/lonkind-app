@@ -81,13 +81,15 @@ export default function TermsPage() {
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight">Terms of Service</h1>
           <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-3xl">
             <strong className="text-foreground">Lonkind</strong> (
-            <strong className="text-foreground">lonkind.com</strong>) is a global live-streaming
-            and creator community platform owned and operated worldwide by{' '}
+            <strong className="text-foreground">lonkind.com</strong>) is a global social media
+            and creator platform (featuring feeds, communities, messaging, calls, AI tools, and live
+            streaming) owned and operated worldwide by{' '}
             <strong className="text-foreground">Lonkind Technologies</strong>, a company duly
             registered under the{' '}
             <strong className="text-foreground">Corporate Affairs Commission (CAC) of Nigeria</strong>.
-            By creating an account, watching live broadcasts, purchasing Virtual Coins, running
-            Sponsored Ads, or requesting creator payouts, you agree to these Terms of Service.
+            By creating an account, posting content, joining live broadcasts, purchasing Virtual
+            Coins, running Sponsored Ads, or requesting creator payouts, you agree to these Terms of
+            Service.
           </p>
         </section>
 

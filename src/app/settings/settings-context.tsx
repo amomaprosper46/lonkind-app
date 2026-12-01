@@ -27,6 +27,7 @@ import { auth, db, storage } from '@/lib/firebase';
 import { compressImage } from '@/lib/image-compression';
 import { toast } from '@/hooks/use-toast';
 import { AccountSecurityDialog } from '@/components/social/account-security-dialog';
+import { PhoneVerificationDialog } from '@/components/social/phone-verification-dialog';
 import type { CurrentUser, BlockedUser } from '@/components/social/social-dashboard';
 import type { ProfileData } from '@/components/social/edit-profile-dialog';
 import type { Post, ReactionType } from '@/components/social/post-card';
@@ -41,6 +42,7 @@ interface SettingsContextValue {
   pendingRequestsCount: number;
   onUpdateProfile: (data: ProfileData) => Promise<boolean>;
   onPasswordReset: () => Promise<void>;
+  onOpenPhoneVerification: () => void;
   onDeleteAccount: () => Promise<void>;
   onUnblockUser: (uid: string) => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -61,6 +63,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [userReactions, setUserReactions] = useState<Map<string, ReactionType>>(new Map());
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [isSecurityDialogOpen, setIsSecurityDialogOpen] = useState(false);
+  const [isPhoneDialogOpen, setIsPhoneDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!authUser?.uid) {
@@ -217,6 +220,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setIsSecurityDialogOpen(true);
   }, [currentUser?.email]);
 
+  const onOpenPhoneVerification = useCallback(() => {
+    setIsPhoneDialogOpen(true);
+  }, []);
+
   const onDeleteAccount = useCallback(async () => {
     const userInstance = auth?.currentUser;
     if (!userInstance) return;
@@ -356,6 +363,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         pendingRequestsCount,
         onUpdateProfile,
         onPasswordReset,
+        onOpenPhoneVerification,
         onDeleteAccount,
         onUnblockUser,
         onSignOut,
@@ -369,6 +377,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       <AccountSecurityDialog
         open={isSecurityDialogOpen}
         onOpenChange={setIsSecurityDialogOpen}
+      />
+      <PhoneVerificationDialog
+        open={isPhoneDialogOpen}
+        onOpenChange={setIsPhoneDialogOpen}
+        title="Link & Verify Phone Number"
+        subtitle="Add a verified mobile number via 6-digit SMS code for extra account security and Diamond payouts."
       />
     </SettingsContext.Provider>
   );

@@ -14,14 +14,12 @@ import {
   SignUpForm,
   EmailVerificationPendingScreen,
 } from '@/components/social/sign-up-form';
-import { PhoneOtpVerificationScreen } from '@/components/social/phone-otp-verification-screen';
 
 export default function SignUpPage() {
   const router = useRouter();
   const [user, authLoading] = useAuthState(auth as any);
   const [checkingUser, setCheckingUser] = useState(false);
   const [needsEmailStep, setNeedsEmailStep] = useState(false);
-  const [needsPhoneStep, setNeedsPhoneStep] = useState(false);
   const [initialCodeSent, setInitialCodeSent] = useState(false);
   const [initialRequestId, setInitialRequestId] = useState<string | undefined>(undefined);
   const [signupEmail, setSignupEmail] = useState<string | null>(null);
@@ -34,7 +32,6 @@ export default function SignUpPage() {
 
     if (!user) {
       setNeedsEmailStep(false);
-      setNeedsPhoneStep(false);
       setCheckingUser(false);
       return;
     }
@@ -54,7 +51,7 @@ export default function SignUpPage() {
         let snap = await getDoc(userDocRef);
 
         if (!snap.exists()) {
-          await new Promise((r) => setTimeout(r, 500));
+          await new Promise((r) => setTimeout(r, 400));
           if (cancelled) return;
           snap = await getDoc(userDocRef);
         }
@@ -64,10 +61,8 @@ export default function SignUpPage() {
         if (!snap.exists()) {
           if (user.email && !latestEmailVerified) {
             setNeedsEmailStep(true);
-            setNeedsPhoneStep(false);
           } else {
-            setNeedsEmailStep(false);
-            setNeedsPhoneStep(true);
+            router.replace('/');
           }
           return;
         }
@@ -78,15 +73,10 @@ export default function SignUpPage() {
           data.isAdmin === true ||
           String(data.handle || '').toLowerCase() === 'mow';
         const hasVerifiedEmail = Boolean(latestEmailVerified || data.emailVerified === true);
-        const hasVerifiedPhone = Boolean(data.phoneVerified === true && data.phoneNumber);
 
-        // Enforce server-side 6-digit email OTP verification BEFORE Phone OTP or full account access
+        // Enforce server-side 6-digit Gmail OTP verification; phone OTP is only required later for payouts/Settings
         if (user.email && !hasVerifiedEmail && !isSuperAdmin && data.emailVerified === false) {
           setNeedsEmailStep(true);
-          setNeedsPhoneStep(false);
-        } else if (data.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdmin) {
-          setNeedsEmailStep(false);
-          setNeedsPhoneStep(true);
         } else {
           router.replace('/');
         }
@@ -95,10 +85,8 @@ export default function SignUpPage() {
         if (!cancelled) {
           if (user.email && !user.emailVerified) {
             setNeedsEmailStep(true);
-            setNeedsPhoneStep(false);
           } else {
-            setNeedsEmailStep(false);
-            setNeedsPhoneStep(true);
+            router.replace('/');
           }
         }
       } finally {
@@ -142,9 +130,7 @@ export default function SignUpPage() {
             </Link>
             <p className="text-sm text-muted-foreground">
               {needsEmailStep
-                ? 'Step 1 of 2 — Verify your Gmail address with your 6-digit code.'
-                : needsPhoneStep
-                ? 'Step 2 of 2 — Complete your 6-digit phone verification to unlock Lonkind.'
+                ? 'Verify your Gmail address with your 6-digit code to unlock Lonkind.'
                 : 'Create your Lonkind account in under a minute.'}
             </p>
           </div>
@@ -163,47 +149,23 @@ export default function SignUpPage() {
                   initialRequestId={initialRequestId}
                   onVerified={() => {
                     setNeedsEmailStep(false);
-                    setNeedsPhoneStep(true);
+                    router.replace('/');
                   }}
                   onSignOutAndBack={async () => {
                     await signOut(auth).catch(() => {});
                     setNeedsEmailStep(false);
-                    setNeedsPhoneStep(false);
                     setSignupEmail(null);
                     setInitialCodeSent(false);
                     setInitialRequestId(undefined);
                   }}
                 />
               </CardContent>
-            ) : !isSubmittingSignupRef.current && user && needsPhoneStep ? (
-              <>
-                <CardHeader className="pb-2 text-center">
-                  <CardTitle className="text-xl font-extrabold">Verify Your Phone Number</CardTitle>
-                  <CardDescription className="text-xs sm:text-sm">
-                    Your Gmail is verified! Complete phone verification below to enter Lonkind.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <PhoneOtpVerificationScreen
-                    onVerified={() => {
-                      setNeedsPhoneStep(false);
-                      router.replace('/');
-                    }}
-                    onSignOutAndBack={async () => {
-                      await signOut(auth).catch(() => {});
-                      setNeedsEmailStep(false);
-                      setNeedsPhoneStep(false);
-                      setSignupEmail(null);
-                    }}
-                  />
-                </CardContent>
-              </>
             ) : (
               <>
                 <CardHeader className="pb-3 text-center">
                   <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
                   <CardDescription className="text-xs sm:text-sm">
-                    Join Lonkind — 18+ global live &amp; creator community.
+                    Join Lonkind — your all-in-one global social media platform.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -221,7 +183,6 @@ export default function SignUpPage() {
                       setInitialCodeSent(codeSent);
                       setInitialRequestId(requestId);
                       setNeedsEmailStep(true);
-                      setNeedsPhoneStep(false);
                     }}
                     onSignUp={() => router.replace('/')}
                   />
