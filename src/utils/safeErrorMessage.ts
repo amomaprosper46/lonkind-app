@@ -40,7 +40,7 @@ const TECHNICAL_LEAK_PATTERNS: RegExp[] = [
   /\b(typeerror|referenceerror|syntaxerror|rangeerror)\s*:/i,
   /\bat\s+[A-Za-z0-9_$.]+\s*\([^)]+:\d+:\d+\)/,
   /\b(econnrefused|enotfound|etimedout|err_network|err_connection|err_internet)\b/i,
-  /\b(ad_campaigns|security_audit_logs|phone_registry|otp_verifications|email_otp_verifications|email_link_verifications|email_verification_rate_limits|security_email_otps|security_otp_grants|ai_rate_limits|engagement_velocity|lonkind_ai_messages|system_backups|payoutRequests|payout_requests|ledger_journals|ledger_entries|wallet_audit_logs|live_streams|scheduled_streams|admin_2fa_challenges|admin_2fa_sessions)\b/,
+  /\b(ad_campaigns|security_audit_logs|phone_registry|otp_verifications|email_otp_verifications|email_link_verifications|email_verification_rate_limits|security_email_otps|security_otp_grants|security_phone_auth_otps|ai_rate_limits|engagement_velocity|lonkind_ai_messages|system_backups|payoutRequests|payout_requests|ledger_journals|ledger_entries|wallet_audit_logs|live_streams|scheduled_streams|admin_2fa_challenges|admin_2fa_sessions)\b/,
   /\b(sendchamp|termii|twilio|resend_api_key|api\.resend\.com|resend\.dev|resend api|genkit|gemini_api_key|flw_secret_key|paystack_secret_key)\b/i,
   /\bdatabase connection error\b/i,
   /\bsecurity rules\b/i,

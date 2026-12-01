@@ -742,6 +742,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /security_phone_auth_otps/{challengeId} {
+      allow read, write: if false;
+    }
+
     match /email_otp_verifications/{uid} {
       allow read, write: if false;
     }

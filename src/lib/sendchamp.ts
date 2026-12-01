@@ -3,8 +3,12 @@
  * Handles SMS, WhatsApp, and Verification OTP via Sendchamp API
  */
 
-const SENDCHAMP_PUBLIC_KEY = process.env.SENDCHAMP_PUBLIC_KEY || 'sendchamp_live_$2a$10$cTdZkt2kKzOynmibSDzr9OfROwCfxyAazAB4Z/RjQrsKW5CdJAUvG';
-const SENDCHAMP_SENDER_ID = process.env.SENDCHAMP_SENDER_ID || 'Sendchamp';
+const SENDCHAMP_PUBLIC_KEY = (
+  process.env.SENDCHAMP_API_KEY ||
+  process.env.SENDCHAMP_PUBLIC_KEY ||
+  ''
+).trim();
+const SENDCHAMP_SENDER_ID = (process.env.SENDCHAMP_SENDER_ID || 'Lonkind').trim();
 const SENDCHAMP_BASE_URL = 'https://api.sendchamp.com/api/v1';
 
 export interface SendchampResult {
@@ -20,12 +24,10 @@ export interface SendchampResult {
  * Send SMS via Sendchamp API
  */
 export async function sendSendchampSms(to: string | string[], message: string): Promise<SendchampResult> {
-  if (!SENDCHAMP_PUBLIC_KEY) {
-    console.log(`[Sendchamp SMS Simulation] To: ${to} | Message: ${message}`);
+  if (!SENDCHAMP_PUBLIC_KEY || SENDCHAMP_PUBLIC_KEY.includes('xxxxxxx')) {
     return {
-      success: true,
-      messageId: `SIM_SC_SMS_${Date.now()}`,
-      status: 'simulated',
+      success: false,
+      error: 'SMS gateway credentials are not configured on the server.',
     };
   }
 
@@ -89,12 +91,10 @@ export async function sendSendchampSms(to: string | string[], message: string): 
  * Send WhatsApp Message via Sendchamp API
  */
 export async function sendSendchampWhatsApp(to: string, message: string): Promise<SendchampResult> {
-  if (!SENDCHAMP_PUBLIC_KEY) {
-    console.log(`[Sendchamp WhatsApp Simulation] To: ${to} | Message: ${message}`);
+  if (!SENDCHAMP_PUBLIC_KEY || SENDCHAMP_PUBLIC_KEY.includes('xxxxxxx')) {
     return {
-      success: true,
-      messageId: `SIM_SC_WA_${Date.now()}`,
-      status: 'simulated',
+      success: false,
+      error: 'WhatsApp gateway credentials are not configured on the server.',
     };
   }
 

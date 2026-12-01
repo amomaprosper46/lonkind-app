@@ -54,3 +54,11 @@ public/sw.js.map
 public/workbox-*.js
 public/workbox-*.js.map
 public/swe-worker-*.js
+
+# Local scratch, backups & sensitive exports (never commit)
+_app-backup/
+__pycache__/
+users.json
+diff.txt
+modified.txt
+test-crash.*

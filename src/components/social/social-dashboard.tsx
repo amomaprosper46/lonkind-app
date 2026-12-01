@@ -22,9 +22,12 @@ import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '@/comp
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDistanceToNow } from 'date-fns';
 import dynamic from 'next/dynamic';
-import { STATUS } from 'react-joyride';
 
 const Joyride = dynamic<any>(() => import('react-joyride').then(mod => mod.Joyride as any), { ssr: false });
+const DayOneOnboardingCard = dynamic(
+  () => import('./day-one-onboarding-card').then((m) => m.DayOneOnboardingCard),
+  { ssr: false }
+);
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
 
 import type { ProfileData } from './edit-profile-dialog';
@@ -515,7 +518,27 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
   }, [searchParams]);
 
-  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => {
+    if (typeof window === 'undefined' || !user?.uid) return null;
+    try {
+      const raw = window.sessionStorage.getItem(`lonkind_user_shell_v1_${user.uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.uid === user.uid) return parsed as CurrentUser;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+  const [dayOneOnboardingDismissed, setDayOneOnboardingDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !user?.uid) return false;
+    try {
+      return window.localStorage.getItem(`lk-day1-v1:${user.uid}`) === '1';
+    } catch {
+      return false;
+    }
+  });
   const welcomeTriggeredRef = useRef(false);
   
     useEffect(() => {
@@ -524,6 +547,30 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             if (docSnap.exists()) {
                 const userData = docSnap.data() as CurrentUser;
                 setCurrentUser(userData);
+                try {
+                    if (typeof window !== 'undefined') {
+                        window.sessionStorage.setItem(
+                            `lonkind_user_shell_v1_${user.uid}`,
+                            JSON.stringify({
+                                uid: userData.uid || user.uid,
+                                name: userData.name || user.displayName || 'User',
+                                handle: userData.handle || 'user',
+                                avatarUrl: userData.avatarUrl || '',
+                                email: userData.email || user.email || '',
+                                coins: userData.coins || 0,
+                                diamonds: userData.diamonds || 0,
+                                isProfessional: userData.isProfessional || false,
+                                hasCompletedTour: userData.hasCompletedTour ?? true,
+                                role: (userData as any).role,
+                                isAdmin: (userData as any).isAdmin,
+                                onboardingPersonalizationDone: (userData as any).onboardingPersonalizationDone,
+                                interests: (userData as any).interests,
+                            })
+                        );
+                    }
+                } catch {
+                    // Ignore storage quota errors
+                }
 
                 // Automatically trigger welcome pack once for non-admin new users
                 const isSuperAdminAccount =
@@ -615,12 +662,17 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     
     useEffect(() => {
         if (!currentUser?.uid) return;
+        let cancelled = false;
 
-        // Initialize Push Notifications with foreground toast callback
-        requestNotificationPermission(currentUser.uid);
-        setupForegroundMessageListener((title, body) => {
-            toast({ title, description: body });
-        });
+        // Defer Push Notification permission prompt so it never blocks first paint
+        const notifTimer = setTimeout(() => {
+            if (!cancelled) {
+                requestNotificationPermission(currentUser.uid);
+                setupForegroundMessageListener((title, body) => {
+                    toast({ title, description: body });
+                });
+            }
+        }, 2000);
 
         // Fetch user reactions
         const reactionsQuery = query(collectionGroup(db, 'reactions'), where('user.uid', '==', currentUser.uid));
@@ -663,29 +715,40 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             setFriendRequests(requests);
         });
 
-        const usersRef = collection(db, 'users');
-        const unsubSuggestions = onSnapshot(query(usersRef, limit(15)), (snapshot) => {
-            const suggestions = snapshot.docs
-                .map(doc => ({ uid: doc.id, ...doc.data() }))
-                .filter(u => u.uid !== currentUser.uid && !(u as any).isGroup && (u as any).type !== 'group' && (u as any).accountType !== 'group');
-            setFriendSuggestions(suggestions.slice(0, 5)); // Just show 5 suggestions
-        });
+        // Load slow-changing sidebar panels via deferred one-shot getDocs (cuts 2 always-on WebSocket listeners!)
+        const loadSecondarySidebar = async () => {
+            try {
+                const usersRef = collection(db, 'users');
+                const trendingRef = collection(db, 'trending_hashtags');
+                const [usersSnap, trendingSnap] = await Promise.all([
+                    getDocs(query(usersRef, limit(15))),
+                    getDocs(query(trendingRef, orderBy('count', 'desc'), limit(5))),
+                ]);
+                if (cancelled) return;
+                const suggestions = usersSnap.docs
+                    .map(d => ({ uid: d.id, ...d.data() }))
+                    .filter(u => u.uid !== currentUser.uid && !(u as any).isGroup && (u as any).type !== 'group' && (u as any).accountType !== 'group');
+                setFriendSuggestions(suggestions.slice(0, 5));
+                setTrendingHashtags(
+                    trendingSnap.docs.map(d => ({ tag: d.id, count: d.data().count as number }))
+                );
+            } catch {
+                // Non-critical sidebar data
+            }
+        };
 
-        const trendingRef = collection(db, 'trending_hashtags');
-        const unsubTrending = onSnapshot(query(trendingRef, orderBy('count', 'desc'), limit(5)), (snapshot) => {
-            const trending = snapshot.docs.map(doc => ({ tag: doc.id, count: doc.data().count as number }));
-            setTrendingHashtags(trending);
-        });
-        
+        const sidebarTimer = setTimeout(loadSecondarySidebar, 300);
+
         return () => {
+            cancelled = true;
+            clearTimeout(notifTimer);
+            clearTimeout(sidebarTimer);
             unsubReactions();
             unsubSaved();
             unsubNotifs();
             unsubBlocked();
             unsubMuted();
             unsubRequests();
-            unsubSuggestions();
-            unsubTrending();
         };
     }, [currentUser?.uid]);
     
@@ -1253,7 +1316,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
     const handleJoyrideCallback = async (data: any) => {
         const { status } = data;
-        const finishedStatuses: string[] = [STATUS.FINISHED, STATUS.SKIPPED];
+        const finishedStatuses: string[] = ['finished', 'skipped'];
 
         if (finishedStatuses.includes(status) && currentUser) {
             // Update Firestore to mark tour as complete
@@ -1268,11 +1331,23 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
     if (!currentUser) {
         return (
-            <div className="flex min-h-screen items-center justify-center bg-background">
-                <Loader2 className="h-12 w-12 animate-spin text-primary" />
+            <div className="min-h-screen bg-background p-4 max-w-2xl mx-auto pt-20 space-y-4">
+                <FeedCardSkeleton />
+                <FeedCardSkeleton withMedia={false} />
             </div>
         );
     }
+
+    const isSuperAdminViewer =
+        (currentUser as any)?.role === 'super_admin' ||
+        (currentUser as any)?.isAdmin === true ||
+        String(currentUser?.handle || '').toLowerCase() === 'mow';
+    const shouldShowDayOneOnboarding =
+        isClient &&
+        !isSuperAdminViewer &&
+        !dayOneOnboardingDismissed &&
+        !(currentUser as any)?.onboardingPersonalizationDone &&
+        (!Array.isArray((currentUser as any)?.interests) || (currentUser as any).interests.length === 0);
 
     const isMobileFullscreenFeature = !['home', 'explore', 'groups'].includes(currentView);
 
@@ -1641,7 +1716,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     <Suspense fallback={<LoadingComponent />}>
                         {/* Core Tab 1: Home Feed (Kept alive once mounted for 0ms return & preserved scroll) */}
                         {isClient && mountedCoreTabs.home && (
-                            <div className={currentView === 'home' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'home'}>
+                            <div className={currentView === 'home' ? 'lonkind-view-enter space-y-4' : 'hidden'} aria-hidden={currentView !== 'home'}>
+                                {shouldShowDayOneOnboarding && (
+                                    <DayOneOnboardingCard
+                                        currentUser={currentUser}
+                                        suggestions={friendSuggestions as SuggestedUser[]}
+                                        sentRequests={sentFriendRequests}
+                                        onAddFriend={handleAddFriend}
+                                        onComplete={() => setDayOneOnboardingDismissed(true)}
+                                    />
+                                )}
                                 <HomeFeed 
                                     currentUser={currentUser} 
                                     userReactions={userReactions}

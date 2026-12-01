@@ -51,8 +51,40 @@ export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
 ];
 
 const CONFIG_DOC_REF = () => adminDb.collection('platform_settings').doc('otp_failover_config');
+const PHONE_AUTH_OTP_COLLECTION = 'security_phone_auth_otps';
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const AUTH_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes for phone sign-in/sign-up
+const AUTH_RESEND_COOLDOWN_MS = 55 * 1000; // 60s client cooldown with 5s grace
+const AUTH_HOURLY_SEND_LIMIT = 6;
+const AUTH_HOURLY_WINDOW_MS = 60 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+
+function getPhoneOtpHmacKey(): Buffer {
+  const secretMaterial = (
+    process.env.OTP_HMAC_SECRET ||
+    process.env.INTERNAL_SYSTEM_RESET_SECRET ||
+    process.env.RESEND_API_KEY ||
+    process.env.SENDCHAMP_API_KEY ||
+    process.env.SENDCHAMP_PUBLIC_KEY ||
+    ''
+  ).trim();
+  if (!secretMaterial) {
+    throw new Error('Server phone OTP cryptographic key material is not configured.');
+  }
+  return crypto
+    .createHmac('sha256', 'lonkind-security-phone-otp-key-v1')
+    .update(secretMaterial, 'utf8')
+    .digest();
+}
+
+export function timingSafeHexEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
 
 export function normalizeToE164(rawPhone: string): string | null {
   const cleaned = String(rawPhone || '').trim().replace(/[\s\-().]/g, '');
@@ -62,7 +94,35 @@ export function normalizeToE164(rawPhone: string): string | null {
   return withPlus;
 }
 
-export function hashOtpCode(uid: string, phoneE164: string, code: string): string {
+export function computeBoundPhoneOtpHmac(params: {
+  subject: string;
+  phoneE164: string;
+  salt: string;
+  code: string;
+}): string {
+  const key = getPhoneOtpHmacKey();
+  const payload = [
+    'lonkind-phone-otp-v2',
+    params.subject.trim(),
+    params.phoneE164.trim(),
+    params.salt.trim(),
+    params.code.trim(),
+  ].join('|');
+  return crypto.createHmac('sha256', key).update(payload, 'utf8').digest('hex');
+}
+
+export function buildPhoneAuthDocId(phoneE164: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`phone_auth|${phoneE164.trim()}`, 'utf8')
+    .digest('hex');
+}
+
+export function hashOtpCode(uid: string, phoneE164: string, code: string, salt = ''): string {
+  if (salt) {
+    return computeBoundPhoneOtpHmac({ subject: uid, phoneE164, salt, code });
+  }
+  // Legacy fallback compatibility only if an old challenge doc lacked a salt
   return crypto
     .createHash('sha256')
     .update(`lonkind_phone_otp:${uid}:${phoneE164}:${code.trim()}`, 'utf8')
@@ -219,6 +279,45 @@ async function dispatchViaSendChamp(
   }
 
   return { ok: false, error: lastError };
+}
+
+async function dispatchViaSendChampWhatsApp(
+  phoneE164: string,
+  otpCode: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const apiKey = (process.env.SENDCHAMP_API_KEY || process.env.SENDCHAMP_PUBLIC_KEY || '').trim();
+  const configuredSender = (process.env.SENDCHAMP_SENDER_ID || 'Lonkind').trim();
+  if (!apiKey || apiKey.includes('xxxxxxx')) {
+    return { ok: false, error: 'SendChamp API key is not configured.' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch('https://api.sendchamp.com/api/v1/whatsapp/message/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        recipient: phoneE164.replace(/^\+/, ''),
+        message: `Your Lonkind verification code is ${otpCode}. Valid for 5 minutes. Never share this code.`,
+        sender: configuredSender,
+        type: 'text',
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    const data = await res.json().catch(() => null);
+    if (res.ok && (data?.status === 'success' || data?.code === 200 || String(data?.code) === '200')) {
+      return { ok: true };
+    }
+    return { ok: false, error: String(data?.message || data?.error || `WhatsApp HTTP ${res.status}`) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'WhatsApp network timeout' };
+  }
 }
 
 async function dispatchViaBackupSms(
@@ -391,9 +490,10 @@ export async function sendMandatoryOtp(params: {
     };
   }
 
-  // Generate cryptographically secure 6-digit OTP & store hashed copy in `otp_verifications/{uid}`
+  // Generate cryptographically secure 6-digit OTP & store salted keyed-HMAC copy in `otp_verifications/{uid}`
   const otpCode = String(crypto.randomInt(100000, 1000000));
-  const otpHash = hashOtpCode(params.uid, phoneE164, otpCode);
+  const salt = crypto.randomBytes(16).toString('hex');
+  const otpHash = hashOtpCode(params.uid, phoneE164, otpCode, salt);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
   for (let i = 0; i < eligible.length; i++) {
@@ -406,6 +506,7 @@ export async function sendMandatoryOtp(params: {
         uid: params.uid,
         phoneE164,
         otpHash,
+        salt,
         providerUsed: 'firebase',
         attempts: 0,
         maxAttempts: OTP_MAX_ATTEMPTS,
@@ -433,6 +534,7 @@ export async function sendMandatoryOtp(params: {
         uid: params.uid,
         phoneE164,
         otpHash,
+        salt,
         providerUsed: provider.id,
         attempts: 0,
         maxAttempts: OTP_MAX_ATTEMPTS,
@@ -494,45 +596,63 @@ export async function verifyMandatoryOtp(params: {
   let providerUsed = params.verifiedByFirebaseAuth ? 'firebase' : 'server_sms';
 
   try {
-    await adminDb.runTransaction(async (tx) => {
+    // Return structured outcome instead of throwing so attempt increments & expiry deletions ALWAYS commit!
+    const outcome = await adminDb.runTransaction(async (tx) => {
       const [regSnap, otpSnap] = await Promise.all([tx.get(regRef), tx.get(otpRef)]);
 
       if (regSnap.exists && regSnap.data()?.uid && regSnap.data()?.uid !== params.uid) {
-        throw new Error('PHONE_ALREADY_USED');
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'This phone number is already linked to another Lonkind account.',
+        };
       }
 
       if (!params.verifiedByFirebaseAuth) {
         const cleanCode = String(params.code || '').replace(/\D/g, '').slice(0, 6);
         if (cleanCode.length !== 6) {
-          throw new Error('INVALID_CODE_LENGTH');
+          return { ok: false as const, status: 400, error: 'Please enter the 6-digit verification code.' };
         }
         if (!otpSnap.exists) {
-          throw new Error('OTP_NOT_FOUND');
+          return { ok: false as const, status: 400, error: 'No active code found. Please request a new SMS code.' };
         }
         const otpData = otpSnap.data()!;
         const expiresAtMs = otpData.expiresAt?.toMillis?.() || 0;
         if (Date.now() > expiresAtMs) {
           tx.delete(otpRef);
-          throw new Error('OTP_EXPIRED');
+          return { ok: false as const, status: 400, error: 'Your code has expired. Tap Resend to get a fresh code.' };
         }
         const attempts = Number(otpData.attempts || 0);
-        if (attempts >= Number(otpData.maxAttempts || OTP_MAX_ATTEMPTS)) {
+        const maxAttempts = Number(otpData.maxAttempts || OTP_MAX_ATTEMPTS);
+        if (attempts >= maxAttempts) {
           tx.delete(otpRef);
-          throw new Error('OTP_MAX_ATTEMPTS');
+          return { ok: false as const, status: 429, error: 'Too many wrong attempts. Please request a new SMS code.' };
         }
         if (otpData.phoneE164 !== phoneE164) {
-          throw new Error('OTP_PHONE_MISMATCH');
+          return { ok: false as const, status: 400, error: 'Incorrect 6-digit code. Please check and try again.' };
         }
 
         const expectedHex = String(otpData.otpHash || '');
-        const providedHex = hashOtpCode(params.uid, phoneE164, cleanCode);
-        const matches =
-          expectedHex.length === providedHex.length &&
-          crypto.timingSafeEqual(Buffer.from(expectedHex, 'hex'), Buffer.from(providedHex, 'hex'));
+        const salt = String(otpData.salt || '');
+        const providedHex = hashOtpCode(params.uid, phoneE164, cleanCode, salt);
+        const matches = timingSafeHexEqual(expectedHex, providedHex);
 
         if (!matches) {
-          tx.update(otpRef, { attempts: FieldValue.increment(1) });
-          throw new Error('OTP_MISMATCH');
+          const nextAttempts = attempts + 1;
+          if (nextAttempts >= maxAttempts) {
+            tx.delete(otpRef);
+            return {
+              ok: false as const,
+              status: 429,
+              error: 'Too many wrong attempts. Please request a new SMS code.',
+            };
+          }
+          tx.update(otpRef, { attempts: nextAttempts });
+          return {
+            ok: false as const,
+            status: 400,
+            error: `Incorrect 6-digit code. ${maxAttempts - nextAttempts} attempt(s) remaining.`,
+          };
         }
         providerUsed = String(otpData.providerUsed || 'sendchamp');
       }
@@ -561,34 +681,347 @@ export async function verifyMandatoryOtp(params: {
       if (otpSnap.exists) {
         tx.delete(otpRef);
       }
+
+      return { ok: true as const, phoneE164, providerUsed };
     });
 
-    return { ok: true, phoneE164, providerUsed };
+    return outcome;
   } catch (err: any) {
-    const code = err?.message || '';
-    if (code === 'PHONE_ALREADY_USED') {
-      return {
-        ok: false,
-        status: 409,
-        error: 'This phone number is already linked to another Lonkind account.',
-      };
-    }
-    if (code === 'INVALID_CODE_LENGTH') {
-      return { ok: false, status: 400, error: 'Please enter the 6-digit verification code.' };
-    }
-    if (code === 'OTP_NOT_FOUND') {
-      return { ok: false, status: 400, error: 'No active code found. Please request a new SMS code.' };
-    }
-    if (code === 'OTP_EXPIRED') {
-      return { ok: false, status: 400, error: 'Your code has expired. Tap Resend to get a fresh code.' };
-    }
-    if (code === 'OTP_MAX_ATTEMPTS') {
-      return { ok: false, status: 429, error: 'Too many wrong attempts. Please request a new SMS code.' };
-    }
-    if (code === 'OTP_PHONE_MISMATCH' || code === 'OTP_MISMATCH') {
-      return { ok: false, status: 400, error: 'Incorrect 6-digit code. Please check and try again.' };
-    }
     console.error('[verifyMandatoryOtp] Error:', err);
     return { ok: false, status: 500, error: 'Unable to verify phone code right now.' };
   }
+}
+
+export type SendPhoneAuthOtpResult =
+  | {
+      ok: true;
+      phoneE164: string;
+      channelUsed: 'sms' | 'whatsapp';
+      providerUsed: 'sendchamp' | 'backup_sms';
+      expiresInSeconds: number;
+      cooldownSeconds: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      retryAfterSeconds?: number;
+    };
+
+/**
+ * Unified, HMAC-hashed, atomic multi-provider failover OTP sender for Phone Sign In & Sign Up.
+ * Never stores plaintext SMS codes in Firestore.
+ * Failover chain:
+ *  - WhatsApp requested: SendChamp WhatsApp -> SendChamp SMS -> Backup SMS (Termii / Twilio)
+ *  - SMS requested:      SendChamp SMS -> Backup SMS (Termii / Twilio)
+ */
+export async function sendPhoneAuthOtp(params: {
+  rawPhone: string;
+  channel?: 'sms' | 'whatsapp';
+  ipAddress: string;
+  userAgent: string;
+}): Promise<SendPhoneAuthOtpResult> {
+  const phoneE164 = normalizeToE164(params.rawPhone);
+  if (!phoneE164) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please enter a valid mobile phone number with your country code.',
+    };
+  }
+
+  const docId = buildPhoneAuthDocId(phoneE164);
+  const docRef = adminDb.collection(PHONE_AUTH_OTP_COLLECTION).doc(docId);
+  const nowMs = Date.now();
+  const cutoffMs = nowMs - AUTH_HOURLY_WINDOW_MS;
+
+  const otpCode = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  const codeHmac = computeBoundPhoneOtpHmac({
+    subject: 'phone_auth',
+    phoneE164,
+    salt,
+    code: otpCode,
+  });
+
+  // 1. Atomically reserve challenge slot (enforces 60s cooldown & 6/hr cap; invalidates prior code)
+  const reserve = await adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    const prev = snap.exists ? snap.data() || {} : {};
+    const lastSentAtMs = Number(prev.lastSentAtMs || 0);
+
+    if (lastSentAtMs > 0 && nowMs - lastSentAtMs < AUTH_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.max(1, Math.ceil((AUTH_RESEND_COOLDOWN_MS - (nowMs - lastSentAtMs)) / 1000));
+      return { allowed: false as const, reason: 'cooldown' as const, waitSec };
+    }
+
+    const recentSends = Array.isArray(prev.sendTimestamps)
+      ? (prev.sendTimestamps as number[]).filter((t) => typeof t === 'number' && t > cutoffMs)
+      : [];
+
+    if (recentSends.length >= AUTH_HOURLY_SEND_LIMIT) {
+      const oldest = Math.min(...recentSends);
+      const waitSec = Math.max(60, Math.ceil((oldest + AUTH_HOURLY_WINDOW_MS - nowMs) / 1000));
+      return { allowed: false as const, reason: 'hourly' as const, waitSec };
+    }
+
+    tx.set(docRef, {
+      phoneE164,
+      codeHmac,
+      salt,
+      status: 'active',
+      attempts: 0,
+      maxAttempts: OTP_MAX_ATTEMPTS,
+      expiresAtMs: nowMs + AUTH_OTP_TTL_MS,
+      lastSentAtMs: nowMs,
+      sendTimestamps: [...recentSends, nowMs],
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    return { allowed: true as const };
+  });
+
+  if (!reserve.allowed) {
+    if (reserve.reason === 'cooldown') {
+      return {
+        ok: false,
+        status: 429,
+        error: `Please wait ${reserve.waitSec} seconds before requesting another verification code.`,
+        retryAfterSeconds: reserve.waitSec,
+      };
+    }
+    const mins = Math.max(1, Math.ceil(reserve.waitSec / 60));
+    return {
+      ok: false,
+      status: 429,
+      error: `Too many verification code requests for this number. Please try again in about ${mins} min.`,
+      retryAfterSeconds: reserve.waitSec,
+    };
+  }
+
+  // 2. Dispatch with automatic multi-provider failover
+  const providers = await getOtpFailoverConfig();
+  const serverProviders = providers.filter(
+    (p) => p.enabled && (p.id === 'sendchamp' || p.id === 'backup_sms')
+  );
+  const orderedIds: Array<'sendchamp' | 'backup_sms'> =
+    serverProviders.length > 0
+      ? (serverProviders.map((p) => p.id) as Array<'sendchamp' | 'backup_sms'>)
+      : ['sendchamp', 'backup_sms'];
+
+  // If WhatsApp was explicitly requested and SendChamp is enabled, try WhatsApp first then SMS failover
+  if (params.channel === 'whatsapp' && orderedIds.includes('sendchamp')) {
+    const waRes = await dispatchViaSendChampWhatsApp(phoneE164, otpCode);
+    if (waRes.ok) {
+      await docRef.set({ providerUsed: 'sendchamp', channelUsed: 'whatsapp' }, { merge: true }).catch(() => {});
+      return {
+        ok: true,
+        phoneE164,
+        channelUsed: 'whatsapp',
+        providerUsed: 'sendchamp',
+        expiresInSeconds: Math.floor(AUTH_OTP_TTL_MS / 1000),
+        cooldownSeconds: 60,
+      };
+    }
+    // Silent failover from WhatsApp -> SMS chain below
+  }
+
+  for (let i = 0; i < orderedIds.length; i++) {
+    const providerId = orderedIds[i];
+    const nextProvider = orderedIds[i + 1] || null;
+    const res =
+      providerId === 'sendchamp'
+        ? await dispatchViaSendChamp(phoneE164, otpCode)
+        : await dispatchViaBackupSms(phoneE164, otpCode);
+
+    if (res.ok) {
+      await docRef.set({ providerUsed: providerId, channelUsed: 'sms' }, { merge: true }).catch(() => {});
+      return {
+        ok: true,
+        phoneE164,
+        channelUsed: 'sms',
+        providerUsed: providerId,
+        expiresInSeconds: Math.floor(AUTH_OTP_TTL_MS / 1000),
+        cooldownSeconds: 60,
+      };
+    }
+
+    await markProviderFailedAndAlert({
+      providerId,
+      errorMessage: res.error,
+      uid: 'phone_auth_anonymous',
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+      nextProviderId: nextProvider,
+    });
+  }
+
+  // 3. Total delivery failure -> roll back cooldown & invalidate undelivered challenge
+  await docRef
+    .set(
+      {
+        status: 'delivery_failed',
+        lastSentAtMs: 0,
+      },
+      { merge: true }
+    )
+    .catch(() => {});
+
+  return {
+    ok: false,
+    status: 502,
+    error: 'We could not deliver your SMS verification code right now. Please check your phone number and try again.',
+  };
+}
+
+export type VerifyPhoneAuthOtpResult =
+  | {
+      ok: true;
+      phoneE164: string;
+      providerUsed: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      code: 'INVALID_FORMAT' | 'NO_ACTIVE_CODE' | 'EXPIRED' | 'MAX_ATTEMPTS' | 'INCORRECT';
+      attemptsRemaining?: number;
+    };
+
+/**
+ * Atomically verifies a Phone Sign In / Sign Up 6-digit OTP inside a Firestore transaction.
+ * Guarantees single-use consumption (no replay / no concurrent race abuse), 5-attempt lockout,
+ * expiry enforcement, and timing-safe keyed HMAC verification.
+ */
+export async function verifyPhoneAuthOtp(params: {
+  rawPhone: string;
+  code: string;
+}): Promise<VerifyPhoneAuthOtpResult> {
+  const phoneE164 = normalizeToE164(params.rawPhone);
+  if (!phoneE164) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_FORMAT',
+      error: 'Please enter a valid mobile phone number.',
+    };
+  }
+
+  const cleanCode = String(params.code || '').replace(/\D/g, '').trim();
+  if (!/^\d{6}$/.test(cleanCode)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_FORMAT',
+      error: 'Please enter the complete 6-digit verification code.',
+    };
+  }
+
+  const docId = buildPhoneAuthDocId(phoneE164);
+  const docRef = adminDb.collection(PHONE_AUTH_OTP_COLLECTION).doc(docId);
+  const nowMs = Date.now();
+
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    if (!snap.exists) {
+      return {
+        ok: false as const,
+        status: 400,
+        code: 'NO_ACTIVE_CODE' as const,
+        error: 'No active verification code was found for this phone number. Please request a new code.',
+      };
+    }
+
+    const data = snap.data() || {};
+    if (data.status === 'locked') {
+      return {
+        ok: false as const,
+        status: 429,
+        code: 'MAX_ATTEMPTS' as const,
+        error: 'Too many incorrect attempts. Please request a new 6-digit verification code.',
+      };
+    }
+    if (data.status !== 'active') {
+      return {
+        ok: false as const,
+        status: 400,
+        code: 'NO_ACTIVE_CODE' as const,
+        error: 'This verification code has already been used or invalidated. Please request a new code.',
+      };
+    }
+
+    const expiresAtMs = Number(data.expiresAtMs || 0);
+    if (nowMs > expiresAtMs) {
+      tx.update(docRef, { status: 'expired', updatedAt: FieldValue.serverTimestamp() });
+      return {
+        ok: false as const,
+        status: 400,
+        code: 'EXPIRED' as const,
+        error: 'This 6-digit code has expired. Please request a new verification code.',
+      };
+    }
+
+    const attempts = Number(data.attempts || 0);
+    const maxAttempts = Number(data.maxAttempts || OTP_MAX_ATTEMPTS);
+    if (attempts >= maxAttempts) {
+      tx.update(docRef, { status: 'locked', updatedAt: FieldValue.serverTimestamp() });
+      return {
+        ok: false as const,
+        status: 429,
+        code: 'MAX_ATTEMPTS' as const,
+        error: 'Too many incorrect attempts. Please request a new 6-digit verification code.',
+      };
+    }
+
+    const storedHmac = String(data.codeHmac || '');
+    const salt = String(data.salt || '');
+    const candidateHmac = computeBoundPhoneOtpHmac({
+      subject: 'phone_auth',
+      phoneE164,
+      salt,
+      code: cleanCode,
+    });
+
+    if (!timingSafeHexEqual(candidateHmac, storedHmac)) {
+      const nextAttempts = attempts + 1;
+      const remaining = Math.max(0, maxAttempts - nextAttempts);
+      if (nextAttempts >= maxAttempts) {
+        tx.update(docRef, {
+          attempts: nextAttempts,
+          status: 'locked',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          ok: false as const,
+          status: 429,
+          code: 'MAX_ATTEMPTS' as const,
+          error: 'Too many incorrect attempts. Please request a new 6-digit verification code.',
+        };
+      }
+
+      tx.update(docRef, {
+        attempts: nextAttempts,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        ok: false as const,
+        status: 400,
+        code: 'INCORRECT' as const,
+        attemptsRemaining: remaining,
+        error: `Incorrect 6-digit code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+      };
+    }
+
+    // Valid! Atomically consume so it can NEVER be replayed
+    tx.update(docRef, {
+      status: 'used',
+      usedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      ok: true as const,
+      phoneE164,
+      providerUsed: String(data.providerUsed || 'sendchamp'),
+    };
+  });
 }
