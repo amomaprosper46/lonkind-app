@@ -739,11 +739,13 @@ export default function SettingsView({
             <CardContent className="p-0 divide-y divide-border/50">
               <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <p className="font-semibold text-sm">Reset Password</p>
-                  <p className="text-xs text-muted-foreground">Send a reset link to {user.email || 'your email'}.</p>
+                  <p className="font-semibold text-sm">Password, Email &amp; 2FA Security</p>
+                  <p className="text-xs text-muted-foreground">
+                    Update your password or Gmail address using a 6-digit verification code sent to {user.email || 'your email'}.
+                  </p>
                 </div>
                 <Button variant="outline" size="sm" onClick={onPasswordReset} className="rounded-xl self-start sm:self-center">
-                  Send Reset Email
+                  Manage Security (OTP)
                 </Button>
               </div>
 

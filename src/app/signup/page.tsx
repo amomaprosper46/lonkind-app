@@ -12,7 +12,7 @@ import { auth, db, isFirebaseConfigValid } from '@/lib/firebase';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   SignUpForm,
-  GmailVerificationLinkBanner,
+  EmailVerificationPendingScreen,
 } from '@/components/social/sign-up-form';
 import { PhoneOtpVerificationScreen } from '@/components/social/phone-otp-verification-screen';
 
@@ -20,17 +20,20 @@ export default function SignUpPage() {
   const router = useRouter();
   const [user, authLoading] = useAuthState(auth as any);
   const [checkingUser, setCheckingUser] = useState(false);
+  const [needsEmailStep, setNeedsEmailStep] = useState(false);
   const [needsPhoneStep, setNeedsPhoneStep] = useState(false);
-  const [initialLinkSent, setInitialLinkSent] = useState(true);
+  const [initialCodeSent, setInitialCodeSent] = useState(false);
+  const [initialRequestId, setInitialRequestId] = useState<string | undefined>(undefined);
   const [signupEmail, setSignupEmail] = useState<string | null>(null);
   const isSubmittingSignupRef = useRef(false);
 
   useEffect(() => {
     if (!isFirebaseConfigValid || authLoading) return;
-    // Never unmount SignUpForm while createUser + setDoc + Resend link are actively running!
+    // Never unmount SignUpForm while createUser + setDoc + Resend OTP are actively running!
     if (isSubmittingSignupRef.current) return;
 
     if (!user) {
+      setNeedsEmailStep(false);
       setNeedsPhoneStep(false);
       setCheckingUser(false);
       return;
@@ -41,6 +44,12 @@ export default function SignUpPage() {
 
     const checkUserOnboardingState = async () => {
       try {
+        if (user.email && !user.emailVerified) {
+          await user.reload().catch(() => {});
+        }
+        if (cancelled) return;
+        const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
+
         const userDocRef = doc(db, 'users', user.uid);
         let snap = await getDoc(userDocRef);
 
@@ -53,7 +62,13 @@ export default function SignUpPage() {
         if (cancelled) return;
 
         if (!snap.exists()) {
-          setNeedsPhoneStep(true);
+          if (user.email && !latestEmailVerified) {
+            setNeedsEmailStep(true);
+            setNeedsPhoneStep(false);
+          } else {
+            setNeedsEmailStep(false);
+            setNeedsPhoneStep(true);
+          }
           return;
         }
 
@@ -62,9 +77,15 @@ export default function SignUpPage() {
           data.role === 'super_admin' ||
           data.isAdmin === true ||
           String(data.handle || '').toLowerCase() === 'mow';
+        const hasVerifiedEmail = Boolean(latestEmailVerified || data.emailVerified === true);
         const hasVerifiedPhone = Boolean(data.phoneVerified === true && data.phoneNumber);
 
-        if (data.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdmin) {
+        // Enforce server-side 6-digit email OTP verification BEFORE Phone OTP or full account access
+        if (user.email && !hasVerifiedEmail && !isSuperAdmin && data.emailVerified === false) {
+          setNeedsEmailStep(true);
+          setNeedsPhoneStep(false);
+        } else if (data.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdmin) {
+          setNeedsEmailStep(false);
           setNeedsPhoneStep(true);
         } else {
           router.replace('/');
@@ -72,7 +93,13 @@ export default function SignUpPage() {
       } catch (err) {
         console.error('[SignUpPage] Onboarding check failed:', err);
         if (!cancelled) {
-          setNeedsPhoneStep(true);
+          if (user.email && !user.emailVerified) {
+            setNeedsEmailStep(true);
+            setNeedsPhoneStep(false);
+          } else {
+            setNeedsEmailStep(false);
+            setNeedsPhoneStep(true);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -114,8 +141,10 @@ export default function SignUpPage() {
               </span>
             </Link>
             <p className="text-sm text-muted-foreground">
-              {needsPhoneStep
-                ? 'Complete your 6-digit phone verification to unlock Lonkind.'
+              {needsEmailStep
+                ? 'Step 1 of 2 — Verify your Gmail address with your 6-digit code.'
+                : needsPhoneStep
+                ? 'Step 2 of 2 — Complete your 6-digit phone verification to unlock Lonkind.'
                 : 'Create your Lonkind account in under a minute.'}
             </p>
           </div>
@@ -126,19 +155,35 @@ export default function SignUpPage() {
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
                 <p className="text-xs text-muted-foreground">Preparing your account...</p>
               </CardContent>
+            ) : !isSubmittingSignupRef.current && user && needsEmailStep ? (
+              <CardContent className="p-6">
+                <EmailVerificationPendingScreen
+                  email={signupEmail || user.email}
+                  initialCodeSent={initialCodeSent}
+                  initialRequestId={initialRequestId}
+                  onVerified={() => {
+                    setNeedsEmailStep(false);
+                    setNeedsPhoneStep(true);
+                  }}
+                  onSignOutAndBack={async () => {
+                    await signOut(auth).catch(() => {});
+                    setNeedsEmailStep(false);
+                    setNeedsPhoneStep(false);
+                    setSignupEmail(null);
+                    setInitialCodeSent(false);
+                    setInitialRequestId(undefined);
+                  }}
+                />
+              </CardContent>
             ) : !isSubmittingSignupRef.current && user && needsPhoneStep ? (
               <>
                 <CardHeader className="pb-2 text-center">
-                  <CardTitle className="text-xl font-extrabold">Verify Your Account</CardTitle>
+                  <CardTitle className="text-xl font-extrabold">Verify Your Phone Number</CardTitle>
                   <CardDescription className="text-xs sm:text-sm">
-                    Confirm your Gmail link and enter your phone number below.
+                    Your Gmail is verified! Complete phone verification below to enter Lonkind.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <GmailVerificationLinkBanner
-                    email={signupEmail || user.email}
-                    initialLinkSent={initialLinkSent}
-                  />
                   <PhoneOtpVerificationScreen
                     onVerified={() => {
                       setNeedsPhoneStep(false);
@@ -146,6 +191,7 @@ export default function SignUpPage() {
                     }}
                     onSignOutAndBack={async () => {
                       await signOut(auth).catch(() => {});
+                      setNeedsEmailStep(false);
                       setNeedsPhoneStep(false);
                       setSignupEmail(null);
                     }}
@@ -169,11 +215,13 @@ export default function SignUpPage() {
                     onSignupAbort={() => {
                       isSubmittingSignupRef.current = false;
                     }}
-                    onSignupComplete={({ email, linkSent }) => {
+                    onSignupComplete={({ email, codeSent, requestId }) => {
                       isSubmittingSignupRef.current = false;
                       setSignupEmail(email);
-                      setInitialLinkSent(linkSent);
-                      setNeedsPhoneStep(true);
+                      setInitialCodeSent(codeSent);
+                      setInitialRequestId(requestId);
+                      setNeedsEmailStep(true);
+                      setNeedsPhoneStep(false);
                     }}
                     onSignUp={() => router.replace('/')}
                   />

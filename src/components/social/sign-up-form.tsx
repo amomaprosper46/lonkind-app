@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -21,17 +21,13 @@ import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   Loader2,
-  Mail,
   CheckCircle2,
   Calendar,
   ShieldCheck,
-  RefreshCw,
-  LogOut,
   Eye,
   EyeOff,
-  Users,
 } from 'lucide-react';
-import { auth, db, functions, getAppCheckHeaders } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
   updateProfile,
@@ -39,7 +35,6 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
 import {
   Select,
   SelectContent,
@@ -47,8 +42,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { SixDigitOtpInput } from './six-digit-otp-input';
 import { PhoneOtpVerificationScreen } from './phone-otp-verification-screen';
+import { OtpVerificationPanel } from './otp-verification-panel';
+import {
+  OtpClientError,
+  requestEmailOtp,
+  verifyEmailOtp,
+} from '@/lib/email-otp-client';
 import {
   CONSENT_VERSION,
   DEFAULT_USER_SETTINGS,
@@ -81,116 +81,13 @@ const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0')
 const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 100 }, (_, i) => String(CURRENT_YEAR - i));
 
-// Per-UID deduplication prevents double-sends when transitioning between SignUpForm and Phone OTP
-const inFlightEmailLinkByUid = new Map<
+// Per-UID deduplication prevents double-sends across React StrictMode or screen transitions
+const inFlightEmailOtpByUid = new Map<
   string,
-  Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }>
+  Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean; requestId?: string; cooldownSeconds?: number }>
 >();
-const recentEmailLinkSentAtByUid = new Map<string, number>();
-
-export function getRemainingVerificationLinkCooldown(uid?: string | null): number {
-  if (!uid) return 0;
-  const sentAt = recentEmailLinkSentAtByUid.get(uid) || 0;
-  if (!sentAt) return 0;
-  const elapsedSec = Math.floor((Date.now() - sentAt) / 1000);
-  return Math.max(0, 60 - elapsedSec);
-}
-
-/**
- * Calls our Firebase Cloud Function `sendResendVerificationEmail` (strictly via Resend API,
- * NEVER Firebase's default email sender) to send a branded Gmail verification link.
- * Falls back cleanly to `/api/auth/resend-verification-link` if callable is unavailable locally.
- */
-export async function sendResendVerificationLink(
-  user: FirebaseUser,
-  options?: { displayName?: string; isAuto?: boolean }
-): Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }> {
-  const uid = user.uid;
-
-  const existingPromise = inFlightEmailLinkByUid.get(uid);
-  if (existingPromise) {
-    return existingPromise;
-  }
-
-  if (options?.isAuto && getRemainingVerificationLinkCooldown(uid) > 5) {
-    return { skippedRecent: true };
-  }
-
-  const runSend = (async () => {
-    // 1. Primary path: Callable Cloud Function `sendResendVerificationEmail`
-    if (functions) {
-      try {
-        const callable = httpsCallable<
-          { displayName?: string },
-          { success: boolean; alreadyVerified?: boolean; email?: string }
-        >(functions, 'sendResendVerificationEmail');
-        const result = await callable(
-          options?.displayName ? { displayName: options.displayName } : {}
-        );
-        if (result.data?.success) {
-          if (!result.data.alreadyVerified) {
-            recentEmailLinkSentAtByUid.set(uid, Date.now());
-          }
-          return { alreadyVerified: Boolean(result.data.alreadyVerified) };
-        }
-      } catch (fnErr: any) {
-        const code = String(fnErr?.code || '');
-        // Surface explicit cooldown / rate-limit / auth errors directly without double-calling
-        if (
-          code === 'functions/resource-exhausted' ||
-          code === 'functions/unauthenticated' ||
-          code === 'functions/invalid-argument'
-        ) {
-          const msg = String(fnErr?.message || '');
-          throw new Error(
-            msg && !/firebase|firestore|functions\//i.test(msg)
-              ? msg
-              : safeErrorMessage(fnErr, 'Please wait a moment before requesting another link.')
-          );
-        }
-        console.warn('[ResendVerifyLink] Falling back to API route:', fnErr?.code || fnErr?.message);
-      }
-    }
-
-    // 2. Fallback path: Mirror Next.js Resend verification link API route
-    const [token, appCheckHeaders] = await Promise.all([
-      user.getIdToken(),
-      getAppCheckHeaders(),
-    ]);
-    const res = await fetch('/api/auth/resend-verification-link', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        ...appCheckHeaders,
-      },
-      body: JSON.stringify({
-        ...(options?.displayName ? { displayName: options.displayName } : {}),
-      }),
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.success) {
-      throw new Error(
-        data?.error || 'We could not send your verification link right now. Please try again.'
-      );
-    }
-    if (!data.alreadyVerified) {
-      recentEmailLinkSentAtByUid.set(uid, Date.now());
-    }
-    return { alreadyVerified: Boolean(data.alreadyVerified) };
-  })();
-
-  inFlightEmailLinkByUid.set(uid, runSend);
-  try {
-    return await runSend;
-  } finally {
-    inFlightEmailLinkByUid.delete(uid);
-  }
-}
-
-// Per-UID deduplication for legacy 6-digit email OTP (used by Go Live modal in `pre-live-studio.tsx`)
-const inFlightEmailOtpByUid = new Map<string, Promise<{ alreadyVerified?: boolean }>>();
 const recentEmailOtpSentAtByUid = new Map<string, number>();
+const latestRequestIdByUid = new Map<string, string>();
 
 export function getRemainingEmailOtpCooldown(uid?: string | null): number {
   if (!uid) return 0;
@@ -201,43 +98,46 @@ export function getRemainingEmailOtpCooldown(uid?: string | null): number {
 }
 
 /**
- * Sends a 6-digit email verification code via Lonkind's Resend backend API.
- * Preserved for compatibility with Go Live email verification modal (`pre-live-studio.tsx`).
+ * Sends a 6-digit numerical email verification OTP via Lonkind's unified Resend OTP backend.
+ * Used during registration and Go Live email verification (`pre-live-studio.tsx`).
  */
 export async function sendReliableVerificationEmail(
   user: FirebaseUser,
   options?: { isAuto?: boolean }
-): Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }> {
+): Promise<{
+  alreadyVerified?: boolean;
+  skippedRecent?: boolean;
+  requestId?: string;
+  cooldownSeconds?: number;
+}> {
   const uid = user.uid;
   const existingPromise = inFlightEmailOtpByUid.get(uid);
   if (existingPromise) return existingPromise;
+
   if (options?.isAuto && getRemainingEmailOtpCooldown(uid) > 5) {
-    return { skippedRecent: true };
+    return {
+      skippedRecent: true,
+      requestId: latestRequestIdByUid.get(uid),
+      cooldownSeconds: getRemainingEmailOtpCooldown(uid),
+    };
   }
 
   const runSend = (async () => {
-    const [token, appCheckHeaders] = await Promise.all([
-      user.getIdToken(),
-      getAppCheckHeaders(),
-    ]);
-    const res = await fetch('/api/auth/email-otp/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        ...appCheckHeaders,
-      },
+    const res = await requestEmailOtp({
+      purpose: 'registration_verification',
+      user,
     });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.success) {
-      throw new Error(
-        data?.error || 'Could not send your verification code right now. Please try again.'
-      );
-    }
-    if (!data.alreadyVerified) {
+    if (!res.alreadyVerified) {
       recentEmailOtpSentAtByUid.set(uid, Date.now());
     }
-    return { alreadyVerified: Boolean(data.alreadyVerified) };
+    if (res.requestId) {
+      latestRequestIdByUid.set(uid, res.requestId);
+    }
+    return {
+      alreadyVerified: Boolean(res.alreadyVerified),
+      requestId: res.requestId,
+      cooldownSeconds: res.cooldownSeconds || 60,
+    };
   })();
 
   inFlightEmailOtpByUid.set(uid, runSend);
@@ -249,327 +149,184 @@ export async function sendReliableVerificationEmail(
 }
 
 /**
- * Verifies a 6-digit email verification code via backend Admin SDK and refreshes local auth state.
+ * Verifies a 6-digit numerical email verification OTP via backend Admin SDK and refreshes local auth state.
  */
-export async function verifyEmailOtpCode(user: FirebaseUser, code: string): Promise<void> {
-  const cleanCode = code.replace(/\D/g, '').slice(0, 6);
-  if (cleanCode.length !== 6) {
-    throw new Error('Please enter the complete 6-digit verification code.');
-  }
-  const [token, appCheckHeaders] = await Promise.all([
-    user.getIdToken(),
-    getAppCheckHeaders(),
-  ]);
-  const res = await fetch('/api/auth/email-otp/verify', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...appCheckHeaders,
-    },
-    body: JSON.stringify({ code: cleanCode }),
+export async function verifyEmailOtpCode(
+  user: FirebaseUser,
+  code: string,
+  requestId?: string
+): Promise<void> {
+  const effectiveRequestId = requestId || latestRequestIdByUid.get(user.uid);
+  await verifyEmailOtp({
+    purpose: 'registration_verification',
+    user,
+    code,
+    requestId: effectiveRequestId,
   });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.success) {
-    throw new Error(data?.error || 'Invalid or expired verification code. Please try again.');
-  }
-  await user.reload().catch(() => {});
-  await user.getIdToken(true).catch(() => {});
+  latestRequestIdByUid.delete(user.uid);
 }
 
 /**
- * Branded confirmation banner shown above the mandatory 6-digit Phone OTP step
- * right after signup, with a working 60-second cooldown "Resend Verification Link" button.
- */
-export function GmailVerificationLinkBanner({
-  email,
-  initialLinkSent = true,
-}: {
-  email?: string | null;
-  initialLinkSent?: boolean;
-}) {
-  const [isResending, setIsResending] = useState(false);
-  const [linkSent, setLinkSent] = useState(initialLinkSent);
-  const [isVerified, setIsVerified] = useState(Boolean(auth.currentUser?.emailVerified));
-  const [cooldown, setCooldown] = useState(() => {
-    const existing = getRemainingVerificationLinkCooldown(auth.currentUser?.uid);
-    return initialLinkSent ? Math.max(60, existing) : 0;
-  });
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = setInterval(() => {
-      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
-  const handleResendLink = async () => {
-    if (cooldown > 0 || isResending) return;
-    const current = auth.currentUser;
-    if (!current) {
-      toast({
-        variant: 'destructive',
-        title: 'Session Required',
-        description: 'Please sign in again to send your verification link.',
-      });
-      return;
-    }
-
-    setIsResending(true);
-    try {
-      await current.reload().catch(() => {});
-      if (current.emailVerified) {
-        setIsVerified(true);
-        toast({
-          title: 'Gmail Already Verified',
-          description: 'Your Gmail address is verified! Complete phone verification below to enter Lonkind.',
-        });
-        return;
-      }
-
-      const res = await sendResendVerificationLink(current);
-      if (res.alreadyVerified) {
-        setIsVerified(true);
-        toast({
-          title: 'Gmail Already Verified',
-          description: 'Your Gmail address is verified! Complete phone verification below to enter Lonkind.',
-        });
-        return;
-      }
-
-      setLinkSent(true);
-      setCooldown(60);
-      toast({
-        title: 'Verification Link Sent',
-        description: 'We sent a fresh verification link to your Gmail via Lonkind. Check your Inbox or Spam folder.',
-      });
-    } catch (err: any) {
-      console.error('[GmailVerificationLinkBanner] Resend link failed:', err);
-      toast({
-        variant: 'destructive',
-        title: 'Could Not Send Link',
-        description: safeErrorMessage(
-          err,
-          'We could not send your verification link right now. Please try again in a moment.'
-        ),
-      });
-    } finally {
-      setIsResending(false);
-    }
-  };
-
-  if (isVerified) {
-    return (
-      <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-left space-y-1">
-        <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>Gmail Verified! Finish verifying your phone number below.</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5 text-left space-y-2.5">
-      <div className="flex items-start gap-2.5">
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-indigo-500 dark:text-indigo-300">
-          <Mail className="h-4 w-4" />
-        </div>
-        <div className="space-y-1 min-w-0">
-          <p className="text-xs sm:text-[13px] font-semibold leading-snug text-foreground">
-            {linkSent
-              ? 'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.'
-              : 'Your account is created! Tap below to send your Gmail verification link, and verify your phone number below.'}
-          </p>
-          {email && (
-            <p className="text-[11px] font-mono text-muted-foreground truncate">{email}</p>
-          )}
-        </div>
-      </div>
-
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={handleResendLink}
-        disabled={cooldown > 0 || isResending}
-        className="w-full h-9 rounded-lg text-xs font-semibold gap-1.5 border-indigo-500/30 bg-background/70 hover:bg-background"
-      >
-        {isResending ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <RefreshCw className="h-3.5 w-3.5" />
-        )}
-        {cooldown > 0
-          ? `Resend Verification Link (${cooldown}s)`
-          : linkSent
-          ? 'Resend Verification Link'
-          : 'Send Verification Link Now'}
-      </Button>
-    </div>
-  );
-}
-
-/**
- * Reusable Gmail Verification Pending Screen (kept exported for returning unverified accounts).
+ * Mandatory 6-Digit Email OTP Verification Screen.
+ * Blocks full account access until server-side 6-digit OTP verification succeeds.
  */
 export function EmailVerificationPendingScreen({
   email,
   onVerified,
   onSignOutAndBack,
   initialCodeSent = false,
+  initialRequestId,
 }: {
   email?: string | null;
   onVerified: () => void;
   onSignOutAndBack?: () => void;
   initialCodeSent?: boolean;
+  initialRequestId?: string;
 }) {
-  const [isChecking, setIsChecking] = useState(false);
+  const [code, setCode] = useState('');
+  const [requestId, setRequestId] = useState<string | undefined>(
+    initialRequestId || latestRequestIdByUid.get(auth.currentUser?.uid || '')
+  );
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
-  const [cooldown, setCooldown] = useState(() => {
-    const existing = getRemainingVerificationLinkCooldown(auth.currentUser?.uid);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [initialCooldown, setInitialCooldown] = useState(() => {
+    const existing = getRemainingEmailOtpCooldown(auth.currentUser?.uid);
     return initialCodeSent ? Math.max(60, existing) : existing;
   });
+  const autoSentRef = useRef(false);
 
+  // If a returning unverified user lands on this screen without a freshly sent code,
+  // automatically send one 6-digit OTP on mount (deduplicated & cooldown-aware).
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = setInterval(() => {
-      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
-  const handleCheckVerified = async () => {
+    if (initialCodeSent || autoSentRef.current) return;
     const current = auth.currentUser;
-    if (!current) return;
-    setIsChecking(true);
-    try {
-      await current.reload();
-      if (current.emailVerified) {
-        await current.getIdToken(true).catch(() => {});
-        toast({
-          title: 'Gmail Verified!',
-          description: 'Welcome to Lonkind! Your email address is confirmed.',
-        });
-        onVerified();
-      } else {
-        toast({
-          variant: 'destructive',
-          title: 'Not Verified Yet',
-          description:
-            'Please click the "Verify My Gmail Account" button in the email from Lonkind, then tap refresh.',
-        });
-      }
-    } catch (err: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Verification Check Failed',
-        description: safeErrorMessage(err),
+    if (!current || current.emailVerified) return;
+
+    autoSentRef.current = true;
+    setIsResending(true);
+    sendReliableVerificationEmail(current, { isAuto: true })
+      .then((res) => {
+        if (res.alreadyVerified) {
+          onVerified();
+          return;
+        }
+        if (res.requestId) setRequestId(res.requestId);
+        setInitialCooldown(res.cooldownSeconds || 60);
+      })
+      .catch((err) => {
+        console.error('[EmailVerificationPendingScreen] Auto-send OTP failed:', err);
+        if (err instanceof OtpClientError && err.retryAfterSeconds) {
+          setInitialCooldown(err.retryAfterSeconds);
+        } else {
+          setErrorMessage(
+            safeErrorMessage(
+              err,
+              'Could not send your 6-digit code automatically. Tap "Resend 6-Digit Code" below.'
+            )
+          );
+        }
+      })
+      .finally(() => {
+        setIsResending(false);
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCodeSent]);
+
+  const handleVerify = async (submittedCode: string) => {
+    const current = auth.currentUser;
+    if (!current) {
+      setErrorMessage('Your session has expired. Please sign in again to verify your email.');
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsVerifying(true);
+    try {
+      await verifyEmailOtpCode(current, submittedCode, requestId);
+      toast({
+        title: 'Gmail Verified!',
+        description: 'Your email address has been verified securely.',
+      });
+      onVerified();
+    } catch (err: any) {
+      console.error('[EmailVerificationPendingScreen] OTP verify failed:', err);
+      setErrorMessage(
+        safeErrorMessage(
+          err,
+          'Invalid or expired 6-digit verification code. Please check your inbox or request a new code.'
+        )
+      );
     } finally {
-      setIsChecking(false);
+      setIsVerifying(false);
     }
   };
 
-  const handleResend = async () => {
-    if (cooldown > 0 || isResending) return;
+  const handleResend = async (): Promise<number | void> => {
     const current = auth.currentUser;
-    if (!current) return;
+    if (!current) {
+      setErrorMessage('Your session has expired. Please sign in again.');
+      return 0;
+    }
+
+    setErrorMessage(null);
     setIsResending(true);
     try {
-      const res = await sendResendVerificationLink(current);
+      const res = await sendReliableVerificationEmail(current);
       if (res.alreadyVerified) {
         onVerified();
-        return;
+        return 0;
       }
-      setCooldown(60);
+      if (res.requestId) setRequestId(res.requestId);
+      setCode('');
       toast({
-        title: 'Verification Link Sent',
-        description: 'Check your Gmail Inbox or Spam folder and click "Verify My Gmail Account".',
+        title: '6-Digit Code Sent',
+        description: 'We sent a fresh 6-digit verification code to your Gmail via Lonkind.',
       });
+      return res.cooldownSeconds || 60;
     } catch (err: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Could Not Resend Link',
-        description: safeErrorMessage(err),
-      });
+      console.error('[EmailVerificationPendingScreen] Resend OTP failed:', err);
+      setErrorMessage(
+        safeErrorMessage(
+          err,
+          'Could not resend your verification code right now. Please try again shortly.'
+        )
+      );
+      if (err instanceof OtpClientError && err.retryAfterSeconds) {
+        return err.retryAfterSeconds;
+      }
+      return 0;
     } finally {
       setIsResending(false);
     }
   };
 
-  const handleBack = async () => {
+  const handleSignOutAndBack = async () => {
     await signOut(auth).catch(() => {});
     onSignOutAndBack?.();
   };
 
   return (
-    <div className="flex flex-col items-center justify-center py-4 space-y-5 text-center">
-      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500">
-        <Mail className="h-8 w-8" />
-      </div>
-
-      <div className="space-y-2 max-w-sm mx-auto">
-        <h3 className="text-xl font-extrabold text-foreground">Check Your Gmail Inbox</h3>
-        <p className="text-sm text-muted-foreground leading-relaxed">
-          We sent a verification link to your Gmail via <strong className="text-foreground">Lonkind</strong>.
-          Click <strong className="text-foreground">&ldquo;Verify My Gmail Account&rdquo;</strong> in
-          your email, then continue below.
-        </p>
-        {email && (
-          <p className="text-xs font-mono bg-muted/60 rounded-lg px-3 py-1.5 inline-block text-foreground">
-            {email}
-          </p>
-        )}
-      </div>
-
-      <div className="space-y-2.5 w-full max-w-sm pt-1">
-        <Button
-          type="button"
-          className="w-full h-11 rounded-xl font-bold gap-2"
-          onClick={handleCheckVerified}
-          disabled={isChecking}
-        >
-          {isChecking ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4" />
-          )}
-          {isChecking ? 'Checking Status...' : "I've Verified — Continue"}
-        </Button>
-
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full h-10 rounded-xl font-semibold gap-2"
-          onClick={handleResend}
-          disabled={cooldown > 0 || isResending}
-        >
-          {isResending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <RefreshCw className="h-4 w-4" />
-          )}
-          {cooldown > 0
-            ? `Resend Verification Link (${cooldown}s)`
-            : 'Resend Verification Link'}
-        </Button>
-
-        {onSignOutAndBack && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleBack}
-            className="w-full text-xs text-muted-foreground gap-1.5"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Use a different Gmail address
-          </Button>
-        )}
-      </div>
-    </div>
+    <OtpVerificationPanel
+      title="Verify Your Gmail Address"
+      description="Enter the 6-digit verification code we sent to your Gmail via Lonkind to confirm your account."
+      email={email || auth.currentUser?.email}
+      code={code}
+      onCodeChange={(val) => {
+        setCode(val);
+        if (errorMessage) setErrorMessage(null);
+      }}
+      onVerify={handleVerify}
+      onResend={handleResend}
+      isVerifying={isVerifying}
+      isResending={isResending}
+      errorMessage={errorMessage}
+      initialCooldownSeconds={initialCooldown}
+      expiresLabel="Code expires in 10 minutes • Check Inbox or Spam"
+      verifyButtonLabel="Verify Gmail & Continue"
+      backLabel={onSignOutAndBack ? 'Use a different Gmail address' : undefined}
+      onBack={onSignOutAndBack ? handleSignOutAndBack : undefined}
+    />
   );
 }
 
@@ -588,7 +345,7 @@ type SignUpFormProps = {
   onShowSignIn?: () => void;
   onSignupStart?: () => void;
   onSignupAbort?: () => void;
-  onSignupComplete?: (result: { email: string; linkSent: boolean }) => void;
+  onSignupComplete?: (result: { email: string; codeSent: boolean; requestId?: string }) => void;
   signInHref?: string;
 };
 
@@ -602,10 +359,11 @@ export function SignUpForm({
 }: SignUpFormProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [postSignupState, setPostSignupState] = useState<{
-    email: string;
-    linkSent: boolean;
-  } | null>(null);
+  const [postSignupStep, setPostSignupStep] = useState<
+    | { stage: 'email_otp'; email: string; codeSent: boolean; requestId?: string }
+    | { stage: 'phone_otp'; email: string }
+    | null
+  >(null);
 
   // Date of Birth (18+ required)
   const [birthMonth, setBirthMonth] = useState('01');
@@ -782,7 +540,6 @@ export function SignUpForm({
       await setDoc(doc(db, 'users', createdUser.uid), initialUserPayload);
     } catch (profileErr: any) {
       console.error('[SignUp:Profile] Initial Firestore profile write failed:', profileErr);
-      // Single brief retry in case auth token propagation lagged slightly
       try {
         await new Promise((r) => setTimeout(r, 400));
         await setDoc(doc(db, 'users', createdUser.uid), initialUserPayload);
@@ -791,50 +548,71 @@ export function SignUpForm({
       }
     }
 
-    // STEP 3: Send branded verification link via Resend (isolated try/catch — never breaks account creation!)
-    let linkSent = false;
+    // STEP 3: Send 6-digit verification OTP via Resend (isolated try/catch — never blocks account creation)
+    let codeSent = false;
+    let requestId: string | undefined;
     try {
-      await sendResendVerificationLink(createdUser, { displayName: formattedName });
-      linkSent = true;
+      const otpRes = await sendReliableVerificationEmail(createdUser);
+      codeSent = true;
+      requestId = otpRes.requestId;
       toast({
         title: 'Account Created!',
         description:
-          'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.',
+          'We sent a 6-digit verification code to your Gmail via Lonkind. Enter it below to verify your account.',
       });
     } catch (emailErr: any) {
-      console.error('[SignUp:ResendEmail] Verification link dispatch failed:', emailErr);
+      console.error('[SignUp:ResendOtp] Verification code dispatch failed:', emailErr);
       toast({
         title: 'Account Created!',
         description:
-          'Your account is ready! Tap "Send Verification Link Now" below to send your Gmail verification link.',
+          'Your account is ready! Tap "Resend 6-Digit Code" on the next screen to receive your Gmail code.',
       });
     }
 
     setIsLoading(false);
 
-    // STEP 4: Hand off cleanly to Phone OTP + Gmail Confirmation Banner AFTER account creation succeeds
+    // STEP 4: Require server-side 6-digit Gmail OTP verification BEFORE full account access
     if (onSignupComplete) {
-      onSignupComplete({ email: normalizedEmail, linkSent });
+      onSignupComplete({ email: normalizedEmail, codeSent, requestId });
     } else {
-      setPostSignupState({ email: normalizedEmail, linkSent });
+      setPostSignupStep({
+        stage: 'email_otp',
+        email: normalizedEmail,
+        codeSent,
+        requestId,
+      });
     }
   };
 
-  if (postSignupState) {
+  if (postSignupStep?.stage === 'email_otp') {
     return (
-      <div className="space-y-4">
-        <GmailVerificationLinkBanner
-          email={postSignupState.email}
-          initialLinkSent={postSignupState.linkSent}
-        />
-        <PhoneOtpVerificationScreen
-          onVerified={() => onSignUp()}
-          onSignOutAndBack={() => {
-            setPostSignupState(null);
-            onShowSignIn?.();
-          }}
-        />
-      </div>
+      <EmailVerificationPendingScreen
+        email={postSignupStep.email}
+        initialCodeSent={postSignupStep.codeSent}
+        initialRequestId={postSignupStep.requestId}
+        onVerified={() =>
+          setPostSignupStep({
+            stage: 'phone_otp',
+            email: postSignupStep.email,
+          })
+        }
+        onSignOutAndBack={() => {
+          setPostSignupStep(null);
+          onShowSignIn?.();
+        }}
+      />
+    );
+  }
+
+  if (postSignupStep?.stage === 'phone_otp') {
+    return (
+      <PhoneOtpVerificationScreen
+        onVerified={() => onSignUp()}
+        onSignOutAndBack={() => {
+          setPostSignupStep(null);
+          onShowSignIn?.();
+        }}
+      />
     );
   }
 

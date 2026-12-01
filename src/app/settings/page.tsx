@@ -283,13 +283,13 @@ export default function SettingsHomePage() {
         items: [
           {
             id: 'password-2fa',
-            title: 'Password Reset & 2FA Security',
-            subtitle: 'Send a password reset link or review account security',
+            title: 'Password, Email & 2FA Security',
+            subtitle: 'Change password, update Gmail, or verify 2FA with 6-digit email codes',
             icon: <KeyRound className="h-4 w-4 text-amber-500" />,
             onClick: () => {
               onPasswordReset();
             },
-            keywords: 'security password reset 2fa two factor active sessions',
+            keywords: 'security password email change otp 2fa two factor active sessions',
           },
           {
             id: 'about-lonkind',

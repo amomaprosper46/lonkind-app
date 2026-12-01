@@ -11,7 +11,8 @@ import { Input } from '@/components/ui/input';
 import { db, storage, auth } from '@/lib/firebase';
 import { collection, addDoc, getDocs, doc, updateDoc, increment, serverTimestamp, query, orderBy, getDoc, writeBatch, where, limit, onSnapshot, collectionGroup, deleteDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { type User as FirebaseUser, updateProfile, sendPasswordResetEmail, deleteUser } from 'firebase/auth';
+import { type User as FirebaseUser, updateProfile, deleteUser } from 'firebase/auth';
+import { AccountSecurityDialog } from './account-security-dialog';
 import Link from 'next/link';
 import { requestNotificationPermission, setupForegroundMessageListener } from '@/lib/fcm';
 import { sendPushNotification } from '@/app/actions/sendNotification';
@@ -305,6 +306,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   const [selectedLiveHostUid, setSelectedLiveHostUid] = useState<string | null>(null);
   const [selectedScheduledStream, setSelectedScheduledStream] = useState<ScheduledStreamDoc | null>(null);
   const [activeLiveStreams, setActiveLiveStreams] = useState<any[]>([]);
+  const [isAccountSecurityOpen, setIsAccountSecurityOpen] = useState(false);
 
   // Real-time listener for all active streams
   useEffect(() => {
@@ -1053,18 +1055,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     };
     
     const handlePasswordReset = async () => {
-        if (!currentUser?.email) {
-             toast({ variant: 'destructive', title: 'No Email Found', description: 'Cannot send password reset without an email address.' });
+        if (!currentUser?.email && !auth.currentUser?.email) {
+            toast({ variant: 'destructive', title: 'No Email Found', description: 'No email address is linked to this account.' });
             return;
         }
-        try {
-            const authInstance = auth;
-            await sendPasswordResetEmail(authInstance, currentUser.email);
-            toast({ title: 'Password Reset Email Sent', description: 'Check your inbox for a link to reset your password.' });
-        } catch (error) {
-            console.error("Error sending password reset email:", error);
-            toast({ variant: 'destructive', title: 'Request Failed', description: 'Could not send password reset email. Please try again later.' });
-        }
+        setIsAccountSecurityOpen(true);
     };
     
     const handleDeleteAccount = async () => {
@@ -1891,6 +1886,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
             {/* Micro-Overlay Global Drawer Shell for Post Discussions Comments sheet thread views */}
             <IncomingCallOverlay currentUserUid={currentUser?.uid} currentUserName={currentUser?.name} />
+            <AccountSecurityDialog
+                open={isAccountSecurityOpen}
+                onOpenChange={setIsAccountSecurityOpen}
+            />
             {selectedPostForComments && (
                 <CommentSheet
                     post={selectedPostForComments}

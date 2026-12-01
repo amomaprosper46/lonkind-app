@@ -21,11 +21,12 @@ import {
   getDoc,
   addDoc,
 } from 'firebase/firestore';
-import { updateProfile, sendPasswordResetEmail, deleteUser, signOut } from 'firebase/auth';
+import { updateProfile, deleteUser, signOut } from 'firebase/auth';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, db, storage } from '@/lib/firebase';
 import { compressImage } from '@/lib/image-compression';
 import { toast } from '@/hooks/use-toast';
+import { AccountSecurityDialog } from '@/components/social/account-security-dialog';
 import type { CurrentUser, BlockedUser } from '@/components/social/social-dashboard';
 import type { ProfileData } from '@/components/social/edit-profile-dialog';
 import type { Post, ReactionType } from '@/components/social/post-card';
@@ -59,6 +60,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
   const [userReactions, setUserReactions] = useState<Map<string, ReactionType>>(new Map());
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [isSecurityDialogOpen, setIsSecurityDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!authUser?.uid) {
@@ -208,16 +210,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const onPasswordReset = useCallback(async () => {
-    if (!currentUser?.email) {
+    if (!currentUser?.email && !auth.currentUser?.email) {
       toast({ variant: 'destructive', title: 'No Email Found', description: 'No email is linked to this account.' });
       return;
     }
-    try {
-      await sendPasswordResetEmail(auth, currentUser.email);
-      toast({ title: 'Password Reset Email Sent', description: `Check ${currentUser.email} for your reset link.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Request Failed', description: 'Could not send reset email.' });
-    }
+    setIsSecurityDialogOpen(true);
   }, [currentUser?.email]);
 
   const onDeleteAccount = useCallback(async () => {
@@ -369,6 +366,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      <AccountSecurityDialog
+        open={isSecurityDialogOpen}
+        onOpenChange={setIsSecurityDialogOpen}
+      />
     </SettingsContext.Provider>
   );
 }

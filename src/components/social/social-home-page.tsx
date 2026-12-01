@@ -5,21 +5,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import {
   SignUpForm,
   EmailVerificationPendingScreen,
-  GmailVerificationLinkBanner,
 } from '@/components/social/sign-up-form';
+import { ForgotPasswordOtpDialog } from '@/components/social/forgot-password-otp-dialog';
 import { PhoneOtpVerificationScreen } from '@/components/social/phone-otp-verification-screen';
 import { SignInForm } from '@/components/social/sign-in-form';
 import { Loader2, WifiOff, AlertTriangle } from 'lucide-react';
 import SocialDashboard from './social-dashboard';
 import { auth, db, isFirebaseConfigValid } from '@/lib/firebase';
-import { onAuthStateChanged, signOut, User, sendPasswordResetEmail, RecaptchaVerifier, updateProfile, createUserWithEmailAndPassword } from 'firebase/auth';
-import { doc, getDoc, setDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+import { signOut, User, RecaptchaVerifier, updateProfile } from 'firebase/auth';
+import { doc, getDoc, setDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import PresenceSystem from './presence-system';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { ssr: false });
 import { Label } from '@/components/ui/label';
@@ -196,8 +196,6 @@ function SocialHomePageInner() {
   const [showTutorial, setShowTutorial] = React.useState(false);
   
   const [isResetDialogOpen, setIsResetDialogOpen] = React.useState(false);
-  const [isResetLoading, setIsResetLoading] = React.useState(false);
-  const [resetEmail, setResetEmail] = React.useState('');
 
   // Guest Live Stream Viewer State (for direct shared ?live=HOST_UID links)
   const [guestLiveHostUid, setGuestLiveHostUid] = React.useState<string | null>(null);
@@ -280,10 +278,10 @@ function SocialHomePageInner() {
           }
 
           if (!userDoc.exists()) {
-            // Brand-new email signup still finishing write -> route smoothly into Phone OTP + Gmail link banner
+            // Brand-new email signup still finishing write -> strictly require 6-digit email OTP before account access
             if (user.email && !latestEmailVerified) {
-              setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(true);
+              setNeedsEmailVerification(true);
+              setNeedsPhoneVerification(false);
               setIsNewUser(false);
             } else {
               setNeedsEmailVerification(false);
@@ -301,14 +299,14 @@ function SocialHomePageInner() {
             if (latestEmailVerified && uData.emailVerified === false) {
               setDoc(userDocRef, { emailVerified: true, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
             }
-            // Route newly registered accounts into mandatory 6-digit Phone OTP (+ Gmail link banner)
-            // Never block super-admin (`mow`) or legacy accounts
-            if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
-              setNeedsEmailVerification(false);
-              setNeedsPhoneVerification(true);
-            } else if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false && uData.phoneVerificationRequired !== true) {
+            // Enforce 6-digit Gmail OTP verification FIRST before Phone OTP or full account access.
+            // Never block super-admin (`mow`) or legacy accounts.
+            if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false) {
               setNeedsEmailVerification(true);
               setNeedsPhoneVerification(false);
+            } else if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
+              setNeedsEmailVerification(false);
+              setNeedsPhoneVerification(true);
             } else {
               setNeedsEmailVerification(false);
               setNeedsPhoneVerification(false);
@@ -350,38 +348,6 @@ function SocialHomePageInner() {
   const handleSignOut = async () => {
     await signOut(auth);
   };
-  
-    const handleSendResetEmail = async () => {
-      if(!resetEmail) {
-          toast({ variant: 'destructive', title: 'Email required', description: 'Please enter your email address.'});
-          return;
-      }
-      setIsResetLoading(true);
-      try {
-          await sendPasswordResetEmail(auth, resetEmail); 
-          toast({
-              title: 'Password Reset Email Sent',
-              description: 'Please check your inbox for a link to reset your password.'
-          });
-          setIsResetDialogOpen(false);
-      } catch (error: any) {
-          console.error(error);
-          toast({
-              variant: 'destructive',
-              title: 'Failed to Send',
-              description: 'Could not send reset email. Please check if the email is correct and try again.'
-          });
-      } finally {
-          setIsResetLoading(false);
-      }
-  };
-
-  const resetDialogOnOpenChange = (open: boolean) => {
-    if (!open) {
-        setResetEmail('');
-    }
-    setIsResetDialogOpen(open);
-  };
 
   if (isLoading || isLoadingTranslations) {
     return (
@@ -390,265 +356,243 @@ function SocialHomePageInner() {
         </div>
     );
   }
-  
-  const AppContent = () => {
-      if (user) {
-        if (isCheckingProfile || checkedUid !== user.uid) {
-            return (
-              <div className="flex min-h-screen items-center justify-center bg-background">
-                <Loader2 className="h-10 w-10 animate-spin text-primary" />
-              </div>
-            );
-        }
-        if (needsEmailVerification && user.email) {
-            return (
-              <div className="min-h-screen flex items-center justify-center bg-background p-4">
-                <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
-                  <CardContent className="p-6">
-                    <EmailVerificationPendingScreen
-                      email={user.email}
-                      onVerified={() => {
-                        setNeedsEmailVerification(false);
-                        setNeedsPhoneVerification(false);
-                      }}
-                      onSignOutAndBack={handleSignOut}
-                    />
-                  </CardContent>
-                </Card>
-              </div>
-            );
-        }
-        if (needsPhoneVerification) {
-            return (
-              <div className="min-h-screen flex items-center justify-center bg-background p-4">
-                <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
-                  <CardContent className="p-6 space-y-4">
-                    {user.email && !user.emailVerified && (
-                      <GmailVerificationLinkBanner
-                        email={user.email}
-                        initialLinkSent={true}
-                      />
-                    )}
-                    <PhoneOtpVerificationScreen
-                      onVerified={() => setNeedsPhoneVerification(false)}
-                      onSignOutAndBack={handleSignOut}
-                    />
-                  </CardContent>
-                </Card>
-              </div>
-            );
-        }
-        if (isNewUser) {
-            return <WelcomeDialog user={user} onProfileCreated={() => {
-                setIsNewUser(false);
-                setShowTutorial(true);
-            }} />;
-        }
-        if (showTutorial) {
-            return <QuickStartGuide onFinish={() => setShowTutorial(false)} />;
-        }
-        return (
-            <>
-                <PresenceSystem />
-                <SocialDashboard user={user} onSignOut={handleSignOut} />
-            </>
-        );
-      }
 
-      // If a visitor clicked a ?live=HOST_UID link or tapped "Watch Live as Guest", let them watch immediately!
-      if (guestLiveHostUid) {
-        return (
-          <>
-            <div ref={recaptchaContainerRef}></div>
-            <div className="fixed inset-0 z-50 bg-black flex flex-col">
-              <LiveStreamView
-                hostUid={guestLiveHostUid}
-                userId={guestIdRef.current}
-                userName="Guest Viewer"
-                isHost={false}
-                isGuest={true}
-                onLeave={() => {
-                  setGuestLiveHostUid(null);
-                  if (typeof window !== 'undefined') {
-                    const url = new URL(window.location.href);
-                    url.searchParams.delete('live');
-                    url.searchParams.delete('host');
-                    window.history.replaceState({}, '', url.toString());
+  let mainContent: ReactNode;
+
+  if (user) {
+    if (isCheckingProfile || checkedUid !== user.uid) {
+      mainContent = (
+        <div className="flex min-h-screen items-center justify-center bg-background">
+          <Loader2 className="h-10 w-10 animate-spin text-primary" />
+        </div>
+      );
+    } else if (needsEmailVerification && user.email) {
+      mainContent = (
+        <div className="min-h-screen flex items-center justify-center bg-background p-4">
+          <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
+            <CardContent className="p-6">
+              <EmailVerificationPendingScreen
+                email={user.email}
+                onVerified={async () => {
+                  setNeedsEmailVerification(false);
+                  try {
+                    const snap = await getDoc(doc(db, 'users', user.uid));
+                    const uData = snap.data() || {};
+                    const isSuperAdminAccount =
+                      uData.role === 'super_admin' ||
+                      uData.isAdmin === true ||
+                      String(uData.handle || '').toLowerCase() === 'mow';
+                    const hasVerifiedPhone = Boolean(uData.phoneVerified === true && uData.phoneNumber);
+                    if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
+                      setNeedsPhoneVerification(true);
+                    } else {
+                      setNeedsPhoneVerification(false);
+                    }
+                  } catch {
+                    setNeedsPhoneVerification(false);
                   }
                 }}
-                onRequireAuth={() => {
-                  setAuthView('signUp');
-                  setIsGuestAuthModalOpen(true);
-                }}
+                onSignOutAndBack={handleSignOut}
               />
-            </div>
-
-            <Dialog open={isGuestAuthModalOpen} onOpenChange={setIsGuestAuthModalOpen}>
-              <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle className="flex items-center gap-2 text-xl font-extrabold">
-                    <span>{authView === 'signUp' ? 'Join Lonkind' : t('sign_in_header')}</span>
-                  </DialogTitle>
-                  <DialogDescription>
-                    {authView === 'signUp'
-                      ? 'Create your account to chat live, connect with creators, and send virtual gifts!'
-                      : t('sign_in_desc')}
-                  </DialogDescription>
-                </DialogHeader>
-                {authView === 'signIn' ? (
-                  <SignInForm
-                    onSignIn={handleAuthSuccess}
-                    onForgotPassword={() => {
-                      setIsGuestAuthModalOpen(false);
-                      setIsResetDialogOpen(true);
-                    }}
-                    onShowSignUp={() => setAuthView('signUp')}
-                  />
-                ) : (
-                  <SignUpForm
-                    onSignUp={handleAuthSuccess}
-                    onShowSignIn={() => setAuthView('signIn')}
-                  />
-                )}
-              </DialogContent>
-            </Dialog>
-          </>
-        );
-      }
-      
-      return (
-         <>
-          <div ref={recaptchaContainerRef}></div>
-          <div className="flex flex-col min-h-screen bg-background text-foreground relative overflow-hidden">
-              {/* Subtle Ambient Background Glow */}
-              <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-                  <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[520px] h-[340px] rounded-full bg-indigo-500/10 blur-[120px]" />
-                  <div className="absolute bottom-0 right-1/4 w-[380px] h-[260px] rounded-full bg-sky-500/5 blur-[100px]" />
-              </div>
-
-              {/* Direct Centered Sign In / Sign Up Entry View (Zero Splash Screen or Get Started Barrier) */}
-              <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10 sm:py-12">
-                  <div className="w-full max-w-md space-y-6">
-                      {/* Lonkind Brand Header */}
-                      <div className="flex flex-col items-center text-center space-y-2.5">
-                          <Link href="/" className="inline-flex flex-col items-center gap-2 group">
-                              <Image
-                                  src="/logo.png"
-                                  alt="Lonkind Logo"
-                                  width={56}
-                                  height={56}
-                                  priority
-                                  className="h-14 w-14 rounded-2xl object-cover border border-cyan-400/40 shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
-                              />
-                              <span className="text-2xl font-black tracking-tight text-foreground">
-                                  Lonkind
-                              </span>
-                          </Link>
-                          <p className="text-sm text-muted-foreground">
-                              {authView === 'signIn'
-                                ? 'Sign in to continue to your live & creator community.'
-                                : 'Create your Lonkind account in under a minute.'}
-                          </p>
-                      </div>
-
-                      {/* Centered Auth Card */}
-                      <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
-                          {authView === 'signIn' ? (
-                              <>
-                                  <CardHeader className="pb-3 text-center">
-                                      <CardTitle className="text-xl font-extrabold">Sign In</CardTitle>
-                                      <CardDescription className="text-xs sm:text-sm">
-                                          Enter your email and password to access Lonkind.
-                                      </CardDescription>
-                                  </CardHeader>
-                                  <CardContent>
-                                      <SignInForm 
-                                        onSignIn={handleAuthSuccess} 
-                                        onForgotPassword={() => setIsResetDialogOpen(true)} 
-                                        onShowSignUp={() => router.push('/signup')}
-                                      />
-                                  </CardContent>
-                              </>
-                          ) : (
-                              <>
-                                  <CardHeader className="pb-3 text-center">
-                                      <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
-                                      <CardDescription className="text-xs sm:text-sm">
-                                          Join Lonkind — 18+ global live &amp; creator community.
-                                      </CardDescription>
-                                  </CardHeader>
-                                  <CardContent>
-                                      <SignUpForm 
-                                        onSignUp={handleAuthSuccess} 
-                                        onShowSignIn={() => setAuthView('signIn')} 
-                                      />
-                                  </CardContent>
-                              </>
-                          )}
-                      </Card>
-                  </div>
-              </main>
-
-              {/* Public Legal & SEO Footer (Accessible Without Login) */}
-              <footer className="relative z-10 py-5 border-t border-border/60 bg-background/80 backdrop-blur-sm">
-                  <div className="container max-w-4xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
-                    <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
-                    <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
-                    <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
-                    <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
-                    <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
-                    <span className="hidden sm:inline opacity-50">•</span>
-                    <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
-                  </div>
-              </footer>
-          </div>
-
-          <Dialog open={isResetDialogOpen} onOpenChange={resetDialogOnOpenChange}>
-              <DialogContent>
-                  <DialogHeader>
-                      <DialogTitle>Reset Your Password</DialogTitle>
-                      <DialogDescription>
-                          Enter your email address below. We'll send a link to your inbox to reset your password.
-                      </DialogDescription>
-                  </DialogHeader>
-                  <div className="grid gap-4 py-4">
-                      <div className="grid grid-cols-4 items-center gap-4">
-                          <Label htmlFor="reset-email" className="text-right">
-                              Email
-                          </Label>
-                          <Input 
-                              id="reset-email" 
-                              type="email"
-                              value={resetEmail}
-                              onChange={(e) => setResetEmail(e.target.value)}
-                              placeholder="you@example.com"
-                              className="col-span-3" 
-                          />
-                      </div>
-                  </div>
-                  <DialogFooter>
-                      <DialogClose asChild>
-                          <Button variant="outline">Cancel</Button>
-                      </DialogClose>
-                      <Button onClick={handleSendResetEmail} disabled={isResetLoading}>
-                          {isResetLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                          Send Reset Link
-                      </Button>
-                  </DialogFooter>
-              </DialogContent>
-          </Dialog>
+            </CardContent>
+          </Card>
+        </div>
+      );
+    } else if (needsPhoneVerification) {
+      mainContent = (
+        <div className="min-h-screen flex items-center justify-center bg-background p-4">
+          <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
+            <CardContent className="p-6 space-y-4">
+              <PhoneOtpVerificationScreen
+                onVerified={() => setNeedsPhoneVerification(false)}
+                onSignOutAndBack={handleSignOut}
+              />
+            </CardContent>
+          </Card>
+        </div>
+      );
+    } else if (isNewUser) {
+      mainContent = (
+        <WelcomeDialog
+          user={user}
+          onProfileCreated={() => {
+            setIsNewUser(false);
+            setShowTutorial(true);
+          }}
+        />
+      );
+    } else if (showTutorial) {
+      mainContent = <QuickStartGuide onFinish={() => setShowTutorial(false)} />;
+    } else {
+      mainContent = (
+        <>
+          <PresenceSystem />
+          <SocialDashboard user={user} onSignOut={handleSignOut} />
         </>
       );
+    }
+  } else if (guestLiveHostUid) {
+    // If a visitor clicked a ?live=HOST_UID link or tapped "Watch Live as Guest", let them watch immediately!
+    mainContent = (
+      <>
+        <div ref={recaptchaContainerRef}></div>
+        <div className="fixed inset-0 z-50 bg-black flex flex-col">
+          <LiveStreamView
+            hostUid={guestLiveHostUid}
+            userId={guestIdRef.current}
+            userName="Guest Viewer"
+            isHost={false}
+            isGuest={true}
+            onLeave={() => {
+              setGuestLiveHostUid(null);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('live');
+                url.searchParams.delete('host');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            onRequireAuth={() => {
+              setAuthView('signUp');
+              setIsGuestAuthModalOpen(true);
+            }}
+          />
+        </div>
+
+        <Dialog open={isGuestAuthModalOpen} onOpenChange={setIsGuestAuthModalOpen}>
+          <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-xl font-extrabold">
+                <span>{authView === 'signUp' ? 'Join Lonkind' : t('sign_in_header')}</span>
+              </DialogTitle>
+              <DialogDescription>
+                {authView === 'signUp'
+                  ? 'Create your account to chat live, connect with creators, and send virtual gifts!'
+                  : t('sign_in_desc')}
+              </DialogDescription>
+            </DialogHeader>
+            {authView === 'signIn' ? (
+              <SignInForm
+                onSignIn={handleAuthSuccess}
+                onForgotPassword={() => {
+                  setIsGuestAuthModalOpen(false);
+                  setIsResetDialogOpen(true);
+                }}
+                onShowSignUp={() => setAuthView('signUp')}
+              />
+            ) : (
+              <SignUpForm
+                onSignUp={handleAuthSuccess}
+                onShowSignIn={() => setAuthView('signIn')}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  } else {
+    mainContent = (
+      <>
+        <div ref={recaptchaContainerRef}></div>
+        <div className="flex flex-col min-h-screen bg-background text-foreground relative overflow-hidden">
+          {/* Subtle Ambient Background Glow */}
+          <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+            <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[520px] h-[340px] rounded-full bg-indigo-500/10 blur-[120px]" />
+            <div className="absolute bottom-0 right-1/4 w-[380px] h-[260px] rounded-full bg-sky-500/5 blur-[100px]" />
+          </div>
+
+          {/* Direct Centered Sign In / Sign Up Entry View (Zero Splash Screen or Get Started Barrier) */}
+          <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10 sm:py-12">
+            <div className="w-full max-w-md space-y-6">
+              {/* Lonkind Brand Header */}
+              <div className="flex flex-col items-center text-center space-y-2.5">
+                <Link href="/" className="inline-flex flex-col items-center gap-2 group">
+                  <Image
+                    src="/logo.png"
+                    alt="Lonkind Logo"
+                    width={56}
+                    height={56}
+                    priority
+                    className="h-14 w-14 rounded-2xl object-cover border border-cyan-400/40 shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
+                  />
+                  <span className="text-2xl font-black tracking-tight text-foreground">
+                    Lonkind
+                  </span>
+                </Link>
+                <p className="text-sm text-muted-foreground">
+                  {authView === 'signIn'
+                    ? 'Sign in to continue to your live & creator community.'
+                    : 'Create your Lonkind account in under a minute.'}
+                </p>
+              </div>
+
+              {/* Centered Auth Card */}
+              <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
+                {authView === 'signIn' ? (
+                  <>
+                    <CardHeader className="pb-3 text-center">
+                      <CardTitle className="text-xl font-extrabold">Sign In</CardTitle>
+                      <CardDescription className="text-xs sm:text-sm">
+                        Enter your email and password to access Lonkind.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <SignInForm
+                        onSignIn={handleAuthSuccess}
+                        onForgotPassword={() => setIsResetDialogOpen(true)}
+                        onShowSignUp={() => router.push('/signup')}
+                      />
+                    </CardContent>
+                  </>
+                ) : (
+                  <>
+                    <CardHeader className="pb-3 text-center">
+                      <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
+                      <CardDescription className="text-xs sm:text-sm">
+                        Join Lonkind — 18+ global live &amp; creator community.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <SignUpForm
+                        onSignUp={handleAuthSuccess}
+                        onShowSignIn={() => setAuthView('signIn')}
+                      />
+                    </CardContent>
+                  </>
+                )}
+              </Card>
+            </div>
+          </main>
+
+          {/* Public Legal & SEO Footer (Accessible Without Login) */}
+          <footer className="relative z-10 py-5 border-t border-border/60 bg-background/80 backdrop-blur-sm">
+            <div className="container max-w-4xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
+              <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
+            </div>
+          </footer>
+        </div>
+      </>
+    );
   }
 
   return (
     <>
-        {!isOnline && <OfflineIndicator />}
-        <AppContent />
+      {!isOnline && <OfflineIndicator />}
+      {mainContent}
+      <ForgotPasswordOtpDialog
+        open={isResetDialogOpen}
+        onOpenChange={setIsResetDialogOpen}
+      />
     </>
   );
 }
