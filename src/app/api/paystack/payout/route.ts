@@ -6,6 +6,7 @@ import { commitDoubleEntryJournalInTx, DoubleEntryLeg } from '@/lib/ledger';
 import { assertEmailVerifiedForAction } from '@/lib/email-verification-gate';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
+import { resolveProEntitlements } from '@/lib/pro-membership';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -165,19 +166,13 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const grossAmount = Number((requiredDiamonds * rate).toFixed(2));
-    const platformFee = Number((grossAmount * 0.25).toFixed(2));
-    const amountPaid = Number((grossAmount * 0.75).toFixed(2));
-    const equivalentUsd = Number((requiredDiamonds * DIAMOND_PAYOUT_RATE['USD'] * 0.75).toFixed(2));
-    const equivalentNaira = cleanCurrency === 'NGN' ? amountPaid : Number((requiredDiamonds * 15 * 0.75).toFixed(2));
-
     if (requiredDiamonds < MINIMUM_PAYOUT_DIAMONDS) {
       return NextResponse.json({
         error: `Minimum withdrawal is ${MINIMUM_PAYOUT_DIAMONDS.toLocaleString()} diamonds.`,
       }, { status: 400 });
     }
 
-    // ── Fetch user doc & Firebase Auth record for accurate creation time ──
+    // ── Fetch user doc & Firebase Auth record for accurate creation time & Pro fee tier ──
     const [userDoc, authUserRecord] = await Promise.all([
       db.collection('users').doc(userId).get(),
       adminAuth.getUser(userId).catch(() => null),
@@ -187,6 +182,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
     const userData = userDoc.data()!;
+
+    const proEntitlements = resolveProEntitlements(userData);
+    const feeRate = proEntitlements.payoutFeeRate; // 0.20 for Pro, 0.25 for Standard
+    const keepRate = proEntitlements.creatorKeepRate; // 0.80 for Pro, 0.75 for Standard
+    const grossAmount = Number((requiredDiamonds * rate).toFixed(2));
+    const platformFee = Number((grossAmount * feeRate).toFixed(2));
+    const amountPaid = Number((grossAmount * keepRate).toFixed(2));
+    const equivalentUsd = Number((requiredDiamonds * DIAMOND_PAYOUT_RATE['USD'] * keepRate).toFixed(2));
+    const equivalentNaira = cleanCurrency === 'NGN' ? amountPaid : Number((requiredDiamonds * 15 * keepRate).toFixed(2));
 
     let accountCreatedMs = 0;
     if (userData.createdAt?.toDate) {

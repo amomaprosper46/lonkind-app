@@ -4,6 +4,8 @@ import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
   AD_CURRENCY_RATES_FROM_NGN,
   getPromoPackagePrice,
+  hasPromotableMediaUrl,
+  isLiveAdTarget,
   isSafeAdDestinationUrl,
   PROMO_PACKAGES,
   sanitizeAdInterestCategories,
@@ -104,24 +106,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const targetType = body.targetType === 'live' ? 'live' : 'post';
+    if (isLiveAdTarget(body.targetType, body.destinationUrl)) {
+      return NextResponse.json(
+        { error: 'Promotions are only available for photo and video posts/ads, not live streams.' },
+        { status: 400 }
+      );
+    }
+
+    const targetType = 'post' as const;
     const title = sanitizePlainText(body.title, 120);
     const description = sanitizePlainText(body.description, 280);
     const mediaUrl = String(body.mediaUrl || '').trim();
     const thumbnailUrl = String(body.thumbnailUrl || mediaUrl).trim();
     const mediaType = body.mediaType === 'video' ? 'video' : 'image';
+    if (!hasPromotableMediaUrl(mediaUrl)) {
+      return NextResponse.json(
+        { error: 'A photo or video is required to promote a post or ad.' },
+        { status: 400 }
+      );
+    }
+    const rawCta = sanitizePlainText(body.ctaLabel, 30);
     const ctaLabel =
-      sanitizePlainText(body.ctaLabel, 30) ||
-      (targetType === 'live' ? 'Join Live' : 'View Post');
+      rawCta && rawCta.toLowerCase() !== 'join live'
+        ? rawCta
+        : mediaType === 'video'
+        ? 'Watch Now'
+        : 'View Post';
     const interestCategories = sanitizeAdInterestCategories(body.interestCategories);
-    const targetPostId = targetType === 'post' ? String(body.targetPostId || '').trim() || null : null;
-    const targetHostUid = targetType === 'live' ? uid : null;
-    const destinationUrl =
-      targetType === 'live'
-        ? `/live/live_${uid}`
-        : targetPostId
-        ? `/?post=${encodeURIComponent(targetPostId)}`
-        : '/';
+    const targetPostId = String(body.targetPostId || '').trim() || null;
+    const targetHostUid = null;
+    const destinationUrl = targetPostId
+      ? `/?post=${encodeURIComponent(targetPostId)}`
+      : '/';
 
     if (!title || title.length < 2) {
       return NextResponse.json({ error: 'Please provide a short promotion headline.' }, { status: 400 });
@@ -205,7 +221,7 @@ export async function POST(req: NextRequest) {
       targetType,
       targetPostId,
       targetHostUid,
-      placement: targetType === 'live' ? 'all' : 'feed',
+      placement: 'feed',
       packageId: pkg.id,
       budgetTier: pkg.name,
       coinsSpent: 0,

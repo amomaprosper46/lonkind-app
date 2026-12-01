@@ -164,7 +164,7 @@ export default function TermsPage() {
               interested users (including via optional topic categories such as Music, Gaming,
               Comedy, Lifestyle, Tech, Business, and Education) for genuine{' '}
               <strong className="text-foreground">
-                Views, Likes, Live Stream Visitors, and External Link Clicks
+                Photo &amp; Video Views, Likes, and External Link Clicks
               </strong>
               —{' '}
               <strong className="text-foreground">

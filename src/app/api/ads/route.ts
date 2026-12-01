@@ -3,6 +3,8 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { verifySuperAdminRequest } from '@/lib/admin-auth';
 import {
+  hasPromotableMediaUrl,
+  isLiveAdTarget,
   isSafeAdDestinationUrl,
   OFFICIAL_BRAND_PROFILE,
   OFFICIAL_BRAND_UID,
@@ -249,8 +251,10 @@ export async function GET(req: NextRequest) {
       .filter((c) => {
         if (c.expiresAt && new Date(c.expiresAt).getTime() <= nowMs) return false;
         if (c.targetImpressions > 0 && c.impressions >= c.targetImpressions) return false;
-        if (placement === 'feed' && c.placement === 'live') return false;
-        if (placement === 'live' && c.placement === 'feed') return false;
+        // Photo & video ads only — exclude legacy live stream promotions
+        if (isLiveAdTarget(c.targetType, c.destinationUrl) || c.placement === 'live') return false;
+        if (!hasPromotableMediaUrl(c.mediaUrl)) return false;
+        if (placement === 'live') return false;
         return true;
       })
       .sort((a, b) => {
@@ -294,8 +298,19 @@ export async function POST(req: NextRequest) {
       const mediaType = body.mediaType === 'video' ? 'video' : 'image';
       const ctaLabel = String(body.ctaLabel || 'Learn More').trim().slice(0, 30);
       const destinationUrl = String(body.destinationUrl || 'https://lonkind.com').trim();
-      const placement =
-        body.placement === 'feed' || body.placement === 'live' ? body.placement : 'all';
+      if (isLiveAdTarget(body.targetType, destinationUrl) || body.placement === 'live') {
+        return NextResponse.json(
+          { error: 'Ads are only supported for photo and video campaigns, not live streams.' },
+          { status: 400 }
+        );
+      }
+      if (!hasPromotableMediaUrl(mediaUrl)) {
+        return NextResponse.json(
+          { error: 'Please provide a valid photo or video URL for this ad campaign.' },
+          { status: 400 }
+        );
+      }
+      const placement = 'feed' as const;
       const durationHours = Math.max(1, Math.min(24 * 90, Number(body.durationHours || 168)));
       const targetImpressions = Math.max(100, Math.min(10_000_000, Number(body.targetImpressions || 25000)));
       const budgetTier = String(body.budgetTier || 'Official Brand').trim().slice(0, 40);
@@ -337,7 +352,7 @@ export async function POST(req: NextRequest) {
         mediaType,
         ctaLabel,
         destinationUrl,
-        targetType: destinationUrl.startsWith('/live') ? 'live' : 'external',
+        targetType: 'external',
         placement,
         packageId: 'brand_campaign',
         budgetTier,

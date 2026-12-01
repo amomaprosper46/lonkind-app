@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
 import { guardGeminiAiEndpoint } from '@/lib/app-check-server';
+import { consumeDailyLonkiAiQuota } from '@/lib/ai-quota-server';
 
 const InputSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty.'),
@@ -181,6 +182,29 @@ Examples:
 export async function POST(req: NextRequest) {
   const aiGuard = await guardGeminiAiEndpoint(req, 'assistant', 20, 10 * 60 * 1000);
   if (!aiGuard.ok) return aiGuard.response;
+
+  let quotaMeta: { used: number; limit: number; remaining: number; isPro: boolean } | null = null;
+  if (aiGuard.actorKey.startsWith('uid:')) {
+    const uid = aiGuard.actorKey.slice(4);
+    const quota = await consumeDailyLonkiAiQuota(uid, 'assistant');
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error: quota.error,
+          code: 'AI_DAILY_QUOTA_EXCEEDED',
+          quota: { used: quota.used, limit: quota.limit, remaining: 0, isPro: quota.isPro },
+          upgradeUrl: '/settings/pro',
+        },
+        { status: 429 }
+      );
+    }
+    quotaMeta = {
+      used: quota.used,
+      limit: quota.limit,
+      remaining: quota.remaining,
+      isPro: quota.isPro,
+    };
+  }
   try {
     const body = await req.json();
     const parsed = InputSchema.safeParse(body);
@@ -216,7 +240,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ 
       answer: response.text,
-      history: updatedHistory 
+      history: updatedHistory,
+      quota: quotaMeta,
     });
 
   } catch (error: any) {

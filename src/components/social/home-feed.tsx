@@ -614,8 +614,9 @@ export default function HomeFeed({
                 ) : activeDisplayPosts.length > 0 ? (() => {
                     const viewerAge = typeof (currentUser as any)?.age === 'number' ? (currentUser as any).age : null;
                     const eligibleAds = filterEligibleAdsForViewer(activeAds, viewerAge);
-                    const liveBannerAd = eligibleAds.find((a) => a.placement === 'live' || a.placement === 'all') || null;
-                    const feedAds = eligibleAds.filter((a) => a.placement === 'feed' || a.placement === 'all');
+                    const feedAds = eligibleAds.filter(
+                        (a) => a.placement !== 'live' && a.targetType !== 'live' && Boolean(a.mediaUrl)
+                    );
                     const mergedFeedPosts =
                         feedType === 'foryou' && !cleanTag && extraForYouPosts.length > 0
                             ? [
@@ -628,14 +629,6 @@ export default function HomeFeed({
 
                     return (
                     <div className="flex flex-col space-y-6">
-                        {liveBannerAd && (
-                            <SponsoredAdCard
-                                campaign={liveBannerAd}
-                                viewerUid={currentUser?.uid}
-                                variant="live_banner"
-                                onHidden={(id) => setActiveAds((prev) => prev.filter((a) => a.id !== id))}
-                            />
-                        )}
                         {mergedFeedPosts.map((post, idx) => {
                             // Max 1 sponsored card every 8 organic posts (never back-to-back)
                             const shouldInjectAd = feedAds.length > 0 && (idx + 1) % 8 === 0;

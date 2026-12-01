@@ -47,12 +47,12 @@ import { SponsoredAdCard } from './sponsored-ad-card';
 import { cn } from '@/lib/utils';
 
 export interface PromoteTarget {
-  targetType: 'post' | 'live';
+  targetType: 'post';
   targetPostId?: string;
   title: string;
   description: string;
-  mediaUrl?: string;
-  mediaType?: 'image' | 'video';
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
   publisherUid: string;
   publisherName: string;
   publisherHandle: string;
@@ -78,7 +78,7 @@ export function PromoteDialog({
   const [currency, setCurrency] = useState<string>('USD');
   const [headline, setHeadline] = useState(target?.title || '');
   const [ctaLabel, setCtaLabel] = useState(
-    target?.targetType === 'live' ? 'Join Live' : 'View Post'
+    target?.mediaType === 'video' ? 'Watch Now' : 'View Post'
   );
   const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
   const [isLaunching, setIsLaunching] = useState(false);
@@ -97,8 +97,11 @@ export function PromoteDialog({
 
   React.useEffect(() => {
     if (open && target) {
-      setHeadline(target.title || (target.targetType === 'live' ? 'Join my Live Broadcast!' : 'Check out my post'));
-      setCtaLabel(target.targetType === 'live' ? 'Join Live' : 'View Post');
+      setHeadline(
+        target.title ||
+          (target.mediaType === 'video' ? 'Watch my video on Lonkind' : 'Check out my photo post')
+      );
+      setCtaLabel(target.mediaType === 'video' ? 'Watch Now' : 'View Post');
       setInterestCategories([]);
       setInsufficientError(null);
     }
@@ -129,11 +132,11 @@ export function PromoteDialog({
     thumbnailUrl: target.mediaUrl || '',
     mediaType: target.mediaType || 'image',
     ctaLabel,
-    destinationUrl: target.targetType === 'live' ? `/live/live_${target.publisherUid}` : '/',
-    targetType: target.targetType,
+    destinationUrl: target.targetPostId ? `/?post=${encodeURIComponent(target.targetPostId)}` : '/',
+    targetType: 'post',
     targetPostId: target.targetPostId || null,
-    targetHostUid: target.targetType === 'live' ? target.publisherUid : null,
-    placement: target.targetType === 'live' ? 'all' : 'feed',
+    targetHostUid: null,
+    placement: 'feed',
     packageId: selectedPkg.id,
     budgetTier: selectedPkg.name,
     coinsSpent: selectedPkg.coins,
@@ -260,12 +263,12 @@ export function PromoteDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg font-extrabold">
             <Megaphone className="h-5 w-5 text-amber-500" />
-            Promote {target.targetType === 'live' ? 'Live Stream' : 'Post'}
+            Promote {target.mediaType === 'video' ? 'Video' : 'Photo'} Post
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            Promotions boost reach to real, interested Lonkind users for genuine{' '}
+            Promotions boost photo &amp; video posts to real, interested Lonkind users for genuine{' '}
             <strong className="text-foreground">
-              Views, Likes, Live Stream Visitors, and External Link Clicks
+              Views, Likes, and Link Clicks
             </strong>{' '}
             — never guaranteed or paid followers. Pay with Coins or direct Flutterwave checkout.
           </DialogDescription>
@@ -415,7 +418,7 @@ export function PromoteDialog({
                 value={ctaLabel}
                 onChange={(e) => setCtaLabel(e.target.value)}
                 maxLength={30}
-                placeholder="Join Live / View Post"
+                placeholder="Watch Now / View Post"
                 className="h-9 text-xs"
               />
             </div>

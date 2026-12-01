@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
+  hasPromotableMediaUrl,
+  isLiveAdTarget,
   isSafeAdDestinationUrl,
   PROMO_PACKAGES,
   sanitizeAdInterestCategories,
@@ -79,25 +81,39 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Please select a valid promotion package.' }, { status: 400 });
     }
 
-    const targetType = body.targetType === 'live' ? 'live' : 'post';
+    if (isLiveAdTarget(body.targetType, body.destinationUrl)) {
+      return NextResponse.json(
+        { error: 'Promotions are only available for photo and video posts/ads, not live streams.' },
+        { status: 400 }
+      );
+    }
+
+    const targetType = 'post' as const;
     const title = sanitizePlainText(body.title, 120);
     const description = sanitizePlainText(body.description, 280);
     const mediaUrl = String(body.mediaUrl || '').trim();
     const thumbnailUrl = String(body.thumbnailUrl || mediaUrl).trim();
     const mediaType = body.mediaType === 'video' ? 'video' : 'image';
+    if (!hasPromotableMediaUrl(mediaUrl)) {
+      return NextResponse.json(
+        { error: 'A photo or video is required to promote a post or ad.' },
+        { status: 400 }
+      );
+    }
+    const rawCta = sanitizePlainText(body.ctaLabel, 30);
     const ctaLabel =
-      sanitizePlainText(body.ctaLabel, 30) ||
-      (targetType === 'live' ? 'Join Live' : 'View Post');
+      rawCta && rawCta.toLowerCase() !== 'join live'
+        ? rawCta
+        : mediaType === 'video'
+        ? 'Watch Now'
+        : 'View Post';
     const interestCategories = sanitizeAdInterestCategories(body.interestCategories);
-    const targetPostId = targetType === 'post' ? String(body.targetPostId || '').trim() || null : null;
-    const targetHostUid = targetType === 'live' ? uid : null;
+    const targetPostId = String(body.targetPostId || '').trim() || null;
+    const targetHostUid = null;
 
-    const destinationUrl =
-      targetType === 'live'
-        ? `/live/live_${uid}`
-        : targetPostId
-        ? `/?post=${encodeURIComponent(targetPostId)}`
-        : '/';
+    const destinationUrl = targetPostId
+      ? `/?post=${encodeURIComponent(targetPostId)}`
+      : '/';
 
     if (!title || title.length < 2) {
       return NextResponse.json({ error: 'Please provide a short promotion headline.' }, { status: 400 });
@@ -173,7 +189,7 @@ export async function POST(req: NextRequest) {
         targetType,
         targetPostId,
         targetHostUid,
-        placement: targetType === 'live' ? 'all' : 'feed',
+        placement: 'feed',
         packageId: pkg.id,
         budgetTier: pkg.name,
         coinsSpent: pkg.coins,
@@ -212,7 +228,7 @@ export async function POST(req: NextRequest) {
         targetPostId,
         withdrawable: false,
         countsTowardCreatorPayout: false,
-        description: `Promoted ${targetType === 'live' ? 'Live Stream' : 'Post'} (${pkg.name} — ${pkg.coins} Coins)`,
+        description: `Promoted ${mediaType === 'video' ? 'Video' : 'Photo'} Post (${pkg.name} — ${pkg.coins} Coins)`,
         time: FieldValue.serverTimestamp(),
         createdAt: FieldValue.serverTimestamp(),
       });

@@ -29,7 +29,10 @@ export type LedgerJournalType =
   | 'AD_REFUND'
   | 'PAYOUT_ESCROW_HOLD'
   | 'PAYOUT_SETTLED'
-  | 'PAYOUT_REFUND';
+  | 'PAYOUT_REFUND'
+  | 'PRO_SUBSCRIPTION'
+  | 'CREATOR_SUBSCRIPTION'
+  | 'MARKETPLACE_PURCHASE';
 
 export interface DoubleEntryLeg {
   accountId: string;

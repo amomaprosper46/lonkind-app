@@ -28,7 +28,7 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 24,
     durationLabel: '24 Hours',
     targetImpressions: 1000,
-    tagline: 'Interest-based reach for genuine views, likes & link clicks',
+    tagline: 'Interest-based photo & video reach for genuine views, likes & clicks',
   },
   growth: {
     id: 'growth',
@@ -39,7 +39,7 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 72,
     durationLabel: '3 Days',
     targetImpressions: 4000,
-    tagline: 'Balanced reach for genuine views, likes, live visitors & link clicks',
+    tagline: 'Balanced Feed discovery for photo & video posts — genuine views & clicks',
     badge: 'Most Popular',
   },
   spotlight: {
@@ -51,7 +51,7 @@ export const PROMO_PACKAGES: Record<PromoPackageId, PromoPackage> = {
     durationHours: 168,
     durationLabel: '7 Days',
     targetImpressions: 12000,
-    tagline: 'Maximum interest-based discovery across Feed & Live — never paid followers',
+    tagline: 'Maximum Feed discovery for photo & video ads — never paid followers',
     badge: 'Best Value',
   },
 };
@@ -114,13 +114,30 @@ export const PROMO_PACKAGE_LIST: PromoPackage[] = [
 export const AD_CTA_OPTIONS = [
   'Learn More',
   'Visit Site',
-  'Join Live',
   'Watch Now',
   'View Post',
   'Shop Now',
 ] as const;
 
 export type AdCtaLabel = (typeof AD_CTA_OPTIONS)[number];
+
+/**
+ * Lonkind Ads & Promotions are strictly for photo and video ads/posts (never live streams).
+ */
+export function isLiveAdTarget(targetType: unknown, destinationUrl?: string): boolean {
+  if (String(targetType || '').trim().toLowerCase() === 'live') return true;
+  if (typeof destinationUrl === 'string' && destinationUrl.trim().toLowerCase().startsWith('/live')) {
+    return true;
+  }
+  return false;
+}
+
+export function hasPromotableMediaUrl(mediaUrl: unknown): boolean {
+  if (typeof mediaUrl !== 'string') return false;
+  const trimmed = mediaUrl.trim();
+  if (!trimmed) return false;
+  return trimmed.startsWith('https://') || trimmed.startsWith('/');
+}
 
 export type AdCampaignStatus =
   | 'active'

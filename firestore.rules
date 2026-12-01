@@ -52,6 +52,7 @@ service cloud.firestore {
         'balance', 'balanceUSD', 'balanceNaira',
         'earningsNaira', 'heldEarningsNaira', 'lifetimeTipsReceived', 'lifetimeTipsGiven',
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
+        'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
         'isAdmin', 'isVerified', 'isOfficialBrand', 'kycVerified', 'payoutTier', 'isTopCreator', 'role',
         'isProfessional', 'fraudFlagged', 'velocityFlagged', 'createdAt'
       ];
@@ -63,6 +64,7 @@ service cloud.firestore {
         'balance', 'balanceUSD', 'balanceNaira', 'earningsNaira',
         'heldEarningsNaira', 'lifetimeTipsReceived', 'lifetimeTipsGiven',
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
+        'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
         'isAdmin', 'isVerified', 'isOfficialBrand', 'kycVerified', 'payoutTier', 'isTopCreator',
         'isProfessional', 'fraudFlagged', 'velocityFlagged'
       ]) &&
@@ -764,9 +766,53 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Server-only Lonkind AI hourly quota counters (Cloud Function Admin SDK only)
+    // Server-only Lonkind AI hourly & daily quota counters (Admin SDK only)
     match /ai_rate_limits/{uid} {
       allow read, write: if false;
+    }
+
+    match /ai_daily_quotas/{quotaDocId} {
+      allow read, write: if false;
+    }
+
+    // Pillar 1: Lonkind Pro Membership orders & revenue ledger (Server API writes only)
+    match /pro_subscriptions/{orderId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /pro_revenue_ledger/{entryId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // Pillar 3: Creator VIP Club Tiers & Subscriptions (Server API writes only)
+    match /creator_vip_tiers/{creatorUid} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /creator_subscriptions/{subId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && (
+        resource.data.subscriberUid == request.auth.uid ||
+        resource.data.creatorUid == request.auth.uid
+      ));
+      allow write: if false;
+    }
+
+    // Pillar 4: Creator Digital Marketplace Listings & Fulfilled Orders (Server API writes only)
+    // Note: Public reads of listings go through `/api/marketplace` so private `deliveryUrl` is never leaked!
+    match /marketplace_listings/{listingId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.creatorUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /marketplace_orders/{orderId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && (
+        resource.data.buyerUid == request.auth.uid ||
+        resource.data.creatorUid == request.auth.uid
+      ));
+      allow write: if false;
     }
 
     // Lonki AI persistent memory sessions (`lonkiChatWithMemoryFlow`)

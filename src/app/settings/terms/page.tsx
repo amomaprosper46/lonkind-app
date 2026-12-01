@@ -77,8 +77,8 @@ export default function SettingsTermsOfServicePage() {
             <p>
               <strong className="text-foreground">Anti-Manipulation &amp; Third-Party Prohibition:</strong>{' '}
               Lonkind Technologies never sells followers or artificial engagement. Official Lonkind
-              Promotions only boost interest-based reach for genuine Views, Likes, Live Stream
-              Visitors, and External Link Clicks. Accounts caught buying followers from third-party
+              Promotions only boost photo &amp; video posts/ads for genuine Views, Likes, and External
+              Link Clicks. Accounts caught buying followers from third-party
               sites or using unauthorized automation face automatic throttling and{' '}
               <strong className="text-foreground">permanent account suspension</strong>.
             </p>

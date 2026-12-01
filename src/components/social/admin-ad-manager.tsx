@@ -71,7 +71,7 @@ export function AdminAdManager() {
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [ctaLabel, setCtaLabel] = useState<string>('Learn More');
   const [destinationUrl, setDestinationUrl] = useState('https://lonkind.com/about');
-  const [placement, setPlacement] = useState<'all' | 'feed' | 'live'>('all');
+  const [placement, setPlacement] = useState<'feed'>('feed');
   const [targetAudience, setTargetAudience] = useState<'18+' | '21+'>('18+');
   const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
   const [durationHours, setDurationHours] = useState('168');
@@ -118,7 +118,7 @@ export function AdminAdManager() {
     setMediaType('image');
     setCtaLabel('Learn More');
     setDestinationUrl('https://lonkind.com/about');
-    setPlacement('all');
+    setPlacement('feed');
     setTargetAudience('18+');
     setInterestCategories([]);
     setDurationHours('168');
@@ -385,7 +385,7 @@ export function AdminAdManager() {
     setMediaType(camp.mediaType);
     setCtaLabel(camp.ctaLabel);
     setDestinationUrl(camp.destinationUrl);
-    setPlacement(camp.placement);
+    setPlacement('feed');
     setTargetAudience(camp.targetAudience === '21+' ? '21+' : '18+');
     setDurationHours(String(camp.durationHours));
     setTargetImpressions(String(camp.targetImpressions));
@@ -802,14 +802,12 @@ export function AdminAdManager() {
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Placement</Label>
-                  <Select value={placement} onValueChange={(v) => setPlacement(v as any)}>
+                  <Select value={placement} onValueChange={() => setPlacement('feed')}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">Feed &amp; Live</SelectItem>
-                      <SelectItem value="feed">Main Feed</SelectItem>
-                      <SelectItem value="live">Live Discovery</SelectItem>
+                      <SelectItem value="feed">Main Feed (Photo &amp; Video Ads)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -890,13 +888,12 @@ export function AdminAdManager() {
           </CardContent>
         </Card>
 
-        {/* Live Ad Preview */}
+        {/* Feed Photo/Video Ad Preview */}
         <div className="space-y-3">
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Live Sponsored Preview (@lonkind — Instant Active Publish)
+            Feed Sponsored Preview (@lonkind — Photo &amp; Video Ads Only)
           </p>
           <SponsoredAdCard campaign={livePreview} variant="feed" isPreview />
-          <SponsoredAdCard campaign={livePreview} variant="live_banner" isPreview />
         </div>
       </div>
         </TabsContent>
@@ -912,7 +909,7 @@ export function AdminAdManager() {
               All Sponsored &amp; Promoted Campaigns
             </CardTitle>
             <CardDescription className="text-xs">
-              Manage official @lonkind brand ads and creator-promoted posts/lives in real time.
+              Manage official @lonkind brand ads and creator-promoted photo &amp; video posts in real time.
             </CardDescription>
           </div>
           <Button variant="outline" size="sm" onClick={fetchCampaigns} disabled={isLoading}>

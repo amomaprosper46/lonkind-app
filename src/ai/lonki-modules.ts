@@ -63,7 +63,7 @@ export const LONKIND_HOST_MODULES: LonkiPromptModule[] = [
     id: 'lonkind_ads_and_promotions',
     title: 'Sponsored Ads, Interest-Based Reach & Zero Follower-Selling',
     content:
-      '- Official Promote feature uses optional Interest/Category tags (Music, Gaming, Comedy, Lifestyle, Tech, Business, Education) for genuine Views, Likes, Live Stream Visitors, and External Link Clicks — NEVER guaranteed or paid followers.\n' +
+      '- Official Promote feature is strictly for photo and video posts/ads (not live streams) and uses optional Interest/Category tags (Music, Gaming, Comedy, Lifestyle, Tech, Business, Education) for genuine Views, Likes, and External Link Clicks — NEVER guaranteed or paid followers.\n' +
       '- Lonkind Technologies NEVER sells followers, likes, or artificial engagement and strictly prohibits third-party follower-selling sites, SMM panels, bots, or unauthorized automation.\n' +
       '- Unspent ad budgets, mid-campaign policy removals, and chargeback rules follow the Virtual Coins, Gifts, Ads & Refund Policy (/refund-policy).',
   },

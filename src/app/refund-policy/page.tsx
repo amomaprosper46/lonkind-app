@@ -200,7 +200,7 @@ export default function RefundPolicyPage() {
               <p>
                 Official Lonkind promotions boost genuine interest-based reach for{' '}
                 <strong className="text-foreground">
-                  Views, Likes, Live Stream Visitors, and External Link Clicks
+                  Photo &amp; Video Views, Likes, and External Link Clicks
                 </strong>{' '}
                 — never guaranteed or paid followers. All user-submitted promotions are reviewed
                 before publication:

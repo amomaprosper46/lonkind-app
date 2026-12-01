@@ -1669,6 +1669,24 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onPreload={() => preloadViewChunk('profile')} onClick={() => changeView('profile')} />
 
                     <div className="pt-3 mt-3 border-t border-border/50 space-y-1.5">
+                        <Link href="/settings/pro" className="block">
+                            <Button
+                                variant="ghost"
+                                className="w-full justify-start gap-3.5 h-10 px-3 rounded-xl font-semibold text-sm text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 border border-indigo-500/25 transition-all group"
+                            >
+                                <BadgeCheck className="h-4 w-4 text-indigo-400 shrink-0" />
+                                <span className="truncate">Lonkind Pro</span>
+                            </Button>
+                        </Link>
+                        <Link href="/marketplace" className="block">
+                            <Button
+                                variant="ghost"
+                                className="w-full justify-start gap-3.5 h-10 px-3 rounded-xl font-semibold text-sm text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/25 transition-all group"
+                            >
+                                <DollarSign className="h-4 w-4 text-emerald-500 shrink-0" />
+                                <span className="truncate">Marketplace &amp; VIP</span>
+                            </Button>
+                        </Link>
                         <Link href="/settings/promotions" className="block">
                             <Button
                                 variant="ghost"

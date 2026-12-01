@@ -3,6 +3,7 @@ import { ai } from '@/ai/genkit';
 import { googleAI } from '@genkit-ai/google-genai';
 import { z } from 'zod';
 import { guardGeminiAiEndpoint } from '@/lib/app-check-server';
+import { consumeDailyLonkiAiQuota } from '@/lib/ai-quota-server';
 import { buildLonkiSystemPrompt, LONKIND_HOST_MODULES } from '@/ai/lonki-modules';
 
 const PersonalAiInputSchema = z.object({
@@ -37,6 +38,29 @@ const LONKI_SYSTEM_PROMPT = buildLonkiSystemPrompt(LONKIND_HOST_MODULES);
 export async function POST(req: NextRequest) {
   const aiGuard = await guardGeminiAiEndpoint(req, 'personal_ai', 20, 10 * 60 * 1000);
   if (!aiGuard.ok) return aiGuard.response;
+
+  let quotaMeta: { used: number; limit: number; remaining: number; isPro: boolean } | null = null;
+  if (aiGuard.actorKey.startsWith('uid:')) {
+    const uid = aiGuard.actorKey.slice(4);
+    const quota = await consumeDailyLonkiAiQuota(uid, 'personal_ai');
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error: quota.error,
+          code: 'AI_DAILY_QUOTA_EXCEEDED',
+          quota: { used: quota.used, limit: quota.limit, remaining: 0, isPro: quota.isPro },
+          upgradeUrl: '/settings/pro',
+        },
+        { status: 429 }
+      );
+    }
+    quotaMeta = {
+      used: quota.used,
+      limit: quota.limit,
+      remaining: quota.remaining,
+      isPro: quota.isPro,
+    };
+  }
 
   try {
     const body = await req.json();
@@ -119,6 +143,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       answer,
       history: updatedHistory,
+      quota: quotaMeta,
     });
   } catch (error: any) {
     console.error('AI route failure:', error);

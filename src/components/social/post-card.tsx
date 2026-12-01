@@ -862,9 +862,9 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     ) : isOwnerPost && (post as any)?.promotionStatus === 'active' ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-500">
                             <Megaphone className="h-3 w-3 shrink-0" />
-                            <span>Promoted • Live</span>
+                            <span>Promoted • Active</span>
                         </span>
-                    ) : isOwnerPost ? (
+                    ) : isOwnerPost && Boolean(post.imageUrl || post.videoUrl) ? (
                         <Button
                             variant="outline"
                             size="sm"
@@ -872,7 +872,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             onClick={() => setIsPromoteOpen(true)}
                         >
                             <Megaphone className="h-3.5 w-3.5" />
-                            <span>Promote</span>
+                            <span>Boost {post.videoUrl ? 'Video' : 'Photo'}</span>
                         </Button>
                     ) : null}
 
@@ -883,14 +883,14 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                 </div>
             </CardFooter>
 
-            {isOwnerPost && currentUser && (
+            {isOwnerPost && currentUser && Boolean(post.imageUrl || post.videoUrl) && (
                 <PromoteDialog
                     open={isPromoteOpen}
                     onOpenChange={setIsPromoteOpen}
                     target={{
                         targetType: 'post',
                         targetPostId: post.id,
-                        title: (post.content || `Post by ${currentUser.name}`).slice(0, 100),
+                        title: (post.content || `${post.videoUrl ? 'Video' : 'Photo'} by ${currentUser.name}`).slice(0, 100),
                         description: (post.content || '').slice(0, 240),
                         mediaUrl: post.imageUrl || post.videoUrl || '',
                         mediaType: post.videoUrl ? 'video' : 'image',
