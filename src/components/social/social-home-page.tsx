@@ -2,7 +2,11 @@
 import React, { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { SignUpForm, EmailVerificationPendingScreen } from '@/components/social/sign-up-form';
+import {
+  SignUpForm,
+  EmailVerificationPendingScreen,
+  GmailVerificationLinkBanner,
+} from '@/components/social/sign-up-form';
 import { PhoneOtpVerificationScreen } from '@/components/social/phone-otp-verification-screen';
 import { SignInForm } from '@/components/social/sign-in-form';
 import { Loader2, WifiOff, AlertTriangle } from 'lucide-react';
@@ -13,6 +17,7 @@ import { doc, getDoc, setDoc, collection, query, where, getDocs, onSnapshot } fr
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import PresenceSystem from './presence-system';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from '@/components/ui/dialog';
 
@@ -179,6 +184,7 @@ const WelcomeDialog = ({ user, onProfileCreated }: { user: User, onProfileCreate
 
 
 function SocialHomePageInner() {
+  const router = useRouter();
   const [user, isLoading, error] = useAuthState(auth as any);
   const [authView, setAuthView] = React.useState<'signIn' | 'signUp'>('signIn');
   const [isOnline, setIsOnline] = React.useState(true);
@@ -274,10 +280,10 @@ function SocialHomePageInner() {
           }
 
           if (!userDoc.exists()) {
-            // Newly created Gmail signup: route straight to 6-digit Gmail verification if unverified
+            // Brand-new email signup still finishing write -> route smoothly into Phone OTP + Gmail link banner
             if (user.email && !latestEmailVerified) {
-              setNeedsEmailVerification(true);
-              setNeedsPhoneVerification(false);
+              setNeedsEmailVerification(false);
+              setNeedsPhoneVerification(true);
               setIsNewUser(false);
             } else {
               setNeedsEmailVerification(false);
@@ -291,12 +297,16 @@ function SocialHomePageInner() {
               uData.isAdmin === true ||
               String(uData.handle || '').toLowerCase() === 'mow';
             const hasVerifiedEmail = Boolean(latestEmailVerified || uData.emailVerified === true);
+            const hasVerifiedPhone = Boolean(uData.phoneVerified === true && uData.phoneNumber);
             if (latestEmailVerified && uData.emailVerified === false) {
               setDoc(userDocRef, { emailVerified: true, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
             }
-            // Gate ONLY unverified newly registered Gmail accounts; let verified users enter Lonkind immediately
-            // (phone verification is handled cleanly for creator payouts & optional account security in Settings)
-            if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false) {
+            // Route newly registered accounts into mandatory 6-digit Phone OTP (+ Gmail link banner)
+            // Never block super-admin (`mow`) or legacy accounts
+            if (uData.phoneVerificationRequired === true && !hasVerifiedPhone && !isSuperAdminAccount) {
+              setNeedsEmailVerification(false);
+              setNeedsPhoneVerification(true);
+            } else if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false && uData.phoneVerificationRequired !== true) {
               setNeedsEmailVerification(true);
               setNeedsPhoneVerification(false);
             } else {
@@ -412,7 +422,13 @@ function SocialHomePageInner() {
             return (
               <div className="min-h-screen flex items-center justify-center bg-background p-4">
                 <Card className="w-full max-w-md rounded-2xl border-border/70 shadow-xl">
-                  <CardContent className="p-6">
+                  <CardContent className="p-6 space-y-4">
+                    {user.email && !user.emailVerified && (
+                      <GmailVerificationLinkBanner
+                        email={user.email}
+                        initialLinkSent={true}
+                      />
+                    )}
                     <PhoneOtpVerificationScreen
                       onVerified={() => setNeedsPhoneVerification(false)}
                       onSignOutAndBack={handleSignOut}
@@ -549,7 +565,7 @@ function SocialHomePageInner() {
                                       <SignInForm 
                                         onSignIn={handleAuthSuccess} 
                                         onForgotPassword={() => setIsResetDialogOpen(true)} 
-                                        onShowSignUp={() => setAuthView('signUp')}
+                                        onShowSignUp={() => router.push('/signup')}
                                       />
                                   </CardContent>
                               </>

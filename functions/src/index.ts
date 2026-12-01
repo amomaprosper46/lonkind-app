@@ -1137,3 +1137,246 @@ export const lonkindAiClearSession = onCall<{ sessionId?: string }>(
     return { ok: true, sessionId, deletedCount };
   }
 );
+
+// =========================================================================
+// 📧 FEATURE F: RESEND BRANDED GMAIL VERIFICATION LINK (ADMIN SDK + RESEND)
+// =========================================================================
+
+const EMAIL_LINK_COOLDOWN_MS = 55 * 1000; // ~60s client cooldown with 5s grace
+const EMAIL_LINK_HOURLY_LIMIT = 6;
+const EMAIL_LINK_WINDOW_MS = 60 * 60 * 1000;
+
+function buildVerificationLinkEmailHtml(verificationUrl: string, recipientName: string): string {
+  const safeName = recipientName
+    .replace(/[<>&"']/g, "")
+    .trim()
+    .slice(0, 60);
+  const safeUrl = verificationUrl.replace(/"/g, "&quot;");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0;padding:0;background-color:#0b0d12;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e5e7eb;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:36px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background-color:#131722;border:1px solid #262c3d;border-radius:18px;padding:34px 28px;">
+          <tr>
+            <td align="center" style="padding-bottom:20px;">
+              <div style="font-size:24px;font-weight:900;letter-spacing:-0.02em;color:#ffffff;">Lonkind</div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Verify Your Gmail Account</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="font-size:15px;line-height:1.65;color:#cbd5e1;padding-bottom:24px;">
+              Hi${safeName ? ` ${safeName}` : ""},<br /><br />
+              Welcome to <strong style="color:#ffffff;">Lonkind</strong>! Please confirm your Gmail address by clicking the button below so your account is fully verified and ready to go live, connect, and create.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:4px 0 26px 0;">
+              <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:linear-gradient(135deg,#4f46e5,#6366f1);color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;box-shadow:0 6px 20px rgba(79,70,229,0.35);">
+                Verify My Gmail Account
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td style="font-size:12px;line-height:1.6;color:#94a3b8;padding-bottom:18px;word-break:break-all;">
+              If the button does not open automatically, copy and paste this secure verification link into your browser:<br />
+              <a href="${safeUrl}" style="color:#818cf8;text-decoration:underline;">${safeUrl}</a>
+            </td>
+          </tr>
+          <tr>
+            <td style="border-top:1px solid #262c3d;padding-top:16px;font-size:11px;color:#64748b;text-align:center;">
+              If you did not create a Lonkind account, you can safely ignore this email.<br />
+              &copy; 2026 Lonkind Technologies &bull; lonkind.com
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Secure Callable Cloud Function that generates an official verification link
+ * via Admin SDK and dispatches a branded Lonkind HTML email strictly via Resend
+ * (never using Firebase's default email sender).
+ */
+export const sendResendVerificationEmail = onCall<{ displayName?: string }>(
+  {
+    region: "us-central1",
+    secrets: ["RESEND_API_KEY"],
+    memory: "256MiB",
+    timeoutSeconds: 30,
+    maxInstances: 20,
+    enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true",
+  },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Please sign in to send a verification email.");
+    }
+
+    const [authUser, userSnap] = await Promise.all([
+      admin.auth().getUser(uid),
+      db.collection("users").doc(uid).get().catch(() => null),
+    ]);
+
+    const recipientEmail = String(authUser.email || userSnap?.data()?.email || "")
+      .trim()
+      .toLowerCase();
+
+    if (!recipientEmail || !recipientEmail.includes("@")) {
+      throw new HttpsError("invalid-argument", "No Gmail address is linked to this account.");
+    }
+
+    if (authUser.emailVerified) {
+      await db
+        .collection("users")
+        .doc(uid)
+        .set({ emailVerified: true, updatedAt: new Date().toISOString() }, { merge: true })
+        .catch(() => {});
+      return {
+        success: true,
+        alreadyVerified: true,
+        email: recipientEmail,
+      };
+    }
+
+    // Atomic cooldown (60s) & rolling 1-hour quota (6/hr)
+    const rateRef = db.collection("email_verification_rate_limits").doc(uid);
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - EMAIL_LINK_WINDOW_MS;
+
+    const rateCheck = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(rateRef);
+      const data = snap.exists ? snap.data() || {} : {};
+      const lastSentAtMs = Number(data.lastSentAtMs || 0);
+      if (lastSentAtMs > 0 && nowMs - lastSentAtMs < EMAIL_LINK_COOLDOWN_MS) {
+        const waitSec = Math.max(
+          1,
+          Math.ceil((EMAIL_LINK_COOLDOWN_MS - (nowMs - lastSentAtMs)) / 1000)
+        );
+        return { allowed: false as const, reason: "cooldown" as const, waitSec };
+      }
+
+      const recent = Array.isArray(data.timestamps)
+        ? (data.timestamps as number[]).filter((t) => typeof t === "number" && t > cutoffMs)
+        : [];
+      if (recent.length >= EMAIL_LINK_HOURLY_LIMIT) {
+        const oldest = Math.min(...recent);
+        const waitMin = Math.max(1, Math.ceil((oldest + EMAIL_LINK_WINDOW_MS - nowMs) / 60000));
+        return { allowed: false as const, reason: "hourly" as const, waitMin };
+      }
+
+      tx.set(
+        rateRef,
+        {
+          uid,
+          email: recipientEmail,
+          lastSentAtMs: nowMs,
+          timestamps: [...recent, nowMs],
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { allowed: true as const };
+    });
+
+    if (!rateCheck.allowed) {
+      if (rateCheck.reason === "cooldown") {
+        throw new HttpsError(
+          "resource-exhausted",
+          `Please wait ${rateCheck.waitSec} seconds before requesting another verification link.`
+        );
+      }
+      throw new HttpsError(
+        "resource-exhausted",
+        `You have reached the hourly limit for verification emails. Please try again in about ${rateCheck.waitMin} min.`
+      );
+    }
+
+    const resendApiKey = (process.env.RESEND_API_KEY || "").trim();
+    if (!resendApiKey) {
+      logger.error("[ResendVerify] Missing RESEND_API_KEY secret in Functions environment.");
+      throw new HttpsError(
+        "unavailable",
+        "Our verification email service is temporarily busy. Please try again shortly."
+      );
+    }
+
+    try {
+      const verificationLink = await admin.auth().generateEmailVerificationLink(recipientEmail, {
+        url: "https://lonkind.com",
+        handleCodeInApp: false,
+      });
+
+      const recipientName = String(
+        request.data?.displayName || userSnap?.data()?.name || authUser.displayName || ""
+      ).trim();
+
+      const fromAddress = (
+        process.env.RESEND_FROM_EMAIL || "Lonkind <noreply@lonkind.com>"
+      ).trim();
+      const subject = "Verify Your Gmail Account — Lonkind";
+      const html = buildVerificationLinkEmailHtml(verificationLink, recipientName);
+      const text = `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nIf you did not create a Lonkind account, you can safely ignore this email.`;
+
+      const resendRes = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [recipientEmail],
+          subject,
+          html,
+          text,
+        }),
+      });
+
+      const resendData = (await resendRes.json().catch(() => ({}))) as {
+        id?: string;
+        message?: string;
+        error?: string;
+      };
+
+      if (!resendRes.ok) {
+        logger.error("[ResendVerify] Resend API rejected email:", {
+          status: resendRes.status,
+          message: resendData?.message || resendData?.error,
+        });
+        // Roll back lastSentAtMs so user can retry immediately
+        await rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {});
+        throw new HttpsError(
+          "unavailable",
+          "We could not send your verification link right now. Please try again in a moment."
+        );
+      }
+
+      logger.info("[ResendVerify] Sent branded verification link via Resend", {
+        uid,
+        resendId: resendData?.id || null,
+      });
+
+      return {
+        success: true,
+        alreadyVerified: false,
+        email: recipientEmail,
+      };
+    } catch (err: any) {
+      if (err instanceof HttpsError) throw err;
+      logger.error("[ResendVerify] Unexpected failure:", err?.message || err);
+      await rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {});
+      throw new HttpsError(
+        "unavailable",
+        "We could not send your verification link right now. Please try again in a moment."
+      );
+    }
+  }
+);

@@ -31,6 +31,7 @@ import {
 } from 'firebase/auth';
 import { SixDigitOtpInput } from './six-digit-otp-input';
 import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 
 type ProviderId = 'firebase' | 'sendchamp' | 'backup_sms';
 
@@ -180,8 +181,11 @@ export function PhoneOtpVerificationScreen({
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'SMS Delivery Error',
-        description: err?.message || 'Unable to send SMS code. Please try again.',
+        title: 'SMS Delivery Notice',
+        description: safeErrorMessage(
+          err,
+          'We could not deliver your SMS code right now. Please check your phone number and try again.'
+        ),
       });
     } finally {
       setIsSending(false);
@@ -247,7 +251,7 @@ export function PhoneOtpVerificationScreen({
       const msg =
         err?.code === 'auth/invalid-verification-code'
           ? 'Incorrect 6-digit code. Please check your SMS and try again.'
-          : err?.message || 'Verification failed. Please try again.';
+          : safeErrorMessage(err, 'Verification failed. Please check your code and try again.');
       toast({
         variant: 'destructive',
         title: 'Verification Failed',

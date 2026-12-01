@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import {
   Form,
@@ -26,17 +27,19 @@ import {
   ShieldCheck,
   RefreshCw,
   LogOut,
+  Eye,
+  EyeOff,
+  Users,
 } from 'lucide-react';
-import { auth, db, getAppCheckHeaders } from '@/lib/firebase';
+import { auth, db, functions, getAppCheckHeaders } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
   updateProfile,
-  signInWithCustomToken,
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { httpsCallable } from 'firebase/functions';
 import {
   Select,
   SelectContent,
@@ -44,8 +47,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { countries } from '@/lib/countries';
 import { SixDigitOtpInput } from './six-digit-otp-input';
+import { PhoneOtpVerificationScreen } from './phone-otp-verification-screen';
 import {
   CONSENT_VERSION,
   DEFAULT_USER_SETTINGS,
@@ -78,7 +81,114 @@ const DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0')
 const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 100 }, (_, i) => String(CURRENT_YEAR - i));
 
-// Per-UID deduplication prevents double-sends when `SignUpForm` unmounts into `EmailVerificationPendingScreen`
+// Per-UID deduplication prevents double-sends when transitioning between SignUpForm and Phone OTP
+const inFlightEmailLinkByUid = new Map<
+  string,
+  Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }>
+>();
+const recentEmailLinkSentAtByUid = new Map<string, number>();
+
+export function getRemainingVerificationLinkCooldown(uid?: string | null): number {
+  if (!uid) return 0;
+  const sentAt = recentEmailLinkSentAtByUid.get(uid) || 0;
+  if (!sentAt) return 0;
+  const elapsedSec = Math.floor((Date.now() - sentAt) / 1000);
+  return Math.max(0, 60 - elapsedSec);
+}
+
+/**
+ * Calls our Firebase Cloud Function `sendResendVerificationEmail` (strictly via Resend API,
+ * NEVER Firebase's default email sender) to send a branded Gmail verification link.
+ * Falls back cleanly to `/api/auth/resend-verification-link` if callable is unavailable locally.
+ */
+export async function sendResendVerificationLink(
+  user: FirebaseUser,
+  options?: { displayName?: string; isAuto?: boolean }
+): Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }> {
+  const uid = user.uid;
+
+  const existingPromise = inFlightEmailLinkByUid.get(uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  if (options?.isAuto && getRemainingVerificationLinkCooldown(uid) > 5) {
+    return { skippedRecent: true };
+  }
+
+  const runSend = (async () => {
+    // 1. Primary path: Callable Cloud Function `sendResendVerificationEmail`
+    if (functions) {
+      try {
+        const callable = httpsCallable<
+          { displayName?: string },
+          { success: boolean; alreadyVerified?: boolean; email?: string }
+        >(functions, 'sendResendVerificationEmail');
+        const result = await callable(
+          options?.displayName ? { displayName: options.displayName } : {}
+        );
+        if (result.data?.success) {
+          if (!result.data.alreadyVerified) {
+            recentEmailLinkSentAtByUid.set(uid, Date.now());
+          }
+          return { alreadyVerified: Boolean(result.data.alreadyVerified) };
+        }
+      } catch (fnErr: any) {
+        const code = String(fnErr?.code || '');
+        // Surface explicit cooldown / rate-limit / auth errors directly without double-calling
+        if (
+          code === 'functions/resource-exhausted' ||
+          code === 'functions/unauthenticated' ||
+          code === 'functions/invalid-argument'
+        ) {
+          const msg = String(fnErr?.message || '');
+          throw new Error(
+            msg && !/firebase|firestore|functions\//i.test(msg)
+              ? msg
+              : safeErrorMessage(fnErr, 'Please wait a moment before requesting another link.')
+          );
+        }
+        console.warn('[ResendVerifyLink] Falling back to API route:', fnErr?.code || fnErr?.message);
+      }
+    }
+
+    // 2. Fallback path: Mirror Next.js Resend verification link API route
+    const [token, appCheckHeaders] = await Promise.all([
+      user.getIdToken(),
+      getAppCheckHeaders(),
+    ]);
+    const res = await fetch('/api/auth/resend-verification-link', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...appCheckHeaders,
+      },
+      body: JSON.stringify({
+        ...(options?.displayName ? { displayName: options.displayName } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      throw new Error(
+        data?.error || 'We could not send your verification link right now. Please try again.'
+      );
+    }
+    if (!data.alreadyVerified) {
+      recentEmailLinkSentAtByUid.set(uid, Date.now());
+    }
+    return { alreadyVerified: Boolean(data.alreadyVerified) };
+  })();
+
+  inFlightEmailLinkByUid.set(uid, runSend);
+  try {
+    return await runSend;
+  } finally {
+    inFlightEmailLinkByUid.delete(uid);
+  }
+}
+
+// Per-UID deduplication for legacy 6-digit email OTP (used by Go Live modal in `pre-live-studio.tsx`)
 const inFlightEmailOtpByUid = new Map<string, Promise<{ alreadyVerified?: boolean }>>();
 const recentEmailOtpSentAtByUid = new Map<string, number>();
 
@@ -91,22 +201,16 @@ export function getRemainingEmailOtpCooldown(uid?: string | null): number {
 }
 
 /**
- * Sends a 6-digit email verification code via Lonkind's secure Resend backend API.
- * Deduplicates simultaneous calls for the same UID so a new signup only ever sends ONE code.
+ * Sends a 6-digit email verification code via Lonkind's Resend backend API.
+ * Preserved for compatibility with Go Live email verification modal (`pre-live-studio.tsx`).
  */
 export async function sendReliableVerificationEmail(
   user: FirebaseUser,
   options?: { isAuto?: boolean }
 ): Promise<{ alreadyVerified?: boolean; skippedRecent?: boolean }> {
   const uid = user.uid;
-
-  // If a send is already in flight for this UID, share that exact promise instead of firing a duplicate
   const existingPromise = inFlightEmailOtpByUid.get(uid);
-  if (existingPromise) {
-    return existingPromise;
-  }
-
-  // If an automatic mount-send fires right after signup already sent a code, skip silently
+  if (existingPromise) return existingPromise;
   if (options?.isAuto && getRemainingEmailOtpCooldown(uid) > 5) {
     return { skippedRecent: true };
   }
@@ -127,7 +231,7 @@ export async function sendReliableVerificationEmail(
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.success) {
       throw new Error(
-        data?.error || 'Could not send your 6-digit verification code. Please try again.'
+        data?.error || 'Could not send your verification code right now. Please try again.'
       );
     }
     if (!data.alreadyVerified) {
@@ -174,8 +278,135 @@ export async function verifyEmailOtpCode(user: FirebaseUser, code: string): Prom
 }
 
 /**
- * Reusable 6-Digit Gmail Verification Screen with 60-second Resend cooldown.
- * Users stay directly inside Lonkind — no link clicking or tab switching required.
+ * Branded confirmation banner shown above the mandatory 6-digit Phone OTP step
+ * right after signup, with a working 60-second cooldown "Resend Verification Link" button.
+ */
+export function GmailVerificationLinkBanner({
+  email,
+  initialLinkSent = true,
+}: {
+  email?: string | null;
+  initialLinkSent?: boolean;
+}) {
+  const [isResending, setIsResending] = useState(false);
+  const [isVerified, setIsVerified] = useState(Boolean(auth.currentUser?.emailVerified));
+  const [cooldown, setCooldown] = useState(() => {
+    const existing = getRemainingVerificationLinkCooldown(auth.currentUser?.uid);
+    return initialLinkSent ? Math.max(60, existing) : existing;
+  });
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
+  const handleResendLink = async () => {
+    if (cooldown > 0 || isResending) return;
+    const current = auth.currentUser;
+    if (!current) {
+      toast({
+        variant: 'destructive',
+        title: 'Session Required',
+        description: 'Please sign in again to resend your verification link.',
+      });
+      return;
+    }
+
+    setIsResending(true);
+    try {
+      await current.reload().catch(() => {});
+      if (current.emailVerified) {
+        setIsVerified(true);
+        toast({
+          title: 'Gmail Already Verified',
+          description: 'Your Gmail address is verified! Complete phone verification below to enter Lonkind.',
+        });
+        return;
+      }
+
+      const res = await sendResendVerificationLink(current);
+      if (res.alreadyVerified) {
+        setIsVerified(true);
+        toast({
+          title: 'Gmail Already Verified',
+          description: 'Your Gmail address is verified! Complete phone verification below to enter Lonkind.',
+        });
+        return;
+      }
+
+      setCooldown(60);
+      toast({
+        title: 'Verification Link Sent',
+        description: 'We sent a fresh verification link to your Gmail via Lonkind. Check your Inbox or Spam folder.',
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Could Not Resend Link',
+        description: safeErrorMessage(
+          err,
+          'We could not resend your verification link right now. Please try again in a moment.'
+        ),
+      });
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  if (isVerified) {
+    return (
+      <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-left space-y-1">
+        <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>Gmail Verified! Finish verifying your phone number below.</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3.5 text-left space-y-2.5">
+      <div className="flex items-start gap-2.5">
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-indigo-500 dark:text-indigo-300">
+          <Mail className="h-4 w-4" />
+        </div>
+        <div className="space-y-1 min-w-0">
+          <p className="text-xs sm:text-[13px] font-semibold leading-snug text-foreground">
+            We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your
+            phone number below.
+          </p>
+          {email && (
+            <p className="text-[11px] font-mono text-muted-foreground truncate">{email}</p>
+          )}
+        </div>
+      </div>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={handleResendLink}
+        disabled={cooldown > 0 || isResending}
+        className="w-full h-9 rounded-lg text-xs font-semibold gap-1.5 border-indigo-500/30 bg-background/70 hover:bg-background"
+      >
+        {isResending ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <RefreshCw className="h-3.5 w-3.5" />
+        )}
+        {cooldown > 0
+          ? `Resend Verification Link (${cooldown}s)`
+          : 'Resend Verification Link'}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Reusable Gmail Verification Pending Screen (kept exported for returning unverified accounts).
  */
 export function EmailVerificationPendingScreen({
   email,
@@ -188,16 +419,13 @@ export function EmailVerificationPendingScreen({
   onSignOutAndBack?: () => void;
   initialCodeSent?: boolean;
 }) {
-  const [otpCode, setOtpCode] = useState('');
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [cooldown, setCooldown] = useState(() => {
-    const existingCooldown = getRemainingEmailOtpCooldown(auth.currentUser?.uid);
-    return initialCodeSent ? Math.max(60, existingCooldown) : existingCooldown;
+    const existing = getRemainingVerificationLinkCooldown(auth.currentUser?.uid);
+    return initialCodeSent ? Math.max(60, existing) : existing;
   });
-  const autoSentRef = React.useRef(initialCodeSent);
 
-  // 60-second resend cooldown countdown
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = setInterval(() => {
@@ -206,64 +434,35 @@ export function EmailVerificationPendingScreen({
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // If a returning unverified user lands on this screen, automatically send a fresh 6-digit code once
-  useEffect(() => {
-    if (autoSentRef.current) return;
+  const handleCheckVerified = async () => {
     const current = auth.currentUser;
     if (!current) return;
-    autoSentRef.current = true;
-    sendReliableVerificationEmail(current, { isAuto: true })
-      .then((res) => {
-        if (res.alreadyVerified) {
-          onVerified();
-        } else {
-          const remaining = getRemainingEmailOtpCooldown(current.uid);
-          setCooldown(remaining > 0 ? remaining : 60);
-        }
-      })
-      .catch(() => {
-        // User can tap Resend manually if needed
-      });
-  }, [onVerified]);
-
-  const handleVerifyCode = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
-    if (cleanCode.length !== 6) {
-      toast({
-        variant: 'destructive',
-        title: '6-Digit Code Required',
-        description: 'Please enter the 6-digit code sent to your Gmail.',
-      });
-      return;
-    }
-
-    const current = auth.currentUser;
-    if (!current) {
-      toast({
-        variant: 'destructive',
-        title: 'Session Not Found',
-        description: 'Please sign in with your Gmail and password to continue.',
-      });
-      return;
-    }
-
-    setIsVerifying(true);
+    setIsChecking(true);
     try {
-      await verifyEmailOtpCode(current, cleanCode);
-      toast({
-        title: '🎉 Gmail Verified!',
-        description: 'Welcome to Lonkind! Your email is now verified.',
-      });
-      onVerified();
+      await current.reload();
+      if (current.emailVerified) {
+        await current.getIdToken(true).catch(() => {});
+        toast({
+          title: 'Gmail Verified!',
+          description: 'Welcome to Lonkind! Your email address is confirmed.',
+        });
+        onVerified();
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Not Verified Yet',
+          description:
+            'Please click the "Verify My Gmail Account" button in the email from Lonkind, then tap refresh.',
+        });
+      }
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Verification Failed',
+        title: 'Verification Check Failed',
         description: safeErrorMessage(err),
       });
     } finally {
-      setIsVerifying(false);
+      setIsChecking(false);
     }
   };
 
@@ -271,28 +470,22 @@ export function EmailVerificationPendingScreen({
     if (cooldown > 0 || isResending) return;
     const current = auth.currentUser;
     if (!current) return;
-
     setIsResending(true);
     try {
-      const res = await sendReliableVerificationEmail(current);
+      const res = await sendResendVerificationLink(current);
       if (res.alreadyVerified) {
-        toast({
-          title: '🎉 Gmail Already Verified!',
-          description: 'Continuing to your Lonkind account...',
-        });
         onVerified();
         return;
       }
       setCooldown(60);
-      setOtpCode('');
       toast({
-        title: '📧 6-Digit Code Sent!',
-        description: 'Check your Gmail Inbox or Spam folder for your new 6-digit code.',
+        title: 'Verification Link Sent',
+        description: 'Check your Gmail Inbox or Spam folder and click "Verify My Gmail Account".',
       });
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Resend Failed',
+        title: 'Could Not Resend Link',
         description: safeErrorMessage(err),
       });
     } finally {
@@ -306,21 +499,17 @@ export function EmailVerificationPendingScreen({
   };
 
   return (
-    <form
-      onSubmit={handleVerifyCode}
-      className="flex flex-col items-center justify-center py-4 space-y-5 text-center"
-    >
-      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+    <div className="flex flex-col items-center justify-center py-4 space-y-5 text-center">
+      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500">
         <Mail className="h-8 w-8" />
       </div>
 
       <div className="space-y-2 max-w-sm mx-auto">
-        <h3 className="text-xl font-extrabold text-foreground">
-          Enter Your 6-Digit Gmail Code
-        </h3>
+        <h3 className="text-xl font-extrabold text-foreground">Check Your Gmail Inbox</h3>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          We sent a 6-digit verification code to your Gmail. Check your{' '}
-          <strong className="text-foreground">Inbox or Spam folder</strong> and enter it below.
+          We sent a verification link to your Gmail via <strong className="text-foreground">Lonkind</strong>.
+          Click <strong className="text-foreground">&ldquo;Verify My Gmail Account&rdquo;</strong> in
+          your email, then continue below.
         </p>
         {email && (
           <p className="text-xs font-mono bg-muted/60 rounded-lg px-3 py-1.5 inline-block text-foreground">
@@ -329,29 +518,19 @@ export function EmailVerificationPendingScreen({
         )}
       </div>
 
-      <div className="w-full max-w-sm space-y-2">
-        <SixDigitOtpInput
-          value={otpCode}
-          onChange={setOtpCode}
-          disabled={isVerifying}
-        />
-        <p className="text-[11px] text-muted-foreground">
-          Code expires in 10 minutes
-        </p>
-      </div>
-
       <div className="space-y-2.5 w-full max-w-sm pt-1">
         <Button
-          type="submit"
+          type="button"
           className="w-full h-11 rounded-xl font-bold gap-2"
-          disabled={isVerifying || otpCode.replace(/\D/g, '').length !== 6}
+          onClick={handleCheckVerified}
+          disabled={isChecking}
         >
-          {isVerifying ? (
+          {isChecking ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <CheckCircle2 className="h-4 w-4" />
           )}
-          {isVerifying ? 'Verifying Code...' : 'Verify 6-Digit Code'}
+          {isChecking ? 'Checking Status...' : "I've Verified — Continue"}
         </Button>
 
         <Button
@@ -367,8 +546,8 @@ export function EmailVerificationPendingScreen({
             <RefreshCw className="h-4 w-4" />
           )}
           {cooldown > 0
-            ? `Resend 6-Digit Code (${cooldown}s)`
-            : 'Resend 6-Digit Code'}
+            ? `Resend Verification Link (${cooldown}s)`
+            : 'Resend Verification Link'}
         </Button>
 
         {onSignOutAndBack && (
@@ -384,51 +563,35 @@ export function EmailVerificationPendingScreen({
           </Button>
         )}
       </div>
-    </form>
+    </div>
   );
 }
 
-const emailFormSchema = z.object({
+const signUpSchema = z.object({
   name: realFullNameSchema,
   email: strictGmailSchema,
   password: z.string().min(8, { message: 'Password must be at least 8 characters.' }),
   consentTermsAndAge: z.boolean().refine((v) => v === true, {
-    message: 'Please accept the Terms, Privacy Policy, and 18+ Real-Name confirmation.',
+    message: 'Please accept the Terms of Service, Privacy Policy, and 18+ Age Confirmation.',
   }),
-});
-
-const phoneFormSchema = z.object({
-  name: realFullNameSchema,
-  countryCode: z.string().min(1, 'Please select a country.'),
-  phone: z.string().min(5, { message: 'Please enter a valid phone number.' }),
-  consentTermsAndAge: z.boolean().refine((v) => v === true, {
-    message: 'Please accept the Terms, Privacy Policy, and 18+ Real-Name confirmation.',
+  consentRealNameAndGuidelines: z.boolean().refine((v) => v === true, {
+    message:
+      'Please confirm your genuine real name and agree to our Anti-Manipulation Community Guidelines.',
   }),
-});
-
-const codeFormSchema = z.object({
-  code: z.string().min(6, { message: 'Code must be 6 digits.' }),
 });
 
 type SignUpFormProps = {
   onSignUp: () => void;
-  onShowSignIn: () => void;
+  onShowSignIn?: () => void;
+  signInHref?: string;
 };
 
-export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
+export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpFormProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const [isWaitingForEmail, setIsWaitingForEmail] = useState(false);
-  const [registeredEmail, setRegisteredEmail] = useState<string>('');
-  const [showCodeForm, setShowCodeForm] = useState(false);
-  const [phoneAuthData, setPhoneAuthData] = useState<{
-    name: string;
-    phone: string;
-    dob: string;
-    age: number;
-    legalConsent: LegalConsentRecord;
-  } | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [postSignupEmail, setPostSignupEmail] = useState<string | null>(null);
 
-  // Date of Birth (18+ required right on the signup form)
+  // Date of Birth (18+ required)
   const [birthMonth, setBirthMonth] = useState('01');
   const [birthDay, setBirthDay] = useState('01');
   const [birthYear, setBirthYear] = useState('2000');
@@ -437,59 +600,64 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
   const calculatedAge = calculateAgeFromDob(dobString) ?? 0;
   const isUnderage = calculatedAge < 18;
 
-  const emailForm = useForm<z.infer<typeof emailFormSchema>>({
-    resolver: zodResolver(emailFormSchema),
+  const form = useForm<z.infer<typeof signUpSchema>>({
+    resolver: zodResolver(signUpSchema),
     mode: 'onTouched',
     defaultValues: {
       name: '',
       email: '',
       password: '',
       consentTermsAndAge: false,
+      consentRealNameAndGuidelines: false,
     },
   });
 
-  const phoneForm = useForm<z.infer<typeof phoneFormSchema>>({
-    resolver: zodResolver(phoneFormSchema),
-    mode: 'onTouched',
-    defaultValues: {
-      name: '',
-      countryCode: '+234',
-      phone: '',
-      consentTermsAndAge: false,
-    },
-  });
+  const handleFormInvalid = (errors: Record<string, any>) => {
+    const firstKey = Object.keys(errors)[0];
+    const firstMsg =
+      (firstKey && typeof errors[firstKey]?.message === 'string' && errors[firstKey].message) ||
+      'Please review the highlighted fields before continuing.';
+    toast({
+      variant: 'destructive',
+      title: 'Check Your Details',
+      description: firstMsg,
+    });
+  };
 
-  const codeForm = useForm<z.infer<typeof codeFormSchema>>({
-    resolver: zodResolver(codeFormSchema),
-    defaultValues: { code: '' },
-  });
-
-  const createEmailAccount = async (data: z.infer<typeof emailFormSchema>) => {
+  const handleCreateAccount = async (data: z.infer<typeof signUpSchema>) => {
     if (isUnderage) {
       toast({
         variant: 'destructive',
         title: '18+ Age Requirement',
-        description: 'Lonkind is an 18+ platform. Please enter a valid Date of Birth (18 or older).',
+        description: 'Lonkind is an 18+ platform. Please enter a Date of Birth showing you are 18 or older.',
       });
       return;
     }
 
     const localName = validateRealFullName(data.name);
     if (!localName.valid || !localName.formattedName) {
+      form.setError('name', {
+        type: 'manual',
+        message: localName.error || 'Please enter your real First and Last Name.',
+      });
       toast({
         variant: 'destructive',
         title: 'Real Full Name Required',
-        description: localName.error || 'Please enter your first and last name.',
+        description: localName.error || 'Please enter your real First and Last Name.',
       });
       return;
     }
 
     const localEmail = validateStrictGmail(data.email);
     if (!localEmail.valid) {
+      form.setError('email', {
+        type: 'manual',
+        message: localEmail.error || 'Please enter a valid @gmail.com address.',
+      });
       toast({
         variant: 'destructive',
         title: 'Valid @gmail.com Required',
-        description: localEmail.error || 'Please enter a valid @gmail.com email address.',
+        description: localEmail.error || 'Please enter a valid @gmail.com address.',
       });
       return;
     }
@@ -500,18 +668,37 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
 
     setIsLoading(true);
     try {
-      // 1. Create Firebase Auth account
+      // 1. Pre-check canonical Gmail uniqueness (prevents dot-variant duplicates before Auth creation)
+      try {
+        const validateRes = await fetch('/api/auth/validate-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalizedEmail }),
+        });
+        const validateData = await validateRes.json().catch(() => null);
+        if (validateRes.status === 409 || (validateRes.status === 400 && validateData?.error)) {
+          const msg =
+            validateData?.error ||
+            'An account with this Gmail address already exists. Please sign in instead.';
+          form.setError('email', { type: 'manual', message: msg });
+          toast({ variant: 'destructive', title: 'Gmail Unavailable', description: msg });
+          setIsLoading(false);
+          return;
+        }
+      } catch {
+        // Non-blocking if validation probe had a transient network hiccup; Auth still enforces uniqueness
+      }
+
+      // 2. Create Auth account & update display name
       const userCredential = await createUserWithEmailAndPassword(
         auth,
         normalizedEmail,
         data.password
       );
       const user = userCredential.user;
-
-      // 2. Update Auth displayName (non-blocking if slow)
       await updateProfile(user, { displayName: formattedName }).catch(() => {});
 
-      // 3. Create initial Firestore user profile matching firestore.rules schema
+      // 3. Save initial profile cleanly to `users/{uid}` matching `firestore.rules`
       const legalConsent: LegalConsentRecord = {
         consentVersion: CONSENT_VERSION,
         agreedAt: new Date().toISOString(),
@@ -533,7 +720,7 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         canonicalEmail,
         emailVerified: false,
         phoneVerified: false,
-        phoneVerificationRequired: false,
+        phoneVerificationRequired: true,
         dob: dobString,
         dateOfBirth: dobString,
         age: calculatedAge,
@@ -555,592 +742,328 @@ export function SignUpForm({ onSignUp, onShowSignIn }: SignUpFormProps) {
         createdAt: new Date().toISOString(),
       };
 
-      try {
-        await setDoc(doc(db, 'users', user.uid), initialUserPayload);
-      } catch (profileErr: any) {
-        console.warn('[SignUp] Initial Firestore profile write warning:', profileErr?.message);
-      }
+      await setDoc(doc(db, 'users', user.uid), initialUserPayload);
 
-      // 4. Immediately send 6-digit Gmail Verification Code via backend API
+      // 4. Send branded verification link strictly via Resend (`sendResendVerificationEmail`)
       try {
-        await sendReliableVerificationEmail(user);
+        await sendResendVerificationLink(user, { displayName: formattedName });
         toast({
-          title: '📧 6-Digit Code Sent!',
+          title: 'Account Created!',
           description:
-            'We sent a 6-digit verification code to your Gmail. Check your Inbox or Spam folder and enter it below.',
+            'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.',
         });
       } catch (emailErr: any) {
-        console.error('[SignUp] email OTP send failed:', emailErr);
+        console.error('[SignUp] Resend verification link dispatch failed:', emailErr);
         toast({
           variant: 'destructive',
-          title: 'Account Created — Tap Resend Code',
+          title: 'Account Created — Resend Link Below',
           description: safeErrorMessage(
             emailErr,
-            'Account created, but we could not send the code right away. Tap "Resend 6-Digit Code" below.'
+            'Your account is created! Tap "Resend Verification Link" below if the email did not arrive.'
           ),
         });
       }
 
-      setRegisteredEmail(normalizedEmail);
-      setIsWaitingForEmail(true);
+      // 5. Transition smoothly into mandatory 6-digit Phone OTP step with Gmail confirmation banner
+      setPostSignupEmail(normalizedEmail);
     } catch (error: any) {
-      const errorMessage = safeErrorMessage(error);
       toast({
         variant: 'destructive',
-        title: 'Sign Up Failed',
-        description: errorMessage,
+        title: 'Could Not Create Account',
+        description: safeErrorMessage(
+          error,
+          'We could not complete your registration right now. Please check your details and try again.'
+        ),
       });
     } finally {
       setIsLoading(false);
     }
   };
 
-  async function onPhoneSubmit(data: z.infer<typeof phoneFormSchema>) {
-    if (isUnderage) {
-      toast({
-        variant: 'destructive',
-        title: '18+ Age Requirement',
-        description: 'Lonkind is an 18+ platform. You must be at least 18 years old to register.',
-      });
-      return;
-    }
-
-    const localName = validateRealFullName(data.name);
-    if (!localName.valid || !localName.formattedName) {
-      toast({
-        variant: 'destructive',
-        title: 'Real Full Name Required',
-        description: localName.error || 'Please enter your first and last name.',
-      });
-      return;
-    }
-
-    setIsLoading(true);
-    let rawDigits = data.phone.replace(/\D/g, '');
-    if (rawDigits.startsWith('0')) {
-      rawDigits = rawDigits.slice(1);
-    }
-    const fullPhoneNumber = data.countryCode + rawDigits;
-
-    try {
-      const legalConsent: LegalConsentRecord = {
-        consentVersion: CONSENT_VERSION,
-        agreedAt: new Date().toISOString(),
-        termsAndPrivacyAccepted: true,
-        ageVerified: true,
-        realNameAndGuidelinesAccepted: true,
-      };
-      setPhoneAuthData({
-        name: localName.formattedName,
-        phone: fullPhoneNumber,
-        dob: dobString,
-        age: calculatedAge,
-        legalConsent,
-      });
-
-      const res = await fetch('/api/sendchamp/send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phoneNumber: fullPhoneNumber,
-          channel: 'sms',
-        }),
-      });
-
-      const resData = await res.json().catch(() => null);
-      if (!res.ok || resData?.error) {
-        throw new Error(resData?.error || 'Could not send verification code.');
-      }
-
-      setShowCodeForm(true);
-      toast({
-        title: '📱 Verification Code Sent!',
-        description:
-          resData?.message || `A 6-digit verification code has been sent to ${fullPhoneNumber}.`,
-      });
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Phone Sign Up Error',
-        description: error?.message || 'Could not send verification code. Please try again.',
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }
-
-  async function onCodeSubmit(data: z.infer<typeof codeFormSchema>) {
-    setIsLoading(true);
-    try {
-      if (!phoneAuthData) throw new Error('Phone verification details missing.');
-
-      const res = await fetch('/api/sendchamp/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phoneNumber: phoneAuthData.phone,
-          code: data.code,
-          name: phoneAuthData.name,
-          isSignup: true,
-          legalConsent: phoneAuthData.legalConsent,
-        }),
-      });
-
-      const resData = await res.json().catch(() => null);
-      if (!res.ok || resData?.error || !resData?.customToken) {
-        throw new Error(resData?.error || 'Verification failed.');
-      }
-
-      const userCredential = await signInWithCustomToken(auth, resData.customToken);
-      const user = userCredential.user;
-
-      if (user) {
-        await updateProfile(user, {
-          displayName: resData.formattedName || phoneAuthData.name,
-        }).catch(() => {});
-        await setDoc(
-          doc(db, 'users', user.uid),
-          {
-            dob: phoneAuthData.dob,
-            dateOfBirth: phoneAuthData.dob,
-            age: phoneAuthData.age,
-            isAdult: true,
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        ).catch(() => {});
-      }
-
-      toast({ title: '🎉 Welcome to Lonkind!', description: 'Your account is ready.' });
-      onSignUp();
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Verification Failed',
-        description: error?.message || 'Invalid verification code. Please try again.',
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }
-
-  const handleFormInvalid = (errors: Record<string, any>) => {
-    const firstKey = Object.keys(errors)[0];
-    const firstMsg =
-      (firstKey && typeof errors[firstKey]?.message === 'string' && errors[firstKey].message) ||
-      'Please check all required fields before continuing.';
-    toast({
-      variant: 'destructive',
-      title: 'Check Your Details',
-      description: firstMsg,
-    });
-  };
-
-  if (isWaitingForEmail) {
+  if (postSignupEmail) {
     return (
-      <EmailVerificationPendingScreen
-        email={registeredEmail || auth.currentUser?.email}
-        initialCodeSent={true}
-        onVerified={onSignUp}
-        onSignOutAndBack={() => setIsWaitingForEmail(false)}
-      />
+      <div className="space-y-4">
+        <GmailVerificationLinkBanner email={postSignupEmail} initialLinkSent={true} />
+        <PhoneOtpVerificationScreen
+          onVerified={() => onSignUp()}
+          onSignOutAndBack={() => {
+            setPostSignupEmail(null);
+            onShowSignIn?.();
+          }}
+        />
+      </div>
     );
   }
 
-  const dobPickerBlock = (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <Label className="text-xs font-semibold flex items-center gap-1.5">
-          <Calendar className="h-3.5 w-3.5 text-primary" />
-          Date of Birth (18+ Required)
-        </Label>
-        <span
-          className={`text-[11px] font-bold ${
-            isUnderage ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
-          }`}
-        >
-          {isUnderage ? `${calculatedAge} yrs (Must be 18+)` : `${calculatedAge} yrs ✓`}
-        </span>
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Select value={birthMonth} onValueChange={setBirthMonth}>
-          <SelectTrigger className="h-10 text-xs">
-            <SelectValue placeholder="Month" />
-          </SelectTrigger>
-          <SelectContent>
-            {MONTHS.map((m) => (
-              <SelectItem key={m.value} value={m.value}>
-                {m.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={birthDay} onValueChange={setBirthDay}>
-          <SelectTrigger className="h-10 text-xs">
-            <SelectValue placeholder="Day" />
-          </SelectTrigger>
-          <SelectContent>
-            {DAYS.map((d) => (
-              <SelectItem key={d} value={d}>
-                {d}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={birthYear} onValueChange={setBirthYear}>
-          <SelectTrigger className="h-10 text-xs">
-            <SelectValue placeholder="Year" />
-          </SelectTrigger>
-          <SelectContent>
-            {YEARS.map((y) => (
-              <SelectItem key={y} value={y}>
-                {y}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    </div>
-  );
-
   return (
     <div className="space-y-4">
-      <div id="recaptcha-container" />
-
-      <Tabs defaultValue="email" className="w-full">
-        <TabsList className="grid w-full grid-cols-2 rounded-xl">
-          <TabsTrigger value="email" className="font-semibold">
-            Gmail Sign Up
-          </TabsTrigger>
-          <TabsTrigger value="phone" className="font-semibold">
-            Phone Sign Up
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="email">
-          <Form {...emailForm}>
-            <form
-              onSubmit={emailForm.handleSubmit(createEmailAccount, handleFormInvalid)}
-              className="space-y-3.5 pt-3"
-            >
-              <FormField
-                control={emailForm.control}
-                name="name"
-                render={({ field }) => {
-                  const preview = field.value?.trim()
-                    ? validateRealFullName(field.value)
-                    : null;
-                  return (
-                    <FormItem className="space-y-1">
-                      <FormLabel className="text-xs font-semibold">Real Full Name</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="e.g., John Doe"
-                          autoComplete="name"
-                          maxLength={MAX_FULL_NAME_LEN}
-                          className="h-10"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage className="text-xs" />
-                      {preview?.valid && preview.formattedName !== field.value.trim() && (
-                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                          <CheckCircle2 className="h-3 w-3 shrink-0" />
-                          <span>Saved as &ldquo;{preview.formattedName}&rdquo;</span>
-                        </p>
-                      )}
-                    </FormItem>
-                  );
-                }}
-              />
-
-              <FormField
-                control={emailForm.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem className="space-y-1">
-                    <FormLabel className="text-xs font-semibold">Gmail Address</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="email"
-                        placeholder="yourname@gmail.com"
-                        autoComplete="email"
-                        className="h-10"
-                        {...field}
-                      />
-                    </FormControl>
-                    <p className="text-[11px] text-muted-foreground">
-                      We&apos;ll send a 6-digit verification code to this @gmail.com address.
-                    </p>
-                    <FormMessage className="text-xs" />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={emailForm.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem className="space-y-1">
-                    <FormLabel className="text-xs font-semibold">Password</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="password"
-                        placeholder="8+ characters"
-                        autoComplete="new-password"
-                        className="h-10"
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage className="text-xs" />
-                  </FormItem>
-                )}
-              />
-
-              {dobPickerBlock}
-
-              <FormField
-                control={emailForm.control}
-                name="consentTermsAndAge"
-                render={({ field }) => (
-                  <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
-                    <div className="flex items-start gap-2.5">
-                      <FormControl>
-                        <Checkbox
-                          id="signup-email-consent"
-                          checked={field.value}
-                          onCheckedChange={(v) => field.onChange(Boolean(v))}
-                          className="mt-0.5"
-                        />
-                      </FormControl>
-                      <label
-                        htmlFor="signup-email-consent"
-                        className="text-xs leading-snug text-foreground cursor-pointer select-none"
-                      >
-                        <span className="font-semibold flex items-center gap-1 mb-0.5">
-                          <ShieldCheck className="h-3.5 w-3.5 text-primary inline" />
-                          Agreement &amp; 18+ Verification
-                        </span>
-                        I confirm I am <strong>18+</strong>, using my real full name, and agree to
-                        the{' '}
-                        <a
-                          href="/terms"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline text-primary"
-                        >
-                          Terms of Service
-                        </a>{' '}
-                        and{' '}
-                        <a
-                          href="/privacy"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline text-primary"
-                        >
-                          Privacy Policy
-                        </a>
-                        .
-                      </label>
-                    </div>
-                    <FormMessage className="text-xs" />
-                  </FormItem>
-                )}
-              />
-
-              <Button
-                type="submit"
-                className="w-full h-11 rounded-xl font-bold"
-                disabled={isLoading || isUnderage}
-              >
-                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {isLoading ? 'Creating Account...' : 'Create Account & Send 6-Digit Code'}
-              </Button>
-            </form>
-          </Form>
-        </TabsContent>
-
-        <TabsContent value="phone">
-          {showCodeForm ? (
-            <Form {...codeForm}>
-              <form onSubmit={codeForm.handleSubmit(onCodeSubmit)} className="space-y-4 pt-3">
-                <FormField
-                  control={codeForm.control}
-                  name="code"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-center block text-sm font-semibold">
-                        Enter 6-Digit SMS Code
-                      </FormLabel>
-                      <FormControl>
-                        <SixDigitOtpInput
-                          value={field.value}
-                          onChange={field.onChange}
-                          disabled={isLoading}
-                        />
-                      </FormControl>
-                      <FormMessage className="text-center text-xs" />
-                    </FormItem>
-                  )}
-                />
-                <Button
-                  type="submit"
-                  className="w-full h-11 rounded-xl font-bold"
-                  disabled={isLoading}
-                >
-                  {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Verify &amp; Create Account
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full text-xs"
-                  onClick={() => setShowCodeForm(false)}
-                >
-                  Back to Phone Number
-                </Button>
-              </form>
-            </Form>
-          ) : (
-            <Form {...phoneForm}>
-              <form
-                onSubmit={phoneForm.handleSubmit(onPhoneSubmit, handleFormInvalid)}
-                className="space-y-3.5 pt-3"
-              >
-                <FormField
-                  control={phoneForm.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem className="space-y-1">
-                      <FormLabel className="text-xs font-semibold">Real Full Name</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="e.g., John Doe"
-                          maxLength={MAX_FULL_NAME_LEN}
-                          className="h-10"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage className="text-xs" />
-                    </FormItem>
-                  )}
-                />
-
-                <div className="grid grid-cols-3 gap-2">
-                  <FormField
-                    control={phoneForm.control}
-                    name="countryCode"
-                    render={({ field }) => (
-                      <FormItem className="space-y-1">
-                        <FormLabel className="text-xs font-semibold">Code</FormLabel>
-                        <Select value={field.value} onValueChange={field.onChange}>
-                          <SelectTrigger className="h-10 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {countries.map((c) => (
-                              <SelectItem key={`${c.code}-${c.dial_code}`} value={c.dial_code}>
-                                {c.code} ({c.dial_code})
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={phoneForm.control}
-                    name="phone"
-                    render={({ field }) => (
-                      <FormItem className="col-span-2 space-y-1">
-                        <FormLabel className="text-xs font-semibold">Phone Number</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="tel"
-                            placeholder="801 234 5678"
-                            className="h-10"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage className="text-xs" />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                {dobPickerBlock}
-
-                <FormField
-                  control={phoneForm.control}
-                  name="consentTermsAndAge"
-                  render={({ field }) => (
-                    <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
-                      <div className="flex items-start gap-2.5">
-                        <FormControl>
-                          <Checkbox
-                            id="signup-phone-consent"
-                            checked={field.value}
-                            onCheckedChange={(v) => field.onChange(Boolean(v))}
-                            className="mt-0.5"
-                          />
-                        </FormControl>
-                        <label
-                          htmlFor="signup-phone-consent"
-                          className="text-xs leading-snug text-foreground cursor-pointer select-none"
-                        >
-                          I confirm I am <strong>18+</strong>, using my real full name, and agree to
-                          the{' '}
-                          <a
-                            href="/terms"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="underline text-primary"
-                          >
-                            Terms
-                          </a>{' '}
-                          and{' '}
-                          <a
-                            href="/privacy"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="underline text-primary"
-                          >
-                            Privacy Policy
-                          </a>
-                          .
-                        </label>
-                      </div>
-                      <FormMessage className="text-xs" />
-                    </FormItem>
-                  )}
-                />
-
-                <Button
-                  type="submit"
-                  className="w-full h-11 rounded-xl font-bold"
-                  disabled={isLoading || isUnderage}
-                >
-                  {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Send SMS Verification Code
-                </Button>
-              </form>
-            </Form>
-          )}
-        </TabsContent>
-      </Tabs>
-
-      <p className="text-center text-xs text-muted-foreground pt-1">
-        Already have an account?{' '}
-        <button
-          type="button"
-          onClick={onShowSignIn}
-          className="font-bold text-primary hover:underline"
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(handleCreateAccount, handleFormInvalid)}
+          className="space-y-3.5"
         >
-          Sign In
-        </button>
+          {/* 1. Full Name */}
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => {
+              const preview = field.value?.trim() ? validateRealFullName(field.value) : null;
+              return (
+                <FormItem className="space-y-1">
+                  <FormLabel className="text-xs font-semibold">Full Name</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder="e.g., Jordan Taylor"
+                      autoComplete="name"
+                      maxLength={MAX_FULL_NAME_LEN}
+                      className="h-10"
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage className="text-xs" />
+                  {preview?.valid && preview.formattedName !== field.value.trim() && (
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      <span>Will be saved as &ldquo;{preview.formattedName}&rdquo;</span>
+                    </p>
+                  )}
+                </FormItem>
+              );
+            }}
+          />
+
+          {/* 2. Gmail Address */}
+          <FormField
+            control={form.control}
+            name="email"
+            render={({ field }) => (
+              <FormItem className="space-y-1">
+                <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
+                <FormControl>
+                  <Input
+                    type="email"
+                    placeholder="yourname@gmail.com"
+                    autoComplete="email"
+                    className="h-10"
+                    {...field}
+                  />
+                </FormControl>
+                <p className="text-[11px] text-muted-foreground">
+                  Must be a primary Google @gmail.com address (no disposable emails or + aliases).
+                </p>
+                <FormMessage className="text-xs" />
+              </FormItem>
+            )}
+          />
+
+          {/* 3. Date of Birth (18+ Check) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-semibold flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-primary" />
+                Date of Birth (18+ Required)
+              </Label>
+              <span
+                className={`text-[11px] font-bold ${
+                  isUnderage ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {isUnderage ? `${calculatedAge} yrs (Must be 18+)` : `${calculatedAge} yrs ✓`}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <Select value={birthMonth} onValueChange={setBirthMonth}>
+                <SelectTrigger className="h-10 text-xs" aria-label="Birth month">
+                  <SelectValue placeholder="Month" />
+                </SelectTrigger>
+                <SelectContent>
+                  {MONTHS.map((m) => (
+                    <SelectItem key={m.value} value={m.value}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={birthDay} onValueChange={setBirthDay}>
+                <SelectTrigger className="h-10 text-xs" aria-label="Birth day">
+                  <SelectValue placeholder="Day" />
+                </SelectTrigger>
+                <SelectContent>
+                  {DAYS.map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {d}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={birthYear} onValueChange={setBirthYear}>
+                <SelectTrigger className="h-10 text-xs" aria-label="Birth year">
+                  <SelectValue placeholder="Year" />
+                </SelectTrigger>
+                <SelectContent>
+                  {YEARS.map((y) => (
+                    <SelectItem key={y} value={y}>
+                      {y}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* 4. Password with Show/Hide Eye Toggle */}
+          <FormField
+            control={form.control}
+            name="password"
+            render={({ field }) => (
+              <FormItem className="space-y-1">
+                <FormLabel className="text-xs font-semibold">Password</FormLabel>
+                <FormControl>
+                  <div className="relative">
+                    <Input
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="Minimum 8 characters"
+                      autoComplete="new-password"
+                      className="h-10 pr-10"
+                      {...field}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </FormControl>
+                <FormMessage className="text-xs" />
+              </FormItem>
+            )}
+          />
+
+          {/* 5. Mandatory Consent Checkboxes */}
+          <div className="space-y-2.5 pt-0.5">
+            <FormField
+              control={form.control}
+              name="consentTermsAndAge"
+              render={({ field }) => (
+                <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
+                  <div className="flex items-start gap-2.5">
+                    <FormControl>
+                      <Checkbox
+                        id="signup-consent-terms-age"
+                        checked={field.value}
+                        onCheckedChange={(v) => field.onChange(Boolean(v))}
+                        className="mt-0.5"
+                      />
+                    </FormControl>
+                    <label
+                      htmlFor="signup-consent-terms-age"
+                      className="text-xs leading-snug text-foreground cursor-pointer select-none"
+                    >
+                      <span className="font-semibold flex items-center gap-1 mb-0.5">
+                        <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+                        Terms, Privacy &amp; 18+ Age Confirmation
+                      </span>
+                      I confirm that I am at least <strong>18 years old</strong> and agree to
+                      Lonkind&apos;s{' '}
+                      <Link
+                        href="/terms"
+                        target="_blank"
+                        className="underline text-primary hover:opacity-80"
+                      >
+                        Terms of Service
+                      </Link>{' '}
+                      and{' '}
+                      <Link
+                        href="/privacy"
+                        target="_blank"
+                        className="underline text-primary hover:opacity-80"
+                      >
+                        Privacy Policy
+                      </Link>
+                      .
+                    </label>
+                  </div>
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="consentRealNameAndGuidelines"
+              render={({ field }) => (
+                <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
+                  <div className="flex items-start gap-2.5">
+                    <FormControl>
+                      <Checkbox
+                        id="signup-consent-guidelines"
+                        checked={field.value}
+                        onCheckedChange={(v) => field.onChange(Boolean(v))}
+                        className="mt-0.5"
+                      />
+                    </FormControl>
+                    <label
+                      htmlFor="signup-consent-guidelines"
+                      className="text-xs leading-snug text-foreground cursor-pointer select-none"
+                    >
+                      <span className="font-semibold flex items-center gap-1 mb-0.5">
+                        <Users className="h-3.5 w-3.5 text-primary shrink-0" />
+                        Genuine Real-Name &amp; Anti-Manipulation Guidelines
+                      </span>
+                      I confirm I am registering with my genuine full name and agree to
+                      Lonkind&apos;s{' '}
+                      <Link
+                        href="/rules"
+                        target="_blank"
+                        className="underline text-primary hover:opacity-80"
+                      >
+                        Community Guidelines
+                      </Link>{' '}
+                      (strictly zero fake accounts, bots, or third-party follower manipulation).
+                    </label>
+                  </div>
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          <Button
+            type="submit"
+            className="w-full h-11 rounded-xl font-bold text-sm shadow-md"
+            disabled={isLoading || isUnderage}
+          >
+            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isLoading ? 'Creating Account...' : 'Create Account'}
+          </Button>
+        </form>
+      </Form>
+
+      <p className="text-center text-sm text-muted-foreground pt-1">
+        Already have an account?{' '}
+        {onShowSignIn ? (
+          <button
+            type="button"
+            onClick={onShowSignIn}
+            className="font-semibold text-primary hover:underline"
+          >
+            Sign In
+          </button>
+        ) : (
+          <Link href={signInHref} className="font-semibold text-primary hover:underline">
+            Sign In
+          </Link>
+        )}
       </p>
     </div>
   );
