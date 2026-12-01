@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import { consumeOtpGrant, sendSecurityAlertEmail } from '@/lib/email-otp-service';
+import { validateLonkindPassword } from '@/lib/password-policy';
 import {
   checkRateLimit,
   getClientIp,
@@ -70,9 +71,10 @@ export async function POST(req: NextRequest) {
     const confirmPassword =
       typeof body?.confirmPassword === 'string' ? body.confirmPassword : newPassword;
 
-    if (newPassword.length < 8 || newPassword.length > 128) {
+    const pwCheck = validateLonkindPassword(newPassword);
+    if (!pwCheck.valid || newPassword.length > 128) {
       return NextResponse.json(
-        { error: 'Your new password must be between 8 and 128 characters.' },
+        { error: pwCheck.error || 'Your new password must be between 8 and 128 characters.' },
         { status: 400 }
       );
     }

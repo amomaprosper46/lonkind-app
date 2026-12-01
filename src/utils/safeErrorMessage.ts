@@ -152,7 +152,46 @@ function mapCodeOrMessageToSafeText(
   }
 
   if (lowerCode === 'auth/weak-password' || combined.includes('weak-password')) {
-    return 'Please choose a stronger password with at least 8 characters.';
+    return 'Please choose a stronger password (at least 8 characters with an uppercase letter, lowercase letter, and number).';
+  }
+
+  if (
+    lowerCode === 'auth/password-does-not-meet-requirements' ||
+    combined.includes('password-does-not-meet-requirements') ||
+    combined.includes('missing password requirements')
+  ) {
+    const missing: string[] = [];
+    if (lowerMsg.includes('upper case') || lowerMsg.includes('uppercase')) {
+      missing.push('an uppercase letter (A-Z)');
+    }
+    if (lowerMsg.includes('lower case') || lowerMsg.includes('lowercase')) {
+      missing.push('a lowercase letter (a-z)');
+    }
+    if (lowerMsg.includes('numeric') || lowerMsg.includes('number')) {
+      missing.push('a number (0-9)');
+    }
+    if (lowerMsg.includes('non-alphanumeric') || lowerMsg.includes('special')) {
+      missing.push('a symbol (e.g., !@#$%)');
+    }
+    if (missing.length > 0) {
+      return `Your password must include ${missing.join(', ')}.`;
+    }
+    return 'Your password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.';
+  }
+
+  if (
+    lowerCode === 'auth/operation-not-allowed' ||
+    lowerCode === 'auth/admin-restricted-operation'
+  ) {
+    return 'This sign-up method is temporarily unavailable. Please try again shortly or use Google Sign-In.';
+  }
+
+  if (
+    lowerCode === 'auth/app-check-token-is-invalid' ||
+    lowerCode === 'auth/firebase-app-check-token-is-invalid' ||
+    combined.includes('app-check-token')
+  ) {
+    return 'Security verification failed. Please refresh the page and try again.';
   }
 
   if (lowerCode === 'auth/requires-recent-login' || combined.includes('requires-recent-login')) {

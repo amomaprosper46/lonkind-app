@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
+import { LONKIND_PASSWORD_HINT, validateLonkindPassword } from '@/lib/password-policy';
 import {
   completePasswordResetWithGrant,
   OtpClientError,
@@ -187,8 +188,9 @@ export function ForgotPasswordOtpDialog({
     e.preventDefault();
     setErrorMessage(null);
 
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters long.');
+    const pwCheck = validateLonkindPassword(newPassword);
+    if (!pwCheck.valid) {
+      setErrorMessage(pwCheck.error || LONKIND_PASSWORD_HINT);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -351,8 +353,8 @@ export function ForgotPasswordOtpDialog({
                 <DialogTitle className="text-lg font-extrabold">Create New Password</DialogTitle>
               </div>
               <DialogDescription className="text-xs sm:text-sm">
-                Code verified! Choose a strong new password (minimum 8 characters). All existing
-                signed-in sessions will be signed out for security.
+                Code verified! Choose a strong new password (8+ characters with an uppercase letter,
+                lowercase letter, and number). All existing signed-in sessions will be signed out.
               </DialogDescription>
             </DialogHeader>
 

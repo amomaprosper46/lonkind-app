@@ -34,6 +34,7 @@ import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import { validateStrictGmail } from '@/lib/gmail-validation';
+import { LONKIND_PASSWORD_HINT, validateLonkindPassword } from '@/lib/password-policy';
 import {
   completeEmailChangeWithGrant,
   completePasswordChangeWithGrant,
@@ -238,8 +239,9 @@ export function AccountSecurityDialog({
     if (!user) return;
     setPwError(null);
 
-    if (pwNew.length < 8) {
-      setPwError('New password must be at least 8 characters long.');
+    const pwCheck = validateLonkindPassword(pwNew);
+    if (!pwCheck.valid) {
+      setPwError(pwCheck.error || LONKIND_PASSWORD_HINT);
       return;
     }
     if (pwNew !== pwConfirm) {
@@ -564,7 +566,8 @@ export function AccountSecurityDialog({
             {pwStep === 'new_password' && (
               <form onSubmit={handleFinishPasswordChange} className="space-y-3.5">
                 <p className="text-xs text-muted-foreground">
-                  Code verified! Enter your new Lonkind password (minimum 8 characters).
+                  Code verified! Enter your new Lonkind password (8+ characters with an uppercase
+                  letter, lowercase letter, and number).
                 </p>
 
                 <div className="space-y-1.5">

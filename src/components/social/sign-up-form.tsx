@@ -61,6 +61,10 @@ import {
 } from '@/lib/real-name-validation';
 import { strictGmailSchema, validateStrictGmail } from '@/lib/gmail-validation';
 import { calculateAgeFromDob } from '@/lib/age-and-ad-safety';
+import {
+  lonkindPasswordSchema,
+  validateLonkindPassword,
+} from '@/lib/password-policy';
 
 const MONTHS = [
   { value: '01', label: 'January' },
@@ -333,7 +337,7 @@ export function EmailVerificationPendingScreen({
 const signUpSchema = z.object({
   name: realFullNameSchema,
   email: strictGmailSchema,
-  password: z.string().min(8, { message: 'Password must be at least 8 characters.' }),
+  password: lonkindPasswordSchema,
   agreeTermsAndGuidelines: z.boolean().refine((v) => v === true, {
     message:
       'Please confirm you are 18+ and agree to Lonkind Terms, Privacy Policy & Community Guidelines.',
@@ -479,13 +483,23 @@ export function SignUpForm({
       });
     } catch (authErr: any) {
       console.error('[SignUp:Auth] Account creation failed:', authErr);
+      const errCode = String(authErr?.code || '').toLowerCase();
+      const friendlyMsg = safeErrorMessage(
+        authErr,
+        'We could not create your account right now. Please check your details and try again.'
+      );
+      if (
+        errCode === 'auth/password-does-not-meet-requirements' ||
+        errCode === 'auth/weak-password'
+      ) {
+        form.setError('password', { type: 'manual', message: friendlyMsg });
+      } else if (errCode === 'auth/email-already-in-use' || errCode === 'auth/invalid-email') {
+        form.setError('email', { type: 'manual', message: friendlyMsg });
+      }
       toast({
         variant: 'destructive',
         title: 'Could Not Create Account',
-        description: safeErrorMessage(
-          authErr,
-          'We could not create your account right now. Please check your details and try again.'
-        ),
+        description: friendlyMsg,
       });
       onSignupAbort?.();
       setIsLoading(false);
@@ -734,40 +748,66 @@ export function SignUpForm({
             </div>
           </div>
 
-          {/* 4. Password with Show/Hide Eye Toggle */}
+          {/* 4. Password with Show/Hide Eye Toggle & Live Requirement Checklist */}
           <FormField
             control={form.control}
             name="password"
-            render={({ field }) => (
-              <FormItem className="space-y-1">
-                <FormLabel className="text-xs font-semibold">Password</FormLabel>
-                <FormControl>
-                  <div className="relative">
-                    <Input
-                      type={showPassword ? 'text' : 'password'}
-                      placeholder="Minimum 8 characters"
-                      autoComplete="new-password"
-                      className="h-10 pr-10"
-                      {...field}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      title={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
+            render={({ field }) => {
+              const pwCheck = validateLonkindPassword(field.value || '');
+              const items = [
+                { ok: pwCheck.minLength, label: '8+ chars' },
+                { ok: pwCheck.hasUppercase, label: 'Uppercase (A-Z)' },
+                { ok: pwCheck.hasLowercase, label: 'Lowercase (a-z)' },
+                { ok: pwCheck.hasNumber, label: 'Number (0-9)' },
+              ];
+              return (
+                <FormItem className="space-y-1.5">
+                  <FormLabel className="text-xs font-semibold">Password</FormLabel>
+                  <FormControl>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="8+ chars, uppercase, lowercase & number"
+                        autoComplete="new-password"
+                        className="h-10 pr-10"
+                        {...field}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </FormControl>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                    {items.map((item) => (
+                      <span
+                        key={item.label}
+                        className={`text-[11px] flex items-center gap-1 transition-colors ${
+                          item.ok
+                            ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                            : 'text-muted-foreground'
+                        }`}
+                      >
+                        <CheckCircle2
+                          className={`h-3 w-3 shrink-0 ${item.ok ? 'opacity-100' : 'opacity-35'}`}
+                        />
+                        {item.label}
+                      </span>
+                    ))}
                   </div>
-                </FormControl>
-                <FormMessage className="text-xs" />
-              </FormItem>
-            )}
+                  <FormMessage className="text-xs" />
+                </FormItem>
+              );
+            }}
           />
 
           {/* 5. Single Combined Terms, Privacy, 18+ & Real-Name Guidelines Checkbox */}
