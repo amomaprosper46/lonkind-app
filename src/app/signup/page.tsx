@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -21,9 +21,15 @@ export default function SignUpPage() {
   const [user, authLoading] = useAuthState(auth as any);
   const [checkingUser, setCheckingUser] = useState(false);
   const [needsPhoneStep, setNeedsPhoneStep] = useState(false);
+  const [initialLinkSent, setInitialLinkSent] = useState(true);
+  const [signupEmail, setSignupEmail] = useState<string | null>(null);
+  const isSubmittingSignupRef = useRef(false);
 
   useEffect(() => {
     if (!isFirebaseConfigValid || authLoading) return;
+    // Never unmount SignUpForm while createUser + setDoc + Resend link are actively running!
+    if (isSubmittingSignupRef.current) return;
+
     if (!user) {
       setNeedsPhoneStep(false);
       setCheckingUser(false);
@@ -38,9 +44,8 @@ export default function SignUpPage() {
         const userDocRef = doc(db, 'users', user.uid);
         let snap = await getDoc(userDocRef);
 
-        // Give newly created signup profiles a brief moment to finish writing
         if (!snap.exists()) {
-          await new Promise((r) => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 500));
           if (cancelled) return;
           snap = await getDoc(userDocRef);
         }
@@ -48,7 +53,6 @@ export default function SignUpPage() {
         if (cancelled) return;
 
         if (!snap.exists()) {
-          // Brand-new account still transitioning into Phone OTP step
           setNeedsPhoneStep(true);
           return;
         }
@@ -65,7 +69,8 @@ export default function SignUpPage() {
         } else {
           router.replace('/');
         }
-      } catch {
+      } catch (err) {
+        console.error('[SignUpPage] Onboarding check failed:', err);
         if (!cancelled) {
           setNeedsPhoneStep(true);
         }
@@ -116,12 +121,12 @@ export default function SignUpPage() {
           </div>
 
           <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
-            {authLoading || checkingUser ? (
+            {!isSubmittingSignupRef.current && (authLoading || checkingUser) ? (
               <CardContent className="py-16 flex flex-col items-center justify-center gap-3">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
                 <p className="text-xs text-muted-foreground">Preparing your account...</p>
               </CardContent>
-            ) : user && needsPhoneStep ? (
+            ) : !isSubmittingSignupRef.current && user && needsPhoneStep ? (
               <>
                 <CardHeader className="pb-2 text-center">
                   <CardTitle className="text-xl font-extrabold">Verify Your Account</CardTitle>
@@ -131,8 +136,8 @@ export default function SignUpPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <GmailVerificationLinkBanner
-                    email={user.email}
-                    initialLinkSent={true}
+                    email={signupEmail || user.email}
+                    initialLinkSent={initialLinkSent}
                   />
                   <PhoneOtpVerificationScreen
                     onVerified={() => {
@@ -142,6 +147,7 @@ export default function SignUpPage() {
                     onSignOutAndBack={async () => {
                       await signOut(auth).catch(() => {});
                       setNeedsPhoneStep(false);
+                      setSignupEmail(null);
                     }}
                   />
                 </CardContent>
@@ -157,6 +163,18 @@ export default function SignUpPage() {
                 <CardContent>
                   <SignUpForm
                     signInHref="/"
+                    onSignupStart={() => {
+                      isSubmittingSignupRef.current = true;
+                    }}
+                    onSignupAbort={() => {
+                      isSubmittingSignupRef.current = false;
+                    }}
+                    onSignupComplete={({ email, linkSent }) => {
+                      isSubmittingSignupRef.current = false;
+                      setSignupEmail(email);
+                      setInitialLinkSent(linkSent);
+                      setNeedsPhoneStep(true);
+                    }}
                     onSignUp={() => router.replace('/')}
                   />
                 </CardContent>

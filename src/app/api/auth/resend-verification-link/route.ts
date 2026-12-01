@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
@@ -182,9 +183,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const verificationLink = await adminAuth.generateEmailVerificationLink(recipientEmail, {
-      url: 'https://lonkind.com',
-      handleCodeInApp: false,
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAtMs = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
+    const verificationLink = `https://lonkind.com/verify-email?token=${encodeURIComponent(
+      rawToken
+    )}`;
+
+    await adminDb.collection('email_link_verifications').doc(tokenHash).set({
+      uid,
+      email: recipientEmail,
+      expiresAtMs,
+      createdAt: FieldValue.serverTimestamp(),
     });
 
     const recipientName = String(
@@ -205,12 +215,15 @@ export async function POST(req: NextRequest) {
         to: [recipientEmail],
         subject: 'Verify Your Gmail Account — Lonkind',
         html: buildVerificationLinkHtml(verificationLink, recipientName),
-        text: `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nIf you did not create a Lonkind account, you can safely ignore this email.`,
+        text: `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nThis link expires in 24 hours. If you did not create a Lonkind account, you can safely ignore this email.`,
       }),
     });
 
     if (!resendRes.ok) {
-      await rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {});
+      await Promise.all([
+        adminDb.collection('email_link_verifications').doc(tokenHash).delete().catch(() => {}),
+        rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {}),
+      ]);
       return NextResponse.json(
         {
           error:

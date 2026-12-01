@@ -733,8 +733,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Server-only hashed 6-digit email verification codes & link rate limits (Admin SDK only)
+    // Server-only hashed email verification codes, custom verification links & rate limits (Admin SDK only)
     match /email_otp_verifications/{uid} {
+      allow read, write: if false;
+    }
+
+    match /email_link_verifications/{tokenHash} {
       allow read, write: if false;
     }
 

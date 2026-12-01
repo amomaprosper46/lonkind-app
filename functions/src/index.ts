@@ -1,6 +1,6 @@
 import { genkit } from 'genkit';
 import { googleAI } from '@genkit-ai/google-genai';
-import { createHmac, randomUUID, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import * as zlib from "zlib";
 import * as admin from 'firebase-admin';
 import * as logger from "firebase-functions/logger";
@@ -1309,9 +1309,20 @@ export const sendResendVerificationEmail = onCall<{ displayName?: string }>(
     }
 
     try {
-      const verificationLink = await admin.auth().generateEmailVerificationLink(recipientEmail, {
-        url: "https://lonkind.com",
-        handleCodeInApp: false,
+      // Generate our own cryptographically secure single-use verification token
+      // (avoids Firebase Auth `unauthorized-continue-uri` domain allowlist errors & throttling)
+      const rawToken = randomBytes(32).toString("hex");
+      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+      const expiresAtMs = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
+      const verificationLink = `https://lonkind.com/verify-email?token=${encodeURIComponent(
+        rawToken
+      )}`;
+
+      await db.collection("email_link_verifications").doc(tokenHash).set({
+        uid,
+        email: recipientEmail,
+        expiresAtMs,
+        createdAt: FieldValue.serverTimestamp(),
       });
 
       const recipientName = String(
@@ -1323,7 +1334,7 @@ export const sendResendVerificationEmail = onCall<{ displayName?: string }>(
       ).trim();
       const subject = "Verify Your Gmail Account — Lonkind";
       const html = buildVerificationLinkEmailHtml(verificationLink, recipientName);
-      const text = `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nIf you did not create a Lonkind account, you can safely ignore this email.`;
+      const text = `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nThis link expires in 24 hours. If you did not create a Lonkind account, you can safely ignore this email.`;
 
       const resendRes = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -1351,8 +1362,11 @@ export const sendResendVerificationEmail = onCall<{ displayName?: string }>(
           status: resendRes.status,
           message: resendData?.message || resendData?.error,
         });
-        // Roll back lastSentAtMs so user can retry immediately
-        await rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {});
+        // Roll back token and cooldown so user can retry immediately
+        await Promise.all([
+          db.collection("email_link_verifications").doc(tokenHash).delete().catch(() => {}),
+          rateRef.set({ lastSentAtMs: 0 }, { merge: true }).catch(() => {}),
+        ]);
         throw new HttpsError(
           "unavailable",
           "We could not send your verification link right now. Please try again in a moment."

@@ -289,10 +289,11 @@ export function GmailVerificationLinkBanner({
   initialLinkSent?: boolean;
 }) {
   const [isResending, setIsResending] = useState(false);
+  const [linkSent, setLinkSent] = useState(initialLinkSent);
   const [isVerified, setIsVerified] = useState(Boolean(auth.currentUser?.emailVerified));
   const [cooldown, setCooldown] = useState(() => {
     const existing = getRemainingVerificationLinkCooldown(auth.currentUser?.uid);
-    return initialLinkSent ? Math.max(60, existing) : existing;
+    return initialLinkSent ? Math.max(60, existing) : 0;
   });
 
   useEffect(() => {
@@ -310,7 +311,7 @@ export function GmailVerificationLinkBanner({
       toast({
         variant: 'destructive',
         title: 'Session Required',
-        description: 'Please sign in again to resend your verification link.',
+        description: 'Please sign in again to send your verification link.',
       });
       return;
     }
@@ -337,18 +338,20 @@ export function GmailVerificationLinkBanner({
         return;
       }
 
+      setLinkSent(true);
       setCooldown(60);
       toast({
         title: 'Verification Link Sent',
         description: 'We sent a fresh verification link to your Gmail via Lonkind. Check your Inbox or Spam folder.',
       });
     } catch (err: any) {
+      console.error('[GmailVerificationLinkBanner] Resend link failed:', err);
       toast({
         variant: 'destructive',
-        title: 'Could Not Resend Link',
+        title: 'Could Not Send Link',
         description: safeErrorMessage(
           err,
-          'We could not resend your verification link right now. Please try again in a moment.'
+          'We could not send your verification link right now. Please try again in a moment.'
         ),
       });
     } finally {
@@ -375,8 +378,9 @@ export function GmailVerificationLinkBanner({
         </div>
         <div className="space-y-1 min-w-0">
           <p className="text-xs sm:text-[13px] font-semibold leading-snug text-foreground">
-            We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your
-            phone number below.
+            {linkSent
+              ? 'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.'
+              : 'Your account is created! Tap below to send your Gmail verification link, and verify your phone number below.'}
           </p>
           {email && (
             <p className="text-[11px] font-mono text-muted-foreground truncate">{email}</p>
@@ -399,7 +403,9 @@ export function GmailVerificationLinkBanner({
         )}
         {cooldown > 0
           ? `Resend Verification Link (${cooldown}s)`
-          : 'Resend Verification Link'}
+          : linkSent
+          ? 'Resend Verification Link'
+          : 'Send Verification Link Now'}
       </Button>
     </div>
   );
@@ -571,25 +577,35 @@ const signUpSchema = z.object({
   name: realFullNameSchema,
   email: strictGmailSchema,
   password: z.string().min(8, { message: 'Password must be at least 8 characters.' }),
-  consentTermsAndAge: z.boolean().refine((v) => v === true, {
-    message: 'Please accept the Terms of Service, Privacy Policy, and 18+ Age Confirmation.',
-  }),
-  consentRealNameAndGuidelines: z.boolean().refine((v) => v === true, {
+  agreeTermsAndGuidelines: z.boolean().refine((v) => v === true, {
     message:
-      'Please confirm your genuine real name and agree to our Anti-Manipulation Community Guidelines.',
+      'Please confirm you are 18+ and agree to Lonkind Terms, Privacy Policy & Community Guidelines.',
   }),
 });
 
 type SignUpFormProps = {
   onSignUp: () => void;
   onShowSignIn?: () => void;
+  onSignupStart?: () => void;
+  onSignupAbort?: () => void;
+  onSignupComplete?: (result: { email: string; linkSent: boolean }) => void;
   signInHref?: string;
 };
 
-export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpFormProps) {
+export function SignUpForm({
+  onSignUp,
+  onShowSignIn,
+  onSignupStart,
+  onSignupAbort,
+  onSignupComplete,
+  signInHref = '/',
+}: SignUpFormProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [postSignupEmail, setPostSignupEmail] = useState<string | null>(null);
+  const [postSignupState, setPostSignupState] = useState<{
+    email: string;
+    linkSent: boolean;
+  } | null>(null);
 
   // Date of Birth (18+ required)
   const [birthMonth, setBirthMonth] = useState('01');
@@ -607,8 +623,7 @@ export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpF
       name: '',
       email: '',
       password: '',
-      consentTermsAndAge: false,
-      consentRealNameAndGuidelines: false,
+      agreeTermsAndGuidelines: false,
     },
   });
 
@@ -629,7 +644,8 @@ export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpF
       toast({
         variant: 'destructive',
         title: '18+ Age Requirement',
-        description: 'Lonkind is an 18+ platform. Please enter a Date of Birth showing you are 18 or older.',
+        description:
+          'Lonkind is an 18+ platform. Please enter a Date of Birth showing you are 18 or older.',
       });
       return;
     }
@@ -667,127 +683,154 @@ export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpF
     const canonicalEmail = localEmail.canonicalEmail || normalizedEmail;
 
     setIsLoading(true);
-    try {
-      // 1. Pre-check canonical Gmail uniqueness (prevents dot-variant duplicates before Auth creation)
-      try {
-        const validateRes = await fetch('/api/auth/validate-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: normalizedEmail }),
-        });
-        const validateData = await validateRes.json().catch(() => null);
-        if (validateRes.status === 409 || (validateRes.status === 400 && validateData?.error)) {
-          const msg =
-            validateData?.error ||
-            'An account with this Gmail address already exists. Please sign in instead.';
-          form.setError('email', { type: 'manual', message: msg });
-          toast({ variant: 'destructive', title: 'Gmail Unavailable', description: msg });
-          setIsLoading(false);
-          return;
-        }
-      } catch {
-        // Non-blocking if validation probe had a transient network hiccup; Auth still enforces uniqueness
-      }
+    onSignupStart?.();
 
-      // 2. Create Auth account & update display name
+    // Pre-check canonical Gmail uniqueness (non-blocking if network hiccups)
+    try {
+      const validateRes = await fetch('/api/auth/validate-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail }),
+      });
+      const validateData = await validateRes.json().catch(() => null);
+      if (validateRes.status === 409 || (validateRes.status === 400 && validateData?.error)) {
+        const msg =
+          validateData?.error ||
+          'An account with this Gmail address already exists. Please sign in instead.';
+        form.setError('email', { type: 'manual', message: msg });
+        toast({ variant: 'destructive', title: 'Gmail Unavailable', description: msg });
+        onSignupAbort?.();
+        setIsLoading(false);
+        return;
+      }
+    } catch (validateErr) {
+      console.error('[SignUp:PreCheck] Email validation check warning:', validateErr);
+    }
+
+    // STEP 1: Create Auth Account (isolated try/catch)
+    let createdUser: FirebaseUser;
+    try {
       const userCredential = await createUserWithEmailAndPassword(
         auth,
         normalizedEmail,
         data.password
       );
-      const user = userCredential.user;
-      await updateProfile(user, { displayName: formattedName }).catch(() => {});
-
-      // 3. Save initial profile cleanly to `users/{uid}` matching `firestore.rules`
-      const legalConsent: LegalConsentRecord = {
-        consentVersion: CONSENT_VERSION,
-        agreedAt: new Date().toISOString(),
-        termsAndPrivacyAccepted: true,
-        ageVerified: true,
-        realNameAndGuidelinesAccepted: true,
-      };
-      const baseHandle =
-        (formattedName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user') +
-        '_' +
-        user.uid.slice(-4);
-
-      const initialUserPayload = {
-        uid: user.uid,
-        name: formattedName,
-        fullName: formattedName,
-        handle: baseHandle,
-        email: normalizedEmail,
-        canonicalEmail,
-        emailVerified: false,
-        phoneVerified: false,
-        phoneVerificationRequired: true,
-        dob: dobString,
-        dateOfBirth: dobString,
-        age: calculatedAge,
-        isAdult: true,
-        birthMonth: parseInt(birthMonth, 10),
-        birthDay: parseInt(birthDay, 10),
-        birthYear: parseInt(birthYear, 10),
-        role: 'user',
-        coinBalance: 0,
-        coins: 0,
-        diamonds: 0,
-        avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(user.uid)}`,
-        bio: 'Hey there! I am using Lonkind.',
-        followersCount: 0,
-        followingCount: 0,
-        settings: DEFAULT_USER_SETTINGS,
-        legalConsent,
-        onboardingLayerCompleted: 1,
-        createdAt: new Date().toISOString(),
-      };
-
-      await setDoc(doc(db, 'users', user.uid), initialUserPayload);
-
-      // 4. Send branded verification link strictly via Resend (`sendResendVerificationEmail`)
-      try {
-        await sendResendVerificationLink(user, { displayName: formattedName });
-        toast({
-          title: 'Account Created!',
-          description:
-            'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.',
-        });
-      } catch (emailErr: any) {
-        console.error('[SignUp] Resend verification link dispatch failed:', emailErr);
-        toast({
-          variant: 'destructive',
-          title: 'Account Created — Resend Link Below',
-          description: safeErrorMessage(
-            emailErr,
-            'Your account is created! Tap "Resend Verification Link" below if the email did not arrive.'
-          ),
-        });
-      }
-
-      // 5. Transition smoothly into mandatory 6-digit Phone OTP step with Gmail confirmation banner
-      setPostSignupEmail(normalizedEmail);
-    } catch (error: any) {
+      createdUser = userCredential.user;
+      await updateProfile(createdUser, { displayName: formattedName }).catch((pErr) => {
+        console.error('[SignUp:UpdateProfile] Display name update warning:', pErr);
+      });
+    } catch (authErr: any) {
+      console.error('[SignUp:Auth] Account creation failed:', authErr);
       toast({
         variant: 'destructive',
         title: 'Could Not Create Account',
         description: safeErrorMessage(
-          error,
-          'We could not complete your registration right now. Please check your details and try again.'
+          authErr,
+          'We could not create your account right now. Please check your details and try again.'
         ),
       });
-    } finally {
+      onSignupAbort?.();
       setIsLoading(false);
+      return;
+    }
+
+    // STEP 2: Save initial profile to `users/{uid}` matching `firestore.rules` (isolated try/catch)
+    const legalConsent: LegalConsentRecord = {
+      consentVersion: CONSENT_VERSION,
+      agreedAt: new Date().toISOString(),
+      termsAndPrivacyAccepted: true,
+      ageVerified: true,
+      realNameAndGuidelinesAccepted: true,
+    };
+    const baseHandle =
+      (formattedName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user') +
+      '_' +
+      createdUser.uid.slice(-4);
+
+    const initialUserPayload = {
+      uid: createdUser.uid,
+      name: formattedName,
+      fullName: formattedName,
+      handle: baseHandle,
+      email: normalizedEmail,
+      canonicalEmail,
+      emailVerified: false,
+      phoneVerified: false,
+      phoneVerificationRequired: true,
+      dob: dobString,
+      dateOfBirth: dobString,
+      age: calculatedAge,
+      isAdult: true,
+      birthMonth: parseInt(birthMonth, 10),
+      birthDay: parseInt(birthDay, 10),
+      birthYear: parseInt(birthYear, 10),
+      role: 'user',
+      coinBalance: 0,
+      coins: 0,
+      diamonds: 0,
+      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(createdUser.uid)}`,
+      bio: 'Hey there! I am using Lonkind.',
+      followersCount: 0,
+      followingCount: 0,
+      settings: DEFAULT_USER_SETTINGS,
+      legalConsent,
+      onboardingLayerCompleted: 1,
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      await setDoc(doc(db, 'users', createdUser.uid), initialUserPayload);
+    } catch (profileErr: any) {
+      console.error('[SignUp:Profile] Initial Firestore profile write failed:', profileErr);
+      // Single brief retry in case auth token propagation lagged slightly
+      try {
+        await new Promise((r) => setTimeout(r, 400));
+        await setDoc(doc(db, 'users', createdUser.uid), initialUserPayload);
+      } catch (retryErr: any) {
+        console.error('[SignUp:Profile] Profile write retry failed:', retryErr);
+      }
+    }
+
+    // STEP 3: Send branded verification link via Resend (isolated try/catch — never breaks account creation!)
+    let linkSent = false;
+    try {
+      await sendResendVerificationLink(createdUser, { displayName: formattedName });
+      linkSent = true;
+      toast({
+        title: 'Account Created!',
+        description:
+          'We sent a verification link to your Gmail via Lonkind! Check your Inbox and verify your phone number below.',
+      });
+    } catch (emailErr: any) {
+      console.error('[SignUp:ResendEmail] Verification link dispatch failed:', emailErr);
+      toast({
+        title: 'Account Created!',
+        description:
+          'Your account is ready! Tap "Send Verification Link Now" below to send your Gmail verification link.',
+      });
+    }
+
+    setIsLoading(false);
+
+    // STEP 4: Hand off cleanly to Phone OTP + Gmail Confirmation Banner AFTER account creation succeeds
+    if (onSignupComplete) {
+      onSignupComplete({ email: normalizedEmail, linkSent });
+    } else {
+      setPostSignupState({ email: normalizedEmail, linkSent });
     }
   };
 
-  if (postSignupEmail) {
+  if (postSignupState) {
     return (
       <div className="space-y-4">
-        <GmailVerificationLinkBanner email={postSignupEmail} initialLinkSent={true} />
+        <GmailVerificationLinkBanner
+          email={postSignupState.email}
+          initialLinkSent={postSignupState.linkSent}
+        />
         <PhoneOtpVerificationScreen
           onVerified={() => onSignUp()}
           onSignOutAndBack={() => {
-            setPostSignupEmail(null);
+            setPostSignupState(null);
             onShowSignIn?.();
           }}
         />
@@ -949,94 +992,61 @@ export function SignUpForm({ onSignUp, onShowSignIn, signInHref = '/' }: SignUpF
             )}
           />
 
-          {/* 5. Mandatory Consent Checkboxes */}
-          <div className="space-y-2.5 pt-0.5">
-            <FormField
-              control={form.control}
-              name="consentTermsAndAge"
-              render={({ field }) => (
-                <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
-                  <div className="flex items-start gap-2.5">
-                    <FormControl>
-                      <Checkbox
-                        id="signup-consent-terms-age"
-                        checked={field.value}
-                        onCheckedChange={(v) => field.onChange(Boolean(v))}
-                        className="mt-0.5"
-                      />
-                    </FormControl>
-                    <label
-                      htmlFor="signup-consent-terms-age"
-                      className="text-xs leading-snug text-foreground cursor-pointer select-none"
+          {/* 5. Single Combined Terms, Privacy, 18+ & Real-Name Guidelines Checkbox */}
+          <FormField
+            control={form.control}
+            name="agreeTermsAndGuidelines"
+            render={({ field }) => (
+              <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
+                <div className="flex items-start gap-2.5">
+                  <FormControl>
+                    <Checkbox
+                      id="signup-agree-all"
+                      checked={field.value}
+                      onCheckedChange={(v) => field.onChange(Boolean(v))}
+                      className="mt-0.5"
+                    />
+                  </FormControl>
+                  <label
+                    htmlFor="signup-agree-all"
+                    className="text-xs leading-snug text-foreground cursor-pointer select-none"
+                  >
+                    <span className="font-semibold flex items-center gap-1 mb-0.5">
+                      <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+                      Terms, Privacy, 18+ &amp; Community Guidelines
+                    </span>
+                    I confirm I am at least <strong>18 years old</strong>, registering with my real
+                    full name, and agree to Lonkind&apos;s{' '}
+                    <Link
+                      href="/terms"
+                      target="_blank"
+                      className="underline text-primary hover:opacity-80"
                     >
-                      <span className="font-semibold flex items-center gap-1 mb-0.5">
-                        <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-                        Terms, Privacy &amp; 18+ Age Confirmation
-                      </span>
-                      I confirm that I am at least <strong>18 years old</strong> and agree to
-                      Lonkind&apos;s{' '}
-                      <Link
-                        href="/terms"
-                        target="_blank"
-                        className="underline text-primary hover:opacity-80"
-                      >
-                        Terms of Service
-                      </Link>{' '}
-                      and{' '}
-                      <Link
-                        href="/privacy"
-                        target="_blank"
-                        className="underline text-primary hover:opacity-80"
-                      >
-                        Privacy Policy
-                      </Link>
-                      .
-                    </label>
-                  </div>
-                  <FormMessage className="text-xs" />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="consentRealNameAndGuidelines"
-              render={({ field }) => (
-                <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
-                  <div className="flex items-start gap-2.5">
-                    <FormControl>
-                      <Checkbox
-                        id="signup-consent-guidelines"
-                        checked={field.value}
-                        onCheckedChange={(v) => field.onChange(Boolean(v))}
-                        className="mt-0.5"
-                      />
-                    </FormControl>
-                    <label
-                      htmlFor="signup-consent-guidelines"
-                      className="text-xs leading-snug text-foreground cursor-pointer select-none"
+                      Terms of Service
+                    </Link>
+                    ,{' '}
+                    <Link
+                      href="/privacy"
+                      target="_blank"
+                      className="underline text-primary hover:opacity-80"
                     >
-                      <span className="font-semibold flex items-center gap-1 mb-0.5">
-                        <Users className="h-3.5 w-3.5 text-primary shrink-0" />
-                        Genuine Real-Name &amp; Anti-Manipulation Guidelines
-                      </span>
-                      I confirm I am registering with my genuine full name and agree to
-                      Lonkind&apos;s{' '}
-                      <Link
-                        href="/rules"
-                        target="_blank"
-                        className="underline text-primary hover:opacity-80"
-                      >
-                        Community Guidelines
-                      </Link>{' '}
-                      (strictly zero fake accounts, bots, or third-party follower manipulation).
-                    </label>
-                  </div>
-                  <FormMessage className="text-xs" />
-                </FormItem>
-              )}
-            />
-          </div>
+                      Privacy Policy
+                    </Link>
+                    , and{' '}
+                    <Link
+                      href="/rules"
+                      target="_blank"
+                      className="underline text-primary hover:opacity-80"
+                    >
+                      Community Guidelines
+                    </Link>
+                    .
+                  </label>
+                </div>
+                <FormMessage className="text-xs" />
+              </FormItem>
+            )}
+          />
 
           <Button
             type="submit"
