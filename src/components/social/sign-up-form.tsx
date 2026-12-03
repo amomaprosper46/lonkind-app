@@ -26,9 +26,15 @@ import {
   ShieldCheck,
   Eye,
   EyeOff,
+  Lock,
   Mail,
   Phone,
+  ArrowLeft,
+  ArrowRight,
+  User,
+  KeyRound,
 } from 'lucide-react';
+import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 import { auth, db } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
@@ -365,8 +371,10 @@ export function SignUpForm({
   signInHref = '/',
 }: SignUpFormProps) {
   const [signupMethod, setSignupMethod] = useState<'email' | 'phone'>('email');
+  const [wizardStep, setWizardStep] = useState<'name' | 'age' | 'contact' | 'password' | 'terms'>('name');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const phoneLocked = isPhoneVerificationLocked();
 
   // Seamless in-card Phone Sign-Up state (zero page redirects)
   const [countryCode, setCountryCode] = useState('+234');
@@ -401,7 +409,92 @@ export function SignUpForm({
     },
   });
 
+  const wizardStepsOrder: Array<'name' | 'age' | 'contact' | 'password' | 'terms'> =
+    signupMethod === 'phone'
+      ? ['name', 'age', 'contact', 'terms']
+      : ['name', 'age', 'contact', 'password', 'terms'];
+  const currentStepIndex = Math.max(0, wizardStepsOrder.indexOf(wizardStep));
+  const totalWizardSteps = wizardStepsOrder.length;
+
+  const handleWizardBack = () => {
+    if (currentStepIndex <= 0) return;
+    setWizardStep(wizardStepsOrder[currentStepIndex - 1]);
+  };
+
+  const handleNextStep = async () => {
+    if (wizardStep === 'name') {
+      const rawName = form.getValues('name') || '';
+      const check = validateRealFullName(rawName);
+      if (!check.valid) {
+        form.setError('name', {
+          type: 'manual',
+          message: check.error || 'Please enter your real First and Last Name.',
+        });
+        return;
+      }
+      form.clearErrors('name');
+      setWizardStep('age');
+      return;
+    }
+
+    if (wizardStep === 'age') {
+      if (isUnderage) {
+        toast({
+          variant: 'destructive',
+          title: '18+ Age Requirement',
+          description: 'Lonkind is an 18+ platform. Please select a Date of Birth showing you are 18 or older.',
+        });
+        return;
+      }
+      setWizardStep('contact');
+      return;
+    }
+
+    if (wizardStep === 'contact') {
+      if (signupMethod === 'phone') {
+        const cleanDigits = phoneInput.replace(/[^\d]/g, '').replace(/^0+/, '');
+        if (cleanDigits.length < 7 || cleanDigits.length > 14) {
+          setPhoneError('Please enter a valid mobile phone number.');
+          return;
+        }
+        setPhoneError(null);
+        setWizardStep('terms');
+        return;
+      }
+
+      const rawEmail = (form.getValues('email') || '').trim();
+      const gmailCheck = validateStrictGmail(rawEmail);
+      if (!gmailCheck.valid) {
+        form.setError('email', {
+          type: 'manual',
+          message: gmailCheck.error || 'Please enter a valid primary @gmail.com email address.',
+        });
+        return;
+      }
+      form.clearErrors('email');
+      setWizardStep('password');
+      return;
+    }
+
+    if (wizardStep === 'password') {
+      const rawPw = form.getValues('password') || '';
+      const pwCheck = validateLonkindPassword(rawPw);
+      if (!pwCheck.valid) {
+        form.setError('password', {
+          type: 'manual',
+          message: pwCheck.error || 'Password must be 8+ characters with uppercase, lowercase, and a number.',
+        });
+        return;
+      }
+      form.clearErrors('password');
+      setWizardStep('terms');
+    }
+  };
+
   const handleFormInvalid = (errors: Record<string, any>) => {
+    if (errors.name) setWizardStep('name');
+    else if (errors.email) setWizardStep('contact');
+    else if (errors.password && signupMethod === 'email') setWizardStep('password');
     const firstKey = Object.keys(errors)[0];
     const firstMsg =
       (firstKey && typeof errors[firstKey]?.message === 'string' && errors[firstKey].message) ||
@@ -803,368 +896,576 @@ export function SignUpForm({
     );
   }
 
+  const watchedName = form.watch('name');
+  const watchedEmail = form.watch('email');
+  const namePreview = watchedName?.trim() ? validateRealFullName(watchedName) : null;
+
   return (
     <div className="space-y-4">
-      {/* Seamless In-Card Email / Phone Segmented Switcher (Zero Page Redirects) */}
-      <div
-        role="tablist"
-        aria-label="Sign up method"
-        className="grid grid-cols-2 p-1 rounded-xl bg-muted/70 border border-border/60"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={signupMethod === 'email'}
-          onClick={() => {
-            setSignupMethod('email');
-            setPhoneError(null);
-          }}
-          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
-            signupMethod === 'email'
-              ? 'bg-background text-foreground shadow-sm border border-border/60'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Mail className="h-3.5 w-3.5" />
-          Email
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={signupMethod === 'phone'}
-          onClick={() => {
-            setSignupMethod('phone');
-            form.clearErrors(['email', 'password']);
-            setPhoneError(null);
-          }}
-          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
-            signupMethod === 'phone'
-              ? 'bg-background text-foreground shadow-sm border border-border/60'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Phone className="h-3.5 w-3.5" />
-          Phone
-        </button>
+      {/* Step Progress Header */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          {currentStepIndex > 0 ? (
+            <button
+              type="button"
+              onClick={handleWizardBack}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+          ) : (
+            <span className="text-xs font-semibold text-primary">Create Lonkind Account</span>
+          )}
+          <span className="text-[11px] font-bold text-muted-foreground">
+            Step {currentStepIndex + 1} of {totalWizardSteps}
+          </span>
+        </div>
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${totalWizardSteps}, minmax(0, 1fr))` }}>
+          {wizardStepsOrder.map((stepKey, idx) => (
+            <div
+              key={stepKey}
+              className={`h-1.5 rounded-full transition-colors ${
+                idx <= currentStepIndex ? 'bg-primary' : 'bg-muted'
+              }`}
+            />
+          ))}
+        </div>
       </div>
 
       <Form {...form}>
         <form
-          onSubmit={form.handleSubmit(handleCreateAccount, handleFormInvalid)}
-          className="space-y-3.5"
+          onSubmit={(e) => {
+            if (wizardStep !== 'terms') {
+              e.preventDefault();
+              handleNextStep();
+              return;
+            }
+            form.handleSubmit(handleCreateAccount, handleFormInvalid)(e);
+          }}
+          className="space-y-4"
         >
-          {/* 1. Full Name */}
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => {
-              const preview = field.value?.trim() ? validateRealFullName(field.value) : null;
-              return (
-                <FormItem className="space-y-1">
-                  <FormLabel className="text-xs font-semibold">Full Name</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="e.g., Jordan Taylor"
-                      autoComplete="name"
-                      maxLength={MAX_FULL_NAME_LEN}
-                      className="h-10"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage className="text-xs" />
-                  {preview?.valid && preview.formattedName !== field.value.trim() && (
-                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" />
-                      <span>Will be saved as &ldquo;{preview.formattedName}&rdquo;</span>
-                    </p>
-                  )}
-                </FormItem>
-              );
-            }}
-          />
-
-          {/* 2. Contact Input — Smooth In-Place Swap Between Gmail & Phone Number */}
-          {signupMethod === 'email' ? (
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem className="space-y-1">
-                  <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="email"
-                      placeholder="yourname@gmail.com"
-                      autoComplete="email"
-                      className="h-10"
-                      {...field}
-                    />
-                  </FormControl>
-                  <p className="text-[11px] text-muted-foreground">
-                    Must be a primary Google @gmail.com address (no disposable emails or + aliases).
-                  </p>
-                  <FormMessage className="text-xs" />
-                </FormItem>
-              )}
-            />
-          ) : (
-            <div className="space-y-2">
-              <Label htmlFor="signup-phone-input" className="text-xs font-semibold">
-                Phone Number
-              </Label>
-              <div className="flex gap-2">
-                <Select value={countryCode} onValueChange={setCountryCode}>
-                  <SelectTrigger className="w-[108px] h-10 text-xs shrink-0" aria-label="Country code">
-                    <SelectValue placeholder="Code" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-64">
-                    {countries.map((country) => (
-                      <SelectItem key={`${country.code}-${country.dial_code}`} value={country.dial_code}>
-                        {country.code} ({country.dial_code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  id="signup-phone-input"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-national"
-                  placeholder="801 234 5678"
-                  value={phoneInput}
-                  onChange={(e) => {
-                    setPhoneInput(e.target.value);
-                    if (phoneError) setPhoneError(null);
-                  }}
-                  className="h-10 flex-1"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-[11px] text-muted-foreground">Send 6-digit code via:</span>
-                <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryChannel('sms')}
-                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                      deliveryChannel === 'sms'
-                        ? 'bg-background text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    SMS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryChannel('whatsapp')}
-                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                      deliveryChannel === 'whatsapp'
-                        ? 'bg-background text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    WhatsApp
-                  </button>
-                </div>
-              </div>
-              {phoneError && (
-                <p role="alert" className="text-xs font-medium text-destructive">
-                  {phoneError}
+          {/* STEP 1: FULL NAME */}
+          {wizardStep === 'name' && (
+            <div className="space-y-3.5">
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
+                  <User className="h-4 w-4 text-primary" />
+                  What&apos;s your full name?
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Enter your real first and last name so friends and creators can recognize you.
                 </p>
-              )}
-            </div>
-          )}
+              </div>
 
-          {/* 3. Date of Birth (18+ Check) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-primary" />
-                Date of Birth (18+ Required)
-              </Label>
-              <span
-                className={`text-[11px] font-bold ${
-                  isUnderage ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
-                }`}
-              >
-                {isUnderage ? `${calculatedAge} yrs (Must be 18+)` : `${calculatedAge} yrs ✓`}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <Select value={birthMonth} onValueChange={setBirthMonth}>
-                <SelectTrigger className="h-10 text-xs" aria-label="Birth month">
-                  <SelectValue placeholder="Month" />
-                </SelectTrigger>
-                <SelectContent>
-                  {MONTHS.map((m) => (
-                    <SelectItem key={m.value} value={m.value}>
-                      {m.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={birthDay} onValueChange={setBirthDay}>
-                <SelectTrigger className="h-10 text-xs" aria-label="Birth day">
-                  <SelectValue placeholder="Day" />
-                </SelectTrigger>
-                <SelectContent>
-                  {DAYS.map((d) => (
-                    <SelectItem key={d} value={d}>
-                      {d}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={birthYear} onValueChange={setBirthYear}>
-                <SelectTrigger className="h-10 text-xs" aria-label="Birth year">
-                  <SelectValue placeholder="Year" />
-                </SelectTrigger>
-                <SelectContent>
-                  {YEARS.map((y) => (
-                    <SelectItem key={y} value={y}>
-                      {y}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* 4. Password (Email sign-up only) with Show/Hide Eye Toggle & Live Requirement Checklist */}
-          {signupMethod === 'email' && (
-          <FormField
-            control={form.control}
-            name="password"
-            render={({ field }) => {
-              const pwCheck = validateLonkindPassword(field.value || '');
-              const items = [
-                { ok: pwCheck.minLength, label: '8+ chars' },
-                { ok: pwCheck.hasUppercase, label: 'Uppercase (A-Z)' },
-                { ok: pwCheck.hasLowercase, label: 'Lowercase (a-z)' },
-                { ok: pwCheck.hasNumber, label: 'Number (0-9)' },
-              ];
-              return (
-                <FormItem className="space-y-1.5">
-                  <FormLabel className="text-xs font-semibold">Password</FormLabel>
-                  <FormControl>
-                    <div className="relative">
+              <FormField
+                control={form.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem className="space-y-1.5">
+                    <FormLabel className="text-xs font-semibold">Full Name</FormLabel>
+                    <FormControl>
                       <Input
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="8+ chars, uppercase, lowercase & number"
-                        autoComplete="new-password"
-                        className="h-10 pr-10"
+                        autoFocus
+                        placeholder="e.g., Jordan Taylor"
+                        autoComplete="name"
+                        maxLength={MAX_FULL_NAME_LEN}
+                        className="h-11"
                         {...field}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        title={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </FormControl>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
-                    {items.map((item) => (
-                      <span
-                        key={item.label}
-                        className={`text-[11px] flex items-center gap-1 transition-colors ${
-                          item.ok
-                            ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                            : 'text-muted-foreground'
-                        }`}
-                      >
-                        <CheckCircle2
-                          className={`h-3 w-3 shrink-0 ${item.ok ? 'opacity-100' : 'opacity-35'}`}
-                        />
-                        {item.label}
-                      </span>
-                    ))}
-                  </div>
-                  <FormMessage className="text-xs" />
-                </FormItem>
-              );
-            }}
-          />
+                    </FormControl>
+                    <FormMessage className="text-xs" />
+                    {namePreview?.valid && namePreview.formattedName !== field.value.trim() && (
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
+                        <span>Will be saved as &ldquo;{namePreview.formattedName}&rdquo;</span>
+                      </p>
+                    )}
+                  </FormItem>
+                )}
+              />
+
+              <Button
+                type="button"
+                onClick={handleNextStep}
+                className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
+              >
+                Next
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
           )}
 
-          {/* 5. Single Combined Terms, Privacy, 18+ & Real-Name Guidelines Checkbox */}
-          <FormField
-            control={form.control}
-            name="agreeTermsAndGuidelines"
-            render={({ field }) => (
-              <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
-                <div className="flex items-start gap-2.5">
-                  <FormControl>
-                    <Checkbox
-                      id="signup-agree-all"
-                      checked={field.value}
-                      onCheckedChange={(v) => field.onChange(Boolean(v))}
-                      className="mt-0.5"
-                    />
-                  </FormControl>
-                  <label
-                    htmlFor="signup-agree-all"
-                    className="text-xs leading-snug text-foreground cursor-pointer select-none"
-                  >
-                    <span className="font-semibold flex items-center gap-1 mb-0.5">
-                      <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-                      Terms, Privacy, 18+ &amp; Community Guidelines
-                    </span>
-                    I confirm I am at least <strong>18 years old</strong>, registering with my real
-                    full name, and agree to Lonkind&apos;s{' '}
-                    <Link
-                      href="/terms"
-                      target="_blank"
-                      className="underline text-primary hover:opacity-80"
-                    >
-                      Terms of Service
-                    </Link>
-                    ,{' '}
-                    <Link
-                      href="/privacy"
-                      target="_blank"
-                      className="underline text-primary hover:opacity-80"
-                    >
-                      Privacy Policy
-                    </Link>
-                    , and{' '}
-                    <Link
-                      href="/rules"
-                      target="_blank"
-                      className="underline text-primary hover:opacity-80"
-                    >
-                      Community Guidelines
-                    </Link>
-                    .
-                  </label>
-                </div>
-                <FormMessage className="text-xs" />
-              </FormItem>
-            )}
-          />
+          {/* STEP 2: AGE / DATE OF BIRTH */}
+          {wizardStep === 'age' && (
+            <div className="space-y-3.5">
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-primary" />
+                  When&apos;s your birthday?
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Confirm your age to keep Lonkind safe. You must be at least 18 years old.
+                </p>
+              </div>
 
-          <Button
-            type="submit"
-            className="w-full h-11 rounded-xl font-bold text-sm shadow-md active:scale-[0.98] transition-transform"
-            disabled={isLoading || isUnderage}
-          >
-            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isLoading
-              ? signupMethod === 'phone'
-                ? 'Sending 6-Digit Code...'
-                : 'Creating Account...'
-              : signupMethod === 'phone'
-              ? 'Send 6-Digit SMS Code'
-              : 'Create Account'}
-          </Button>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold">Date of Birth (18+ Required)</Label>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      isUnderage ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {isUnderage ? `${calculatedAge} yrs (Must be 18+)` : `${calculatedAge} yrs ✓`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <Select value={birthMonth} onValueChange={setBirthMonth}>
+                    <SelectTrigger className="h-11 text-xs" aria-label="Birth month">
+                      <SelectValue placeholder="Month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MONTHS.map((m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  <Select value={birthDay} onValueChange={setBirthDay}>
+                    <SelectTrigger className="h-11 text-xs" aria-label="Birth day">
+                      <SelectValue placeholder="Day" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DAYS.map((d) => (
+                        <SelectItem key={d} value={d}>
+                          {d}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  <Select value={birthYear} onValueChange={setBirthYear}>
+                    <SelectTrigger className="h-11 text-xs" aria-label="Birth year">
+                      <SelectValue placeholder="Year" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {YEARS.map((y) => (
+                        <SelectItem key={y} value={y}>
+                          {y}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                onClick={handleNextStep}
+                disabled={isUnderage}
+                className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
+              >
+                Next
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
+
+          {/* STEP 3: EMAIL (WITH LOCKED "USE PHONE NUMBER" SWITCH OPTION BELOW) */}
+          {wizardStep === 'contact' && (
+            <div className="space-y-3.5">
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
+                  {signupMethod === 'email' ? (
+                    <Mail className="h-4 w-4 text-primary" />
+                  ) : (
+                    <Phone className="h-4 w-4 text-primary" />
+                  )}
+                  {signupMethod === 'email'
+                    ? "What's your email address?"
+                    : "What's your phone number?"}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {signupMethod === 'email'
+                    ? "We'll send a 6-digit verification code to confirm your Gmail account."
+                    : "We'll send a 6-digit code to confirm your mobile number."}
+                </p>
+              </div>
+
+              {signupMethod === 'email' ? (
+                <FormField
+                  control={form.control}
+                  name="email"
+                  render={({ field }) => (
+                    <FormItem className="space-y-1.5">
+                      <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoFocus
+                          type="email"
+                          placeholder="yourname@gmail.com"
+                          autoComplete="email"
+                          className="h-11"
+                          {...field}
+                        />
+                      </FormControl>
+                      <p className="text-[11px] text-muted-foreground">
+                        Must be a primary Google @gmail.com address (no disposable emails or + aliases).
+                      </p>
+                      <FormMessage className="text-xs" />
+                    </FormItem>
+                  )}
+                />
+              ) : (
+                <div className="space-y-2">
+                  <Label htmlFor="signup-phone-input" className="text-xs font-semibold">
+                    Phone Number
+                  </Label>
+                  <div className="flex gap-2">
+                    <Select value={countryCode} onValueChange={setCountryCode}>
+                      <SelectTrigger className="w-[108px] h-11 text-xs shrink-0" aria-label="Country code">
+                        <SelectValue placeholder="Code" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-64">
+                        {countries.map((country) => (
+                          <SelectItem key={`${country.code}-${country.dial_code}`} value={country.dial_code}>
+                            {country.code} ({country.dial_code})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      id="signup-phone-input"
+                      autoFocus
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
+                      placeholder="801 234 5678"
+                      value={phoneInput}
+                      onChange={(e) => {
+                        setPhoneInput(e.target.value);
+                        if (phoneError) setPhoneError(null);
+                      }}
+                      className="h-11 flex-1"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[11px] text-muted-foreground">Send 6-digit code via:</span>
+                    <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryChannel('sms')}
+                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                          deliveryChannel === 'sms'
+                            ? 'bg-background text-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        SMS
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryChannel('whatsapp')}
+                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                          deliveryChannel === 'whatsapp'
+                            ? 'bg-background text-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        WhatsApp
+                      </button>
+                    </div>
+                  </div>
+                  {phoneError && (
+                    <p role="alert" className="text-xs font-medium text-destructive">
+                      {phoneError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <Button
+                type="button"
+                onClick={handleNextStep}
+                className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
+              >
+                Next
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+
+              {/* Dedicated Switch Option Below Email: Use Phone Number (Locked for now) */}
+              <div className="pt-1 space-y-1.5">
+                {signupMethod === 'email' ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={phoneLocked}
+                      onClick={() => {
+                        if (phoneLocked) return;
+                        setSignupMethod('phone');
+                        form.clearErrors(['email', 'password']);
+                        setPhoneError(null);
+                      }}
+                      className="w-full h-10 rounded-xl text-xs font-bold gap-2 border-border/70"
+                    >
+                      {phoneLocked ? (
+                        <>
+                          <Lock className="h-3.5 w-3.5 text-amber-500" />
+                          <span>Use phone number instead</span>
+                          <span className="ml-auto rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-bold text-amber-500">
+                            Locked
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Phone className="h-3.5 w-3.5" />
+                          <span>Use phone number instead</span>
+                        </>
+                      )}
+                    </Button>
+                    {phoneLocked && (
+                      <p className="text-[11px] text-center text-muted-foreground">
+                        Phone sign-up is temporarily locked — please continue with Gmail.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setSignupMethod('email');
+                      setPhoneError(null);
+                    }}
+                    className="w-full h-10 rounded-xl text-xs font-bold gap-2"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>Use email address instead</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4: PASSWORD */}
+          {wizardStep === 'password' && signupMethod === 'email' && (
+            <div className="space-y-3.5">
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-primary" />
+                  Create a password
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Choose a strong password to protect your Lonkind account and wallet.
+                </p>
+              </div>
+
+              <FormField
+                control={form.control}
+                name="password"
+                render={({ field }) => {
+                  const pwCheck = validateLonkindPassword(field.value || '');
+                  const items = [
+                    { ok: pwCheck.minLength, label: '8+ chars' },
+                    { ok: pwCheck.hasUppercase, label: 'Uppercase (A-Z)' },
+                    { ok: pwCheck.hasLowercase, label: 'Lowercase (a-z)' },
+                    { ok: pwCheck.hasNumber, label: 'Number (0-9)' },
+                  ];
+                  return (
+                    <FormItem className="space-y-1.5">
+                      <FormLabel className="text-xs font-semibold">Password</FormLabel>
+                      <FormControl>
+                        <div className="relative">
+                          <Input
+                            autoFocus
+                            type={showPassword ? 'text' : 'password'}
+                            placeholder="8+ chars, uppercase, lowercase & number"
+                            autoComplete="new-password"
+                            className="h-11 pr-10"
+                            {...field}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                            title={showPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showPassword ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                      </FormControl>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                        {items.map((item) => (
+                          <span
+                            key={item.label}
+                            className={`text-[11px] flex items-center gap-1 transition-colors ${
+                              item.ok
+                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                : 'text-muted-foreground'
+                            }`}
+                          >
+                            <CheckCircle2
+                              className={`h-3 w-3 shrink-0 ${item.ok ? 'opacity-100' : 'opacity-35'}`}
+                            />
+                            {item.label}
+                          </span>
+                        ))}
+                      </div>
+                      <FormMessage className="text-xs" />
+                    </FormItem>
+                  );
+                }}
+              />
+
+              <Button
+                type="button"
+                onClick={handleNextStep}
+                className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
+              >
+                Next
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
+
+          {/* STEP 5: FINAL PAGE — TERMS, PRIVACY & YOUR RIGHTS */}
+          {wizardStep === 'terms' && (
+            <div className="space-y-3.5">
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold tracking-tight flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-primary" />
+                  Terms, Privacy &amp; Your Rights
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Review your details and our community terms before creating your account.
+                </p>
+              </div>
+
+              {/* Compact Review Summary */}
+              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Name</span>
+                  <span className="font-bold text-foreground truncate">
+                    {namePreview?.formattedName || watchedName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Age</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    {calculatedAge} yrs (18+ ✓)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    {signupMethod === 'email' ? 'Email' : 'Phone'}
+                  </span>
+                  <span className="font-bold text-foreground truncate">
+                    {signupMethod === 'email' ? watchedEmail : `${countryCode} ${phoneInput}`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Key Rights & Platform Summary */}
+              <div className="rounded-xl border border-border/60 bg-background/60 p-3 space-y-1.5 text-[11px] text-muted-foreground leading-relaxed">
+                <p className="font-bold text-foreground text-xs">Your Rights on Lonkind</p>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    <strong className="text-foreground">You own your content:</strong> You retain ownership of posts, videos, and streams you create.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Privacy &amp; Deletion Rights:</strong> We never sell your personal data. You can export or permanently delete your account anytime in Settings.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Authentic Community:</strong> 18+ real-name platform — zero follower-selling, spam, or harassment.
+                  </li>
+                </ul>
+              </div>
+
+              {/* Legal Consent Checkbox */}
+              <FormField
+                control={form.control}
+                name="agreeTermsAndGuidelines"
+                render={({ field }) => (
+                  <FormItem className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-1">
+                    <div className="flex items-start gap-2.5">
+                      <FormControl>
+                        <Checkbox
+                          id="signup-agree-all"
+                          checked={field.value}
+                          onCheckedChange={(v) => field.onChange(Boolean(v))}
+                          className="mt-0.5"
+                        />
+                      </FormControl>
+                      <label
+                        htmlFor="signup-agree-all"
+                        className="text-xs leading-snug text-foreground cursor-pointer select-none"
+                      >
+                        I confirm I am at least <strong>18 years old</strong>, registering with my real
+                        full name, and agree to Lonkind&apos;s{' '}
+                        <Link
+                          href="/terms"
+                          target="_blank"
+                          className="underline text-primary hover:opacity-80"
+                        >
+                          Terms of Service
+                        </Link>
+                        ,{' '}
+                        <Link
+                          href="/privacy"
+                          target="_blank"
+                          className="underline text-primary hover:opacity-80"
+                        >
+                          Privacy Policy
+                        </Link>
+                        ,{' '}
+                        <Link
+                          href="/refund-policy"
+                          target="_blank"
+                          className="underline text-primary hover:opacity-80"
+                        >
+                          Refund Policy
+                        </Link>
+                        , and{' '}
+                        <Link
+                          href="/rules"
+                          target="_blank"
+                          className="underline text-primary hover:opacity-80"
+                        >
+                          Community Guidelines
+                        </Link>
+                        .
+                      </label>
+                    </div>
+                    <FormMessage className="text-xs" />
+                  </FormItem>
+                )}
+              />
+
+              <Button
+                type="submit"
+                className="w-full h-11 rounded-xl font-bold text-sm shadow-md active:scale-[0.98] transition-transform"
+                disabled={isLoading || isUnderage}
+              >
+                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {isLoading
+                  ? signupMethod === 'phone'
+                    ? 'Sending 6-Digit Code...'
+                    : 'Creating Account...'
+                  : signupMethod === 'phone'
+                  ? 'Agree & Send 6-Digit Code'
+                  : 'Agree & Create Account'}
+              </Button>
+            </div>
+          )}
         </form>
       </Form>
 

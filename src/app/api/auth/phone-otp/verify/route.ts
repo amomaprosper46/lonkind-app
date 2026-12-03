@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { verifyMandatoryOtp } from '@/services/otpFailoverRouter';
 import {
+  isPhoneVerificationLocked,
+  PHONE_VERIFICATION_LOCKED_CODE,
+  PHONE_VERIFICATION_LOCKED_MESSAGE,
+} from '@/lib/phone-verification-lock';
+import {
   checkRateLimit,
   getClientIp,
   RATE_LIMIT_PRESETS,
@@ -17,6 +22,12 @@ export const dynamic = 'force-dynamic';
  * `phone_registry/{e164Phone}` (strict 1-phone-per-account uniqueness).
  */
 export async function POST(req: NextRequest) {
+  if (isPhoneVerificationLocked()) {
+    return NextResponse.json(
+      { error: PHONE_VERIFICATION_LOCKED_MESSAGE, code: PHONE_VERIFICATION_LOCKED_CODE },
+      { status: 503 }
+    );
+  }
   const authHeader = req.headers.get('Authorization') || '';
   if (!authHeader.startsWith('Bearer ')) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });

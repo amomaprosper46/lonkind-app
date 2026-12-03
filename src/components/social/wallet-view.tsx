@@ -8,8 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
-import { Loader2, Gem, Coins, Sparkles, PlusCircle, ArrowDown, ArrowUp, Globe, Phone, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { Loader2, Gem, Coins, Sparkles, PlusCircle, ArrowDown, ArrowUp, Globe, Phone, CheckCircle2, ShieldAlert, Receipt } from 'lucide-react';
 import { PhoneVerificationDialog } from './phone-verification-dialog';
+import { TransactionReceiptDialog, type ReceiptData } from './transaction-receipt-dialog';
+import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
+import { resolveProEntitlements } from '@/lib/pro-membership';
 import { type CurrentUser } from './social-dashboard';
 import { db, auth } from '@/lib/firebase';
 import { collection, query, where, orderBy, limit, onSnapshot, Timestamp } from 'firebase/firestore';
@@ -43,9 +46,42 @@ const coinPackages = [
     { coins: 25000, priceMult: 18000, bonus: 'Super Value' },
 ];
 
-interface PurchaseTransaction { id: string; coinsAdded: number; amount: number; amountNaira?: number; currency?: string; status: string; time: Timestamp; }
+interface PurchaseTransaction {
+    id: string;
+    type?: string;
+    coinsAdded?: number;
+    coins?: number;
+    baseCoins?: number;
+    bonusCoins?: number;
+    amount?: number;
+    amountNaira?: number;
+    currency?: string;
+    gateway?: string;
+    provider?: string;
+    description?: string;
+    status: string;
+    time: Timestamp;
+    createdAt?: Timestamp;
+}
 interface EarningTransaction { id: string; fromUserName: string; coins: number; diamonds: number; time: Timestamp; giftName?: string; giftEmoji?: string; }
-interface PayoutTransaction { id: string; diamondAmount: number; amount: number; amountNaira?: number; currency?: string; status: string; time: Timestamp; }
+interface PayoutTransaction {
+    id: string;
+    diamondAmount: number;
+    amount: number;
+    amountNaira?: number;
+    grossAmount?: number;
+    platformFee?: number;
+    platformFeeRate?: number;
+    currency?: string;
+    bankCode?: string;
+    bankName?: string;
+    accountNumber?: string;
+    accountName?: string;
+    gateway?: string;
+    provider?: string;
+    status: string;
+    time: Timestamp;
+}
 
 const getTimestampMillis = (t: any): number => {
     if (!t) return 0;
@@ -95,7 +131,12 @@ export default function WalletView({ currentUser }: WalletViewProps) {
     const [isResolving, setIsResolving] = useState(false);
     const [allowManualAccountName, setAllowManualAccountName] = useState(false);
     const [isPhoneDialogOpen, setIsPhoneDialogOpen] = useState(false);
+    const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
     const [localVerifiedPhone, setLocalVerifiedPhone] = useState<string | null>(null);
+    const proEntitlements = resolveProEntitlements(currentUser as any);
+    const payoutFeeRate = proEntitlements.payoutFeeRate;
+    const payoutKeepRate = proEntitlements.creatorKeepRate;
+    const payoutFeePercent = Math.round(payoutFeeRate * 100);
 
     const isSuperAdmin =
         (currentUser as any)?.role === 'super_admin' ||
@@ -106,7 +147,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
         ((currentUser as any)?.phoneVerified === true && (currentUser as any)?.phoneNumber
             ? String((currentUser as any).phoneNumber)
             : null);
-    const isPhoneVerifiedForPayout = Boolean(verifiedPhone || isSuperAdmin);
+    const isPhoneVerifiedForPayout = Boolean(isPhoneVerificationLocked() || verifiedPhone || isSuperAdmin);
 
     const form = useForm<z.infer<typeof payoutFormSchema>>({
         resolver: zodResolver(payoutFormSchema),
@@ -155,12 +196,20 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                 const data = d.data();
                 return {
                     id: d.id,
-                    amount: data.amount || data.amountNaira || 0,
+                    amount: Number(data.amountPaid ?? data.amount ?? data.amountNaira ?? 0),
                     amountNaira: data.amountNaira,
+                    grossAmount: typeof data.grossAmount === 'number' ? data.grossAmount : undefined,
+                    platformFee: typeof data.platformFee === 'number' ? data.platformFee : undefined,
+                    platformFeeRate: typeof data.platformFeeRate === 'number' ? data.platformFeeRate : undefined,
                     currency: data.currency || 'NGN',
-                    status: data.status,
+                    bankCode: data.bankCode,
+                    bankName: data.bankName,
+                    accountNumber: data.accountNumber,
+                    accountName: data.accountName,
+                    gateway: data.gateway || data.provider || (String(d.id).startsWith('payout_ps_') ? 'Paystack' : 'Flutterwave'),
+                    status: data.status || 'processing',
                     time: data.createdAt || data.updatedAt,
-                    diamondAmount: data.diamondAmount,
+                    diamondAmount: Number(data.diamondAmount || 0),
                 } as PayoutTransaction;
             });
             list.sort((a, b) => getTimestampMillis(b.time) - getTimestampMillis(a.time));
@@ -612,37 +661,112 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                     
                      <Card>
                         <CardHeader>
-                            <CardTitle>Recent Purchases</CardTitle>
-                            <CardDescription>Your recent coin purchases via Flutterwave.</CardDescription>
+                            <CardTitle className="flex items-center gap-2">
+                                <Receipt className="h-5 w-5 text-primary" />
+                                Transaction History &amp; Receipts
+                            </CardTitle>
+                            <CardDescription>Click any transaction to view, copy, or print an official Lonkind receipt.</CardDescription>
                         </CardHeader>
                         <CardContent>
                             {isLoading ? <Loader2 className="h-6 w-6 animate-spin"/> : purchaseTxs.length > 0 ? (
-                                <div className="space-y-4">
+                                <div className="space-y-3">
                                     {purchaseTxs.map(tx => {
-                                        const displayAmt = tx.amount || tx.amountNaira || 0;
-                                        const displayCurr = tx.currency || 'NGN';
+                                        const displayAmt = Number(tx.amount || tx.amountNaira || 0);
+                                        const displayCurr = String(tx.currency || 'NGN').toUpperCase();
+                                        const currObj = SUPPORTED_COUNTRIES.find(c => c.currency === displayCurr) || SUPPORTED_COUNTRIES[0];
+                                        const txType = String(tx.type || 'coin_purchase').toLowerCase();
+                                        const coinDelta =
+                                            typeof tx.coinsAdded === 'number' && tx.coinsAdded !== 0
+                                                ? tx.coinsAdded
+                                                : typeof tx.coins === 'number'
+                                                ? tx.coins
+                                                : 0;
+                                        const titleLabel =
+                                            txType === 'pro_subscription'
+                                                ? 'Lonkind Pro Membership'
+                                                : txType === 'ad_spend'
+                                                ? 'Photo / Video Promotion'
+                                                : txType === 'creator_subscription'
+                                                ? 'Creator VIP Membership'
+                                                : txType === 'marketplace_purchase'
+                                                ? 'Marketplace Purchase'
+                                                : `Coin Purchase (${displayCurr})`;
+                                        const gatewayLabel =
+                                            tx.gateway ||
+                                            tx.provider ||
+                                            (txType === 'coin_purchase' ? 'Flutterwave' : 'Lonkind Coins Wallet');
+                                        const txTimeText = formatTxTime(tx.time || tx.createdAt);
+                                        const isSuccess = ['success', 'successful', 'completed', 'paid'].includes(
+                                            String(tx.status || 'completed').toLowerCase()
+                                        );
+
+                                        const openPurchaseReceipt = () =>
+                                            setActiveReceipt({
+                                                kind: 'purchase',
+                                                reference: tx.id,
+                                                title: titleLabel,
+                                                status: tx.status || 'completed',
+                                                formattedDate: txTimeText,
+                                                accountHolderName: currentUser.name || 'Lonkind Member',
+                                                accountHandle: currentUser.handle,
+                                                accountEmail: currentUser.email,
+                                                currency: displayCurr,
+                                                currencySymbol: currObj.symbol,
+                                                gateway: gatewayLabel,
+                                                coinsCredited: coinDelta,
+                                                baseCoins: typeof tx.baseCoins === 'number' ? tx.baseCoins : undefined,
+                                                bonusCoins: typeof tx.bonusCoins === 'number' ? tx.bonusCoins : undefined,
+                                                amountPaid: displayAmt > 0 ? displayAmt : undefined,
+                                                description: tx.description,
+                                            });
+
                                         return (
-                                            <div key={tx.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="p-2 bg-green-100 dark:bg-green-900/50 rounded-full"><PlusCircle className="h-5 w-5 text-green-600 dark:text-green-400" /></div>
-                                                    <div>
-                                                        <p className="font-semibold flex items-center gap-2">
-                                                            Coin Purchase ({displayCurr})
-                                                            <span className={`text-[10px] px-1.5 py-0.5 rounded capitalize font-mono ${tx.status === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-yellow-500/10 text-yellow-600'}`}>{tx.status || 'success'}</span>
+                                            <div key={tx.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-muted/40 border border-border/70 hover:border-primary/40 transition-colors">
+                                                <div className="flex items-start gap-3 min-w-0">
+                                                    <div className={`p-2 rounded-full shrink-0 ${coinDelta < 0 ? 'bg-amber-500/15' : 'bg-emerald-500/15'}`}>
+                                                        <PlusCircle className={`h-5 w-5 ${coinDelta < 0 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <p className="font-semibold text-sm flex flex-wrap items-center gap-2">
+                                                            <span className="truncate">{titleLabel}</span>
+                                                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isSuccess ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-600'}`}>
+                                                                {isSuccess ? 'Completed' : tx.status || 'Pending'}
+                                                            </span>
                                                         </p>
-                                                        <p className="text-xs text-muted-foreground">{formatTxTime(tx.time)}</p>
-                                                        <p className="text-[10px] font-mono text-muted-foreground mt-0.5 select-all">Ref: {tx.id}</p>
+                                                        {tx.description && (
+                                                            <p className="text-xs text-muted-foreground truncate">{tx.description}</p>
+                                                        )}
+                                                        <p className="text-[11px] text-muted-foreground mt-0.5">{txTimeText || 'Recent'}</p>
                                                     </div>
                                                 </div>
-                                                <div className="text-right">
-                                                    <p className="font-bold text-green-600 dark:text-green-400">+{tx.coinsAdded || 0} Coins</p>
-                                                    <p className="text-xs text-muted-foreground font-medium">-{displayCurr} {displayAmt.toLocaleString()}</p>
+                                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                                    <div className="text-left sm:text-right">
+                                                        {coinDelta !== 0 && (
+                                                            <p className={`font-bold text-sm ${coinDelta > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>
+                                                                {coinDelta > 0 ? '+' : ''}{coinDelta.toLocaleString()} Coins
+                                                            </p>
+                                                        )}
+                                                        {displayAmt > 0 && (
+                                                            <p className="text-xs text-muted-foreground font-medium">
+                                                                {currObj.symbol}{displayAmt.toLocaleString()} {displayCurr}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={openPurchaseReceipt}
+                                                        className="rounded-lg h-8 text-xs font-bold gap-1 shrink-0"
+                                                    >
+                                                        <Receipt className="h-3.5 w-3.5" /> Receipt
+                                                    </Button>
                                                 </div>
                                             </div>
                                         );
                                     })}
                                 </div>
-                            ) : <p className="text-center text-sm text-muted-foreground p-6">No purchase history.</p>}
+                            ) : <p className="text-center text-sm text-muted-foreground p-6">No purchase history yet.</p>}
                         </CardContent>
                     </Card>
                 </TabsContent>
@@ -761,8 +885,8 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                                                 {Number(form.watch('diamondAmount')) > 0 && (() => {
                                                     const diamondsEntered = Number(form.watch('diamondAmount')) || 0;
                                                     const grossVal = Number((diamondsEntered * currentGeo.diamondRate).toFixed(2));
-                                                    const feeVal = Number((grossVal * 0.25).toFixed(2));
-                                                    const netVal = Number((grossVal * 0.75).toFixed(2));
+                                                    const feeVal = Number((grossVal * payoutFeeRate).toFixed(2));
+                                                    const netVal = Number((grossVal * payoutKeepRate).toFixed(2));
                                                     return (
                                                         <div className="p-3 rounded-xl bg-muted/50 border text-xs space-y-1.5">
                                                             <div className="flex justify-between text-muted-foreground">
@@ -770,7 +894,10 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                                                                 <span>{currentGeo.symbol}{grossVal.toLocaleString()}</span>
                                                             </div>
                                                             <div className="flex justify-between text-muted-foreground">
-                                                                <span>Platform & Gateway Fee (25%)</span>
+                                                                <span>
+                                                                    Platform &amp; Gateway Fee ({payoutFeePercent}%
+                                                                    {proEntitlements.isPro ? ' — Lonkind Pro' : ''})
+                                                                </span>
                                                                 <span>-{currentGeo.symbol}{feeVal.toLocaleString()}</span>
                                                             </div>
                                                             <div className="flex justify-between font-bold text-foreground pt-1 border-t">
@@ -782,7 +909,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                                                 })()}
                                                 <Button type="submit" className="w-full font-bold" disabled={form.formState.isSubmitting}>
                                                     {form.formState.isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
-                                                    Request Payout of {currentGeo.symbol}{Number(((Number(form.watch('diamondAmount')) || 0) * currentGeo.diamondRate * 0.75).toFixed(2)).toLocaleString()} ({currentGeo.currency})
+                                                    Request Payout of {currentGeo.symbol}{Number(((Number(form.watch('diamondAmount')) || 0) * currentGeo.diamondRate * payoutKeepRate).toFixed(2)).toLocaleString()} ({currentGeo.currency})
                                                 </Button>
                                             </form>
                                         </Form>
@@ -818,38 +945,114 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                                 </CardContent>
                             </Card>
                             <Card>
-                                <CardHeader><CardTitle>Global Payout History</CardTitle></CardHeader>
+                                <CardHeader>
+                                    <CardTitle className="flex items-center gap-2">
+                                        <Receipt className="h-5 w-5 text-indigo-500" />
+                                        Global Payout History &amp; Receipts
+                                    </CardTitle>
+                                    <CardDescription>Open any withdrawal to view or print your official creator payout receipt.</CardDescription>
+                                </CardHeader>
                                 <CardContent>
                                      {isLoading ? <Loader2 className="h-6 w-6 animate-spin"/> : payoutTxs.length > 0 ? (
-                                        <div className="space-y-4">
+                                        <div className="space-y-3">
                                             {payoutTxs.map(tx => {
-                                                const displayAmt = tx.amount || tx.amountNaira || 0;
-                                                const displayCurr = tx.currency || 'NGN';
+                                                const displayAmt = Number(tx.amount || tx.amountNaira || 0);
+                                                const displayCurr = String(tx.currency || 'NGN').toUpperCase();
                                                 const currObj = SUPPORTED_COUNTRIES.find(c => c.currency === displayCurr) || SUPPORTED_COUNTRIES[0];
+                                                const grossCalc =
+                                                    typeof tx.grossAmount === 'number' && tx.grossAmount > 0
+                                                        ? tx.grossAmount
+                                                        : tx.diamondAmount > 0
+                                                        ? Number((tx.diamondAmount * currObj.diamondRate).toFixed(2))
+                                                        : displayAmt;
+                                                const feeCalc =
+                                                    typeof tx.platformFee === 'number'
+                                                        ? tx.platformFee
+                                                        : Math.max(0, Number((grossCalc - displayAmt).toFixed(2)));
+                                                const feePct =
+                                                    typeof tx.platformFeeRate === 'number'
+                                                        ? Math.round(tx.platformFeeRate * 100)
+                                                        : grossCalc > 0
+                                                        ? Math.round((feeCalc / grossCalc) * 100)
+                                                        : 25;
+                                                const timeText = formatTxTime(tx.time);
+
+                                                const openPayoutReceipt = () =>
+                                                    setActiveReceipt({
+                                                        kind: 'payout',
+                                                        reference: tx.id,
+                                                        title: `Creator Payout (${displayCurr})`,
+                                                        status: tx.status || 'processing',
+                                                        formattedDate: timeText,
+                                                        accountHolderName: currentUser.name || 'Creator',
+                                                        accountHandle: currentUser.handle,
+                                                        accountEmail: currentUser.email,
+                                                        currency: displayCurr,
+                                                        currencySymbol: currObj.symbol,
+                                                        gateway: tx.gateway || 'Flutterwave',
+                                                        diamondAmount: tx.diamondAmount,
+                                                        grossAmount: grossCalc,
+                                                        platformFee: feeCalc,
+                                                        platformFeePercent: feePct,
+                                                        netPayoutAmount: displayAmt,
+                                                        bankName: tx.bankName || tx.bankCode,
+                                                        accountNumber: tx.accountNumber,
+                                                        beneficiaryName: tx.accountName,
+                                                    });
+
                                                 return (
-                                                    <div key={tx.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border">
-                                                        <div className="flex items-center gap-3">
-                                                             <div className="p-2 bg-indigo-100 dark:bg-indigo-900/50 rounded-full"><ArrowUp className="h-5 w-5 text-indigo-600 dark:text-indigo-400" /></div>
-                                                            <div>
-                                                                <p className="font-semibold text-sm">Payout Request ({displayCurr})</p>
-                                                                <p className="text-xs text-muted-foreground">{formatTxTime(tx.time)}</p>
-                                                                <p className="text-[10px] font-mono text-muted-foreground mt-0.5 select-all">Ref: {tx.id}</p>
+                                                    <div key={tx.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-muted/40 border border-border/70 hover:border-indigo-500/40 transition-colors">
+                                                        <div className="flex items-start gap-3 min-w-0">
+                                                            <div className="p-2 bg-indigo-500/15 rounded-full shrink-0"><ArrowUp className="h-5 w-5 text-indigo-600 dark:text-indigo-400" /></div>
+                                                            <div className="min-w-0">
+                                                                <p className="font-semibold text-sm flex flex-wrap items-center gap-2">
+                                                                    <span>Creator Payout ({displayCurr})</span>
+                                                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 font-bold capitalize">
+                                                                        {String(tx.status || 'processing').replace(/_/g, ' ')}
+                                                                    </span>
+                                                                </p>
+                                                                <p className="text-xs text-muted-foreground">
+                                                                    {tx.diamondAmount > 0 ? `${tx.diamondAmount.toLocaleString()} Diamonds • ` : ''}
+                                                                    {tx.accountName || tx.bankName || tx.gateway || 'Bank Transfer'}
+                                                                </p>
+                                                                <p className="text-[11px] text-muted-foreground mt-0.5">{timeText || 'Recent'}</p>
                                                             </div>
                                                         </div>
-                                                        <div className='text-right'>
-                                                            <p className="font-bold text-indigo-600 dark:text-indigo-400">-{currObj.symbol}{displayAmt.toLocaleString()}</p>
-                                                            <p className="text-xs text-muted-foreground capitalize font-medium">{tx.status}</p>
+                                                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                                            <div className="text-left sm:text-right">
+                                                                <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400">
+                                                                    {currObj.symbol}{displayAmt.toLocaleString()}
+                                                                </p>
+                                                                <p className="text-[11px] text-muted-foreground">Net payout</p>
+                                                            </div>
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                onClick={openPayoutReceipt}
+                                                                className="rounded-lg h-8 text-xs font-bold gap-1 shrink-0"
+                                                            >
+                                                                <Receipt className="h-3.5 w-3.5" /> Receipt
+                                                            </Button>
                                                         </div>
                                                     </div>
                                                 );
                                             })}
                                         </div>
-                                    ) : <p className="text-center text-sm text-muted-foreground p-6">No payout history.</p>}
+                                    ) : <p className="text-center text-sm text-muted-foreground p-6">No payout history yet.</p>}
                                 </CardContent>
                             </Card>
                         </div>
                 </TabsContent>
             </Tabs>
+
+            <TransactionReceiptDialog
+                open={Boolean(activeReceipt)}
+                onOpenChange={(open) => {
+                    if (!open) setActiveReceipt(null);
+                }}
+                receipt={activeReceipt}
+            />
 
             <PhoneVerificationDialog
                 open={isPhoneDialogOpen}

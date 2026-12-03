@@ -36,9 +36,11 @@ import {
   Database,
   X,
   CheckCircle2,
+  Lock,
   Phone,
 } from 'lucide-react';
 import { PhoneVerificationDialog } from './phone-verification-dialog';
+import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -756,11 +758,17 @@ export default function SettingsView({
               <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="font-semibold text-sm flex items-center gap-1.5">
-                    <Phone className="h-4 w-4 text-emerald-500" />
+                    {isPhoneVerificationLocked() ? (
+                      <Lock className="h-4 w-4 text-amber-500" />
+                    ) : (
+                      <Phone className="h-4 w-4 text-emerald-500" />
+                    )}
                     Phone Number &amp; Payout Verification
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
+                    {isPhoneVerificationLocked()
+                      ? 'Temporarily locked — your verified Gmail account covers security and payouts.'
+                      : localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
                       ? `Verified phone: ${localVerifiedPhone || (user as any).phoneNumber}`
                       : 'Add and verify a phone number via 6-digit SMS code (required for payouts).'}
                   </p>
@@ -768,10 +776,13 @@ export default function SettingsView({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={isPhoneVerificationLocked()}
                   onClick={() => setIsPhoneDialogOpen(true)}
                   className="rounded-xl self-start sm:self-center"
                 >
-                  {localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
+                  {isPhoneVerificationLocked()
+                    ? 'Temporarily Locked'
+                    : localVerifiedPhone || ((user as any)?.phoneVerified && (user as any)?.phoneNumber)
                     ? 'Update Phone'
                     : 'Add Phone Number'}
                 </Button>

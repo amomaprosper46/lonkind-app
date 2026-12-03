@@ -5,6 +5,7 @@ const { loadTsModule } = require('./helpers.cjs');
 
 const passwordPolicy = loadTsModule('src/lib/password-policy.ts');
 const safeError = loadTsModule('src/utils/safeErrorMessage.ts');
+const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
 
 const mockUsers = {
   u_no_phone: { role: 'user', phoneVerified: false },
@@ -12,6 +13,7 @@ const mockUsers = {
   u_super_admin: { role: 'super_admin', phoneVerified: false },
 };
 const phoneGate = loadTsModule('src/lib/phone-verification-gate.ts', {
+  '@/lib/phone-verification-lock': phoneLock,
   '@/lib/firebase-admin': {
     adminDb: {
       collection: () => ({
@@ -64,29 +66,46 @@ async function main() {
     assert(!/security_email_otps|security_phone_auth_otps|insufficient permissions/i.test(out));
   });
 
-  await runTest('4. Progressive phone gate allows non-payout actions without phone', async () => {
-    const r = await phoneGate.assertPhoneVerifiedForAction('u_no_phone', 'purchasing coins');
-    assert.strictEqual(r.allowed, true);
-  });
-
-  await runTest('5. Progressive phone gate blocks payouts without verified phone', async () => {
+  await runTest('4. Phone verification lock defaults to locked & avoids trapping payouts', async () => {
+    delete process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION;
+    assert.strictEqual(phoneLock.isPhoneVerificationLocked(), true);
     const r = await phoneGate.assertPhoneVerifiedForAction('u_no_phone', 'requesting payouts', {
       enforceForLegacyPayouts: true,
     });
-    assert.strictEqual(r.allowed, false);
-    assert.strictEqual(r.code, 'PHONE_VERIFICATION_REQUIRED');
-
-    const ok = await phoneGate.assertPhoneVerifiedForAction('u_with_phone', 'requesting payouts', {
-      enforceForLegacyPayouts: true,
-    });
-    assert.strictEqual(ok.allowed, true);
+    assert.strictEqual(r.allowed, true);
   });
 
-  await runTest('6. Progressive phone gate always exempts super_admin (@mow)', async () => {
-    const r = await phoneGate.assertPhoneVerifiedForAction('u_super_admin', 'requesting payouts', {
-      enforceForLegacyPayouts: true,
-    });
-    assert.strictEqual(r.allowed, true);
+  await runTest('5. When unlocked, progressive phone gate blocks payouts without verified phone', async () => {
+    process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION = 'true';
+    try {
+      const nonPayout = await phoneGate.assertPhoneVerifiedForAction('u_no_phone', 'purchasing coins');
+      assert.strictEqual(nonPayout.allowed, true);
+
+      const r = await phoneGate.assertPhoneVerifiedForAction('u_no_phone', 'requesting payouts', {
+        enforceForLegacyPayouts: true,
+      });
+      assert.strictEqual(r.allowed, false);
+      assert.strictEqual(r.code, 'PHONE_VERIFICATION_REQUIRED');
+
+      const ok = await phoneGate.assertPhoneVerifiedForAction('u_with_phone', 'requesting payouts', {
+        enforceForLegacyPayouts: true,
+      });
+      assert.strictEqual(ok.allowed, true);
+    } finally {
+      delete process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION;
+    }
+  });
+
+  await runTest('6. When unlocked, progressive phone gate always exempts super_admin (@mow)', async () => {
+    process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION = 'true';
+    try {
+      const r = await phoneGate.assertPhoneVerifiedForAction('u_super_admin', 'requesting payouts', {
+        enforceForLegacyPayouts: true,
+      });
+      assert.strictEqual(r.allowed, true);
+    } finally {
+      delete process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION;
+    }
   });
 
   const failed = results.filter((r) => !r.passed).length;

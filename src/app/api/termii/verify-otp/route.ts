@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyTermiiOtp, formatPhoneNumberForTermii } from '@/lib/termii';
+import {
+  isPhoneVerificationLocked,
+  PHONE_VERIFICATION_LOCKED_CODE,
+  PHONE_VERIFICATION_LOCKED_MESSAGE,
+} from '@/lib/phone-verification-lock';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
   checkRateLimit,
@@ -10,6 +15,12 @@ import {
 } from '@/lib/security-shield';
 
 export async function POST(req: NextRequest) {
+  if (isPhoneVerificationLocked()) {
+    return NextResponse.json(
+      { error: PHONE_VERIFICATION_LOCKED_MESSAGE, code: PHONE_VERIFICATION_LOCKED_CODE },
+      { status: 503 }
+    );
+  }
   try {
     const body = await req.json();
     const { pinId, pin, phone } = body;

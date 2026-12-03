@@ -17,7 +17,8 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
-import { Eye, EyeOff, Loader2, Mail, Phone } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, Mail, Phone } from 'lucide-react';
+import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 import { auth } from '@/lib/firebase';
 import {
   signInWithEmailAndPassword,
@@ -187,7 +188,10 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
     }
   };
 
+  const phoneLocked = isPhoneVerificationLocked();
+
   const switchMethod = (next: 'email' | 'phone') => {
+    if (next === 'phone' && phoneLocked) return;
     if (next === authMethod) return;
     setAuthMethod(next);
     setPhoneError(null);
@@ -220,16 +224,20 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
         <button
           type="button"
           role="tab"
+          disabled={phoneLocked}
           aria-selected={authMethod === 'phone'}
+          title={phoneLocked ? 'Phone verification is temporarily locked' : 'Sign in with Phone'}
           onClick={() => switchMethod('phone')}
-          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all active:scale-[0.98] ${
-            authMethod === 'phone'
-              ? 'bg-background text-foreground shadow-sm border border-border/60'
-              : 'text-muted-foreground hover:text-foreground'
+          className={`flex items-center justify-center gap-1.5 h-9 rounded-lg text-xs font-bold transition-all ${
+            phoneLocked
+              ? 'text-muted-foreground/60 cursor-not-allowed opacity-70'
+              : authMethod === 'phone'
+              ? 'bg-background text-foreground shadow-sm border border-border/60 active:scale-[0.98]'
+              : 'text-muted-foreground hover:text-foreground active:scale-[0.98]'
           }`}
         >
-          <Phone className="h-3.5 w-3.5" />
-          Phone
+          {phoneLocked ? <Lock className="h-3.5 w-3.5" /> : <Phone className="h-3.5 w-3.5" />}
+          {phoneLocked ? 'Phone (Locked)' : 'Phone'}
         </button>
       </div>
 

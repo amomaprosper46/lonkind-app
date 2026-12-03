@@ -43,6 +43,7 @@ import { useSettingsContext } from './settings-context';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
+import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 
 interface SettingsRowItem {
   id: string;
@@ -314,12 +315,21 @@ export default function SettingsHomePage() {
           {
             id: 'phone-verification',
             title: 'Phone Number & Payout Verification',
-            subtitle:
-              (currentUser as any)?.phoneVerified && (currentUser as any)?.phoneNumber
-                ? `Verified: ${(currentUser as any).phoneNumber}`
-                : 'Add & verify a mobile number (required before requesting payouts)',
-            icon: <Phone className="h-4 w-4 text-emerald-500" />,
-            badge: (currentUser as any)?.phoneVerified ? 'Verified' : undefined,
+            subtitle: isPhoneVerificationLocked()
+              ? 'Temporarily locked — your verified Gmail covers account security & payouts'
+              : (currentUser as any)?.phoneVerified && (currentUser as any)?.phoneNumber
+              ? `Verified: ${(currentUser as any).phoneNumber}`
+              : 'Add & verify a mobile number (required before requesting payouts)',
+            icon: isPhoneVerificationLocked() ? (
+              <Lock className="h-4 w-4 text-amber-500" />
+            ) : (
+              <Phone className="h-4 w-4 text-emerald-500" />
+            ),
+            badge: isPhoneVerificationLocked()
+              ? 'Locked'
+              : (currentUser as any)?.phoneVerified
+              ? 'Verified'
+              : undefined,
             onClick: () => {
               onOpenPhoneVerification();
             },

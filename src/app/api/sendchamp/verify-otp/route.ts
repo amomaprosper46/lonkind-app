@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb as db } from '@/lib/firebase-admin';
 import { verifyPhoneAuthOtp } from '@/services/otpFailoverRouter';
+import {
+  isPhoneVerificationLocked,
+  PHONE_VERIFICATION_LOCKED_CODE,
+  PHONE_VERIFICATION_LOCKED_MESSAGE,
+} from '@/lib/phone-verification-lock';
 import { validateRealFullName } from '@/lib/real-name-validation';
 import { calculateAgeFromDob } from '@/lib/age-and-ad-safety';
 import {
@@ -25,6 +30,12 @@ export const dynamic = 'force-dynamic';
  * and returns a Firebase Auth custom token.
  */
 export async function POST(req: NextRequest) {
+  if (isPhoneVerificationLocked()) {
+    return NextResponse.json(
+      { success: false, error: PHONE_VERIFICATION_LOCKED_MESSAGE, code: PHONE_VERIFICATION_LOCKED_CODE },
+      { status: 503 }
+    );
+  }
   try {
     const body = await req.json().catch(() => null);
     const { phoneNumber, code, name, isSignup, legalConsent, dob } = body || {};

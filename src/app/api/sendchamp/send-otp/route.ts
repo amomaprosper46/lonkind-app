@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sendPhoneAuthOtp } from '@/services/otpFailoverRouter';
 import {
+  isPhoneVerificationLocked,
+  PHONE_VERIFICATION_LOCKED_CODE,
+  PHONE_VERIFICATION_LOCKED_MESSAGE,
+} from '@/lib/phone-verification-lock';
+import {
   checkRateLimit,
   getClientIp,
   RATE_LIMIT_PRESETS,
@@ -17,6 +22,12 @@ export const dynamic = 'force-dynamic';
  * Never stores plaintext OTP codes in Firestore.
  */
 export async function POST(req: NextRequest) {
+  if (isPhoneVerificationLocked()) {
+    return NextResponse.json(
+      { success: false, error: PHONE_VERIFICATION_LOCKED_MESSAGE, code: PHONE_VERIFICATION_LOCKED_CODE },
+      { status: 503 }
+    );
+  }
   try {
     const body = await req.json().catch(() => null);
     const phoneNumber = typeof body?.phoneNumber === 'string' ? body.phoneNumber.trim() : '';

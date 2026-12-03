@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { sendMandatoryOtp, type OtpProviderId } from '@/services/otpFailoverRouter';
 import {
+  isPhoneVerificationLocked,
+  PHONE_VERIFICATION_LOCKED_CODE,
+  PHONE_VERIFICATION_LOCKED_MESSAGE,
+} from '@/lib/phone-verification-lock';
+import {
   checkRateLimit,
   getClientIp,
   RATE_LIMIT_PRESETS,
@@ -18,6 +23,12 @@ const VALID_PROVIDERS = new Set<OtpProviderId>(['firebase', 'sendchamp', 'backup
  * Unified 3-Provider Automatic SMS Failover OTP Dispatcher.
  */
 export async function POST(req: NextRequest) {
+  if (isPhoneVerificationLocked()) {
+    return NextResponse.json(
+      { error: PHONE_VERIFICATION_LOCKED_MESSAGE, code: PHONE_VERIFICATION_LOCKED_CODE },
+      { status: 503 }
+    );
+  }
   const authHeader = req.headers.get('Authorization') || '';
   if (!authHeader.startsWith('Bearer ')) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
