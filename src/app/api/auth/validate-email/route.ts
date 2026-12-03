@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { validateStrictGmail, GMAIL_ONLY_ERROR } from '@/lib/gmail-validation';
 
 /**
  * POST /api/auth/validate-email
- * Server-side strict Gmail-only validation & dot/alias duplicate prevention
- * for new Lonkind signups and email-change flows.
+ * Server-side strict Gmail-only validation & duplicate account check across BOTH
+ * Firebase Auth and Firestore `users` (including canonical Gmail dot-variants).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -27,25 +27,41 @@ export async function POST(req: NextRequest) {
 
     const { normalizedEmail, canonicalEmail } = result;
 
-    // Anti-abuse duplicate check across canonicalEmail & legacy email variants
+    // 1. Check Firestore `users` (canonicalEmail + normalizedEmail)
     const usersCol = adminDb.collection('users');
-    const checks = [
+    const firestoreChecks = [
       usersCol.where('canonicalEmail', '==', canonicalEmail).limit(1).get(),
       usersCol.where('email', '==', normalizedEmail).limit(1).get(),
     ];
     if (canonicalEmail !== normalizedEmail) {
-      checks.push(usersCol.where('email', '==', canonicalEmail).limit(1).get());
+      firestoreChecks.push(usersCol.where('email', '==', canonicalEmail).limit(1).get());
     }
 
-    const snapshots = await Promise.all(checks);
-    const alreadyExists = snapshots.some((snap) => !snap.empty);
+    // 2. Also check Firebase Auth directly so accounts without a completed profile doc are still caught
+    const authLookup = async (emailToCheck: string): Promise<boolean> => {
+      try {
+        await adminAuth.getUserByEmail(emailToCheck);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const [snapshots, authMatchNorm, authMatchCanon] = await Promise.all([
+      Promise.all(firestoreChecks),
+      authLookup(normalizedEmail),
+      canonicalEmail !== normalizedEmail ? authLookup(canonicalEmail) : Promise.resolve(false),
+    ]);
+
+    const alreadyExists =
+      authMatchNorm || authMatchCanon || snapshots.some((snap) => !snap.empty);
 
     if (alreadyExists) {
       return NextResponse.json(
         {
           valid: false,
-          error:
-            'An account with this Gmail address already exists (dot-variants of the same Gmail are not permitted). Please sign in instead.',
+          code: 'EMAIL_ALREADY_IN_USE',
+          error: 'This email is already used to open a different account. Please log in instead.',
         },
         { status: 409 }
       );

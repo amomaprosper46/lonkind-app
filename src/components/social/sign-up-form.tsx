@@ -362,6 +362,43 @@ type SignUpFormProps = {
   signInHref?: string;
 };
 
+const SIGNUP_DRAFT_KEY = 'lk-signup-draft';
+
+interface SignupDraftData {
+  name?: string;
+  email?: string;
+  birthMonth?: string;
+  birthDay?: string;
+  birthYear?: string;
+  resumeStep?: 'name' | 'age' | 'contact' | 'password' | 'terms';
+}
+
+function readSignupDraft(): SignupDraftData | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SIGNUP_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as SignupDraftData) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSignupDraft(draft: SignupDraftData) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify(draft));
+  } catch {}
+}
+
+function clearSignupDraft() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(SIGNUP_DRAFT_KEY);
+  } catch {}
+}
+
 export function SignUpForm({
   onSignUp,
   onShowSignIn,
@@ -370,9 +407,19 @@ export function SignUpForm({
   onSignupComplete,
   signInHref = '/',
 }: SignUpFormProps) {
+  const initialDraftRef = useRef<SignupDraftData | null>(null);
+  if (initialDraftRef.current === null && typeof window !== 'undefined') {
+    initialDraftRef.current = readSignupDraft() || {};
+  }
+  const initialDraft = initialDraftRef.current || {};
+
   const [signupMethod, setSignupMethod] = useState<'email' | 'phone'>('email');
-  const [wizardStep, setWizardStep] = useState<'name' | 'age' | 'contact' | 'password' | 'terms'>('name');
+  const [wizardStep, setWizardStep] = useState<'name' | 'age' | 'contact' | 'password' | 'terms'>(
+    initialDraft.resumeStep === 'contact' ? 'contact' : 'name'
+  );
   const [isLoading, setIsLoading] = useState(false);
+  const [isCheckingEmail, setIsCheckingEmail] = useState(false);
+  const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const phoneLocked = isPhoneVerificationLocked();
 
@@ -389,10 +436,10 @@ export function SignUpForm({
     | null
   >(null);
 
-  // Date of Birth (18+ required)
-  const [birthMonth, setBirthMonth] = useState('01');
-  const [birthDay, setBirthDay] = useState('01');
-  const [birthYear, setBirthYear] = useState('2000');
+  // Date of Birth (18+ required) — hydrates from saved draft when returning from OTP
+  const [birthMonth, setBirthMonth] = useState(initialDraft.birthMonth || '01');
+  const [birthDay, setBirthDay] = useState(initialDraft.birthDay || '01');
+  const [birthYear, setBirthYear] = useState(initialDraft.birthYear || '2000');
 
   const dobString = `${birthYear}-${birthMonth}-${birthDay}`;
   const calculatedAge = calculateAgeFromDob(dobString) ?? 0;
@@ -402,8 +449,8 @@ export function SignUpForm({
     resolver: zodResolver(signUpSchema),
     mode: 'onTouched',
     defaultValues: {
-      name: '',
-      email: '',
+      name: initialDraft.name || '',
+      email: initialDraft.email || '',
       password: '',
       agreeTermsAndGuidelines: false,
     },
@@ -465,13 +512,47 @@ export function SignUpForm({
       const rawEmail = (form.getValues('email') || '').trim();
       const gmailCheck = validateStrictGmail(rawEmail);
       if (!gmailCheck.valid) {
+        setExistingAccountEmail(null);
         form.setError('email', {
           type: 'manual',
           message: gmailCheck.error || 'Please enter a valid primary @gmail.com email address.',
         });
         return;
       }
+
+      // Immediately verify on server whether this email already belongs to an existing account
+      setIsCheckingEmail(true);
+      setExistingAccountEmail(null);
+      try {
+        const res = await fetch('/api/auth/validate-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: rawEmail }),
+        });
+        const checkData = await res.json().catch(() => null);
+        if (res.status === 409 || checkData?.code === 'EMAIL_ALREADY_IN_USE') {
+          setExistingAccountEmail(rawEmail);
+          form.setError('email', {
+            type: 'manual',
+            message: 'This email is already used to open a different account. Please log in instead.',
+          });
+          return;
+        }
+        if (!res.ok || (checkData && checkData.valid === false)) {
+          form.setError('email', {
+            type: 'manual',
+            message: checkData?.error || 'Please enter a valid primary @gmail.com address.',
+          });
+          return;
+        }
+      } catch {
+        // If network hiccups, final submission still enforces server validation
+      } finally {
+        setIsCheckingEmail(false);
+      }
+
       form.clearErrors('email');
+      setExistingAccountEmail(null);
       setWizardStep('password');
       return;
     }
@@ -664,8 +745,17 @@ export function SignUpForm({
         errCode === 'auth/weak-password'
       ) {
         form.setError('password', { type: 'manual', message: friendlyMsg });
+        setWizardStep('password');
       } else if (errCode === 'auth/email-already-in-use' || errCode === 'auth/invalid-email') {
-        form.setError('email', { type: 'manual', message: friendlyMsg });
+        const msg =
+          errCode === 'auth/email-already-in-use'
+            ? 'This email is already used to open a different account. Please log in instead.'
+            : friendlyMsg;
+        if (errCode === 'auth/email-already-in-use') {
+          setExistingAccountEmail(normalizedEmail);
+        }
+        form.setError('email', { type: 'manual', message: msg });
+        setWizardStep('contact');
       }
       toast({
         variant: 'destructive',
@@ -755,6 +845,16 @@ export function SignUpForm({
     }
 
     setIsLoading(false);
+
+    // Save non-sensitive draft so tapping "Use a different Gmail address" returns straight to Step 3 (Email)
+    saveSignupDraft({
+      name: formattedName,
+      email: normalizedEmail,
+      birthMonth,
+      birthDay,
+      birthYear,
+      resumeStep: 'contact',
+    });
 
     // STEP 4: Require server-side 6-digit Gmail OTP verification BEFORE full account access
     if (onSignupComplete) {
@@ -854,12 +954,13 @@ export function SignUpForm({
         initialCodeSent={postSignupStep.codeSent}
         initialRequestId={postSignupStep.requestId}
         onVerified={() => {
+          clearSignupDraft();
           setPostSignupStep(null);
           onSignUp();
         }}
         onSignOutAndBack={() => {
           setPostSignupStep(null);
-          onShowSignIn?.();
+          setWizardStep('contact');
         }}
       />
     );
@@ -987,11 +1088,21 @@ export function SignUpForm({
 
               <Button
                 type="button"
+                disabled={isCheckingEmail}
                 onClick={handleNextStep}
                 className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
               >
-                Next
-                <ArrowRight className="h-4 w-4" />
+                {isCheckingEmail ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Checking email...
+                  </>
+                ) : (
+                  <>
+                    Next
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
             </div>
           )}
@@ -1110,12 +1221,59 @@ export function SignUpForm({
                           autoComplete="email"
                           className="h-11"
                           {...field}
+                          onChange={(e) => {
+                            field.onChange(e);
+                            if (existingAccountEmail) setExistingAccountEmail(null);
+                          }}
                         />
                       </FormControl>
                       <p className="text-[11px] text-muted-foreground">
                         Must be a primary Google @gmail.com address (no disposable emails or + aliases).
                       </p>
                       <FormMessage className="text-xs" />
+
+                      {existingAccountEmail && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 mt-2"
+                        >
+                          <p className="text-xs font-bold text-foreground">
+                            This email is already used to open a different account
+                          </p>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            <strong className="text-foreground">{existingAccountEmail}</strong> is
+                            already registered on Lonkind. Log in to your existing account or enter
+                            a different Gmail address.
+                          </p>
+                          {onShowSignIn ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                clearSignupDraft();
+                                onShowSignIn();
+                              }}
+                              className="w-full h-9 rounded-lg text-xs font-bold"
+                            >
+                              Log In to Existing Account
+                            </Button>
+                          ) : (
+                            <Link
+                              href={signInHref}
+                              onClick={() => clearSignupDraft()}
+                              className="block"
+                            >
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="w-full h-9 rounded-lg text-xs font-bold"
+                              >
+                                Log In to Existing Account
+                              </Button>
+                            </Link>
+                          )}
+                        </div>
+                      )}
                     </FormItem>
                   )}
                 />
@@ -1189,11 +1347,21 @@ export function SignUpForm({
 
               <Button
                 type="button"
+                disabled={isCheckingEmail}
                 onClick={handleNextStep}
                 className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
               >
-                Next
-                <ArrowRight className="h-4 w-4" />
+                {isCheckingEmail ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Checking email...
+                  </>
+                ) : (
+                  <>
+                    Next
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
 
               {/* Dedicated Switch Option Below Email: Use Phone Number (Locked for now) */}
@@ -1328,11 +1496,21 @@ export function SignUpForm({
 
               <Button
                 type="button"
+                disabled={isCheckingEmail}
                 onClick={handleNextStep}
                 className="w-full h-11 rounded-xl font-bold text-sm gap-1.5 shadow-md active:scale-[0.98] transition-transform"
               >
-                Next
-                <ArrowRight className="h-4 w-4" />
+                {isCheckingEmail ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Checking email...
+                  </>
+                ) : (
+                  <>
+                    Next
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </Button>
             </div>
           )}
@@ -1350,27 +1528,54 @@ export function SignUpForm({
                 </p>
               </div>
 
-              {/* Compact Review Summary */}
-              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 text-xs space-y-1">
+              {/* Compact Review Summary with 1-Click Step Jump */}
+              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 text-xs space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Name</span>
-                  <span className="font-bold text-foreground truncate">
-                    {namePreview?.formattedName || watchedName}
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-foreground truncate">
+                      {namePreview?.formattedName || watchedName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWizardStep('name')}
+                      className="text-[11px] font-semibold text-primary hover:underline shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Age</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {calculatedAge} yrs (18+ ✓)
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                      {calculatedAge} yrs (18+ ✓)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWizardStep('age')}
+                      className="text-[11px] font-semibold text-primary hover:underline shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">
                     {signupMethod === 'email' ? 'Email' : 'Phone'}
                   </span>
-                  <span className="font-bold text-foreground truncate">
-                    {signupMethod === 'email' ? watchedEmail : `${countryCode} ${phoneInput}`}
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-foreground truncate">
+                      {signupMethod === 'email' ? watchedEmail : `${countryCode} ${phoneInput}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWizardStep('contact')}
+                      className="text-[11px] font-semibold text-primary hover:underline shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
                 </div>
               </div>
 

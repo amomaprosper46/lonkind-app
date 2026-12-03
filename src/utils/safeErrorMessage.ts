@@ -148,7 +148,7 @@ function mapCodeOrMessageToSafeText(
   }
 
   if (lowerCode === 'auth/email-already-in-use' || combined.includes('email-already-in-use')) {
-    return 'This Gmail address is already registered. Please sign in instead.';
+    return 'This email is already used to open a different account. Please log in instead.';
   }
 
   if (lowerCode === 'auth/weak-password' || combined.includes('weak-password')) {

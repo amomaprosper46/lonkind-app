@@ -148,10 +148,25 @@ export default function SignUpPage() {
                   initialCodeSent={initialCodeSent}
                   initialRequestId={initialRequestId}
                   onVerified={() => {
+                    try {
+                      window.sessionStorage.removeItem('lk-signup-draft');
+                    } catch {}
                     setNeedsEmailStep(false);
                     router.replace('/');
                   }}
                   onSignOutAndBack={async () => {
+                    try {
+                      const raw = window.sessionStorage.getItem('lk-signup-draft');
+                      const prev = raw ? JSON.parse(raw) : {};
+                      window.sessionStorage.setItem(
+                        'lk-signup-draft',
+                        JSON.stringify({
+                          ...prev,
+                          email: signupEmail || user.email || prev.email || '',
+                          resumeStep: 'contact',
+                        })
+                      );
+                    } catch {}
                     await signOut(auth).catch(() => {});
                     setNeedsEmailStep(false);
                     setSignupEmail(null);

@@ -453,10 +453,26 @@ function SocialHomePageInner() {
                 onVerified={() => {
                   setNeedsEmailVerification(false);
                   try {
+                    window.sessionStorage.removeItem('lk-signup-draft');
                     window.sessionStorage.setItem(VERIFIED_SESSION_UID_KEY, user.uid);
                   } catch {}
                 }}
-                onSignOutAndBack={handleSignOut}
+                onSignOutAndBack={async () => {
+                  try {
+                    const raw = window.sessionStorage.getItem('lk-signup-draft');
+                    const prev = raw ? JSON.parse(raw) : {};
+                    window.sessionStorage.setItem(
+                      'lk-signup-draft',
+                      JSON.stringify({
+                        ...prev,
+                        email: user.email || prev.email || '',
+                        resumeStep: 'contact',
+                      })
+                    );
+                  } catch {}
+                  setAuthView('signUp');
+                  await handleSignOut();
+                }}
               />
             </CardContent>
           </Card>
