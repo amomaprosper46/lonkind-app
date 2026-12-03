@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/pro/status
  * Returns the authenticated user's Lonkind Pro entitlement, expiry, payout fee tier,
- * Coin balance, and today's Lonki AI daily usage vs limit.
+ * and today's Lonki AI daily usage vs limit.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -44,7 +44,6 @@ export async function GET(req: NextRequest) {
       payoutFeePercent: Math.round(entitlements.payoutFeeRate * 100),
       creatorKeepPercent: Math.round(entitlements.creatorKeepRate * 100),
       priorityPayoutQueue: entitlements.priorityPayoutQueue,
-      userCoins: Math.floor(Number(userData.coins || 0)),
       aiQuota: {
         dayKey: aiUsage.dayKey,
         used: aiUsage.used,

@@ -19,17 +19,14 @@ import {
   rateLimitExceededResponse,
   sanitizePlainText,
 } from '@/lib/security-shield';
-import { commitDoubleEntryJournalInTx, type DoubleEntryLeg } from '@/lib/ledger';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/ads/promote
- * Self-serve Creator/User promotion launcher.
- * - Strictly validates package pricing server-side.
- * - Atomically deducts coins from `users/{uid}.coins` before activating the campaign.
- * - Records `type: "ad_spend"` in `transactions` and a platform revenue journal entry,
- *   100% isolated from creator Diamonds / withdrawable payout balances.
+ * Self-serve Photo & Video Post Promotion launcher powered strictly by the user's
+ * real-money Ads Credit balance (`users/{uid}.adCreditUsd`).
+ * Virtual Coins are strictly reserved for creator gifting and are never accepted for ads.
  */
 export async function POST(req: NextRequest) {
   const appCheck = await verifyAppCheckRequest(req, 'ads/promote');
@@ -49,7 +46,6 @@ export async function POST(req: NextRequest) {
 
     const uid = decodedToken.uid as string;
 
-    // Enforce 18+ Age Gate before creating promoted ads
     const rl = checkRateLimit({
       namespace: 'ads_promote',
       key: uid,
@@ -73,6 +69,16 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     if (!body) {
       return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+    }
+
+    if (String(body.paymentMethod || '').toLowerCase() === 'coins') {
+      return NextResponse.json(
+        {
+          error:
+            'Virtual Coins are strictly for creator gifting. Please pay for ads using your Ads Credit balance or direct card/bank checkout.',
+        },
+        { status: 400 }
+      );
     }
 
     const packageId = String(body.packageId || '') as PromoPackageId;
@@ -110,10 +116,7 @@ export async function POST(req: NextRequest) {
     const interestCategories = sanitizeAdInterestCategories(body.interestCategories);
     const targetPostId = String(body.targetPostId || '').trim() || null;
     const targetHostUid = null;
-
-    const destinationUrl = targetPostId
-      ? `/?post=${encodeURIComponent(targetPostId)}`
-      : '/';
+    const destinationUrl = targetPostId ? `/?post=${encodeURIComponent(targetPostId)}` : '/';
 
     if (!title || title.length < 2) {
       return NextResponse.json({ error: 'Please provide a short promotion headline.' }, { status: 400 });
@@ -122,19 +125,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid destination URL.' }, { status: 400 });
     }
 
-    // Block prohibited/unsafe ad categories via keyword safety check
     const contentSafety = validateAdContentSafety(title, description, destinationUrl);
     if (!contentSafety.safe) {
       return NextResponse.json({ error: contentSafety.reason }, { status: 400 });
     }
 
+    const requiredUsd = Number(pkg.priceUsd.toFixed(2));
     const userRef = adminDb.collection('users').doc(uid);
     const campaignRef = adminDb.collection('ad_campaigns').doc();
-    const txRef = adminDb.collection('transactions').doc();
+    const creditLedgerRef = adminDb.collection('ad_credit_ledger').doc(`spend_${campaignRef.id}`);
     const nowMs = Date.now();
     const expiresAt = Timestamp.fromMillis(nowMs + pkg.durationHours * 60 * 60 * 1000);
 
-    let newCoinBalance = 0;
+    let remainingAdCreditUsd = 0;
 
     await adminDb.runTransaction(async (tx) => {
       const userSnap = await tx.get(userRef);
@@ -143,28 +146,32 @@ export async function POST(req: NextRequest) {
       }
 
       const userData = userSnap.data()!;
-      const currentCoins = Math.floor(Number(userData.coins || 0));
+      const currentCreditUsd = Number(Number(userData.adCreditUsd || 0).toFixed(2));
 
-      if (currentCoins < pkg.coins) {
-        const err: any = new Error('INSUFFICIENT_COINS');
-        err.code = 'INSUFFICIENT_COINS';
-        err.currentCoins = currentCoins;
-        err.requiredCoins = pkg.coins;
+      if (currentCreditUsd + 0.001 < requiredUsd) {
+        const err: any = new Error('INSUFFICIENT_AD_CREDIT');
+        err.code = 'INSUFFICIENT_AD_CREDIT';
+        err.currentUsd = currentCreditUsd;
+        err.requiredUsd = requiredUsd;
         throw err;
       }
 
-      newCoinBalance = currentCoins - pkg.coins;
+      remainingAdCreditUsd = Math.max(0, Number((currentCreditUsd - requiredUsd).toFixed(2)));
 
-      // 1. Atomic coin deduction (NEVER touches diamonds or payout balances)
+      // 1. Atomic Ads Credit deduction (never touches Virtual Coins or Creator Diamonds)
       tx.update(userRef, {
-        coins: newCoinBalance,
+        adCreditUsd: remainingAdCreditUsd,
         updatedAt: FieldValue.serverTimestamp(),
       });
 
-      // 2. Submit promoted campaign to Admin review queue (`pending_review`)
+      // 2. Submit promoted photo/video campaign to Admin review queue (`pending_review`)
       tx.set(campaignRef, {
         kind: 'user_promote',
         status: 'pending_review',
+        paymentMethod: 'ad_credit',
+        paymentStatus: 'paid',
+        amountPaid: requiredUsd,
+        currencyPaid: 'USD',
         targetAudience: '18+',
         interestCategories,
         publisherUid: uid,
@@ -192,7 +199,7 @@ export async function POST(req: NextRequest) {
         placement: 'feed',
         packageId: pkg.id,
         budgetTier: pkg.name,
-        coinsSpent: pkg.coins,
+        coinsSpent: 0,
         targetImpressions: pkg.targetImpressions,
         durationHours: pkg.durationHours,
         impressions: 0,
@@ -202,8 +209,7 @@ export async function POST(req: NextRequest) {
         expiresAt,
       });
 
-      // Tag the creator's post with `promotionStatus: "pending_review"` so the status badge renders immediately
-      if (targetType === 'post' && targetPostId) {
+      if (targetPostId) {
         tx.set(
           adminDb.collection('posts').doc(targetPostId),
           {
@@ -214,78 +220,37 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // 3. Isolated `type: "ad_spend"` transaction log (excluded from creator earnings/payouts)
-      tx.set(txRef, {
-        userId: uid,
+      // 3. Immutable Ads Credit Ledger debit entry
+      tx.set(creditLedgerRef, {
+        uid,
         type: 'ad_spend',
-        status: 'completed',
-        coins: -pkg.coins,
-        amountCoins: pkg.coins,
+        amountUsd: -requiredUsd,
+        balanceBeforeUsd: currentCreditUsd,
+        balanceAfterUsd: remainingAdCreditUsd,
+        amountPaid: requiredUsd,
+        currencyPaid: 'USD',
         campaignId: campaignRef.id,
-        packageId: pkg.id,
-        packageName: pkg.name,
-        targetType,
-        targetPostId,
-        withdrawable: false,
-        countsTowardCreatorPayout: false,
-        description: `Promoted ${mediaType === 'video' ? 'Video' : 'Photo'} Post (${pkg.name} — ${pkg.coins} Coins)`,
-        time: FieldValue.serverTimestamp(),
-        createdAt: FieldValue.serverTimestamp(),
-      });
-
-      // 4. Isolated Double-Entry Ledger entry (Platform Ad Revenue only — zero Diamonds)
-      const legs: DoubleEntryLeg[] = [
-        {
-          accountId: uid,
-          accountKind: 'USER',
-          asset: 'COINS',
-          direction: 'DEBIT',
-          amount: pkg.coins,
-          balanceBefore: currentCoins,
-          balanceAfter: newCoinBalance,
-        },
-        {
-          accountId: 'LONKIND_AD_REVENUE_COINS',
-          accountKind: 'SYSTEM_TREASURY',
-          asset: 'COINS',
-          direction: 'CREDIT',
-          amount: pkg.coins,
-          balanceBefore: 0,
-          balanceAfter: pkg.coins,
-        },
-      ];
-
-      commitDoubleEntryJournalInTx(adminDb, tx, {
-        journalType: 'AD_SPEND',
-        idempotencyKey: `ad_spend_${campaignRef.id}`,
         reference: campaignRef.id,
-        actorUid: uid,
-        description: `Ad spend (${pkg.name}): ${pkg.coins} coins for ${targetType}`,
-        legs,
-        metadata: {
-          type: 'ad_spend',
-          packageId: pkg.id,
-          campaignId: campaignRef.id,
-          targetType,
-        },
+        description: `Promoted ${mediaType === 'video' ? 'Video' : 'Photo'} Post (${pkg.name} — $${requiredUsd.toFixed(2)} Ads Credit)`,
+        createdAt: FieldValue.serverTimestamp(),
       });
     });
 
     return NextResponse.json({
       success: true,
       campaignId: campaignRef.id,
-      coinsDeducted: pkg.coins,
-      remainingCoins: newCoinBalance,
+      amountDeductedUsd: requiredUsd,
+      remainingAdCreditUsd,
       package: pkg,
     });
   } catch (err: any) {
-    if (err?.code === 'INSUFFICIENT_COINS') {
+    if (err?.code === 'INSUFFICIENT_AD_CREDIT') {
       return NextResponse.json(
         {
-          error: `You need ${err.requiredCoins.toLocaleString()} Coins for this package, but you have ${err.currentCoins.toLocaleString()} Coins.`,
-          code: 'INSUFFICIENT_COINS',
-          requiredCoins: err.requiredCoins,
-          currentCoins: err.currentCoins,
+          error: `You need $${Number(err.requiredUsd).toFixed(2)} USD in Ads Credit for this package (current balance: $${Number(err.currentUsd).toFixed(2)} USD). Top up your Ads Credit or pay directly with Card/Bank.`,
+          code: 'INSUFFICIENT_AD_CREDIT',
+          requiredUsd: err.requiredUsd,
+          currentUsd: err.currentUsd,
         },
         { status: 402 }
       );

@@ -39,22 +39,28 @@ async function main() {
     assert.strictEqual(adsSchema.hasPromotableMediaUrl('/og-banner.png'), true);
   });
 
-  await runTest('3. Pillar 1: Free vs Active Pro vs Expired Pro vs Super-Admin entitlements', async () => {
+  await runTest('3. Pillar 1: Free vs Active Pro (Weekly/Monthly/Studio/Annual) vs Expired Pro vs Super-Admin', async () => {
     const now = 1_800_000_000_000;
     const freeEnt = proMembership.resolveProEntitlements({}, now);
     assert.strictEqual(freeEnt.isPro, false);
     assert.strictEqual(freeEnt.dailyAiLimit, 15);
     assert.strictEqual(freeEnt.payoutFeeRate, 0.25);
 
-    const activePro = proMembership.resolveProEntitlements(
+    const activeMonthly = proMembership.resolveProEntitlements(
       { isPro: true, proPlan: 'pro_monthly', proExpiresAt: now + 10 * 86400_000 },
       now
     );
-    assert.strictEqual(activePro.isPro, true);
-    assert.strictEqual(activePro.dailyAiLimit, 150);
-    assert.strictEqual(activePro.payoutFeeRate, 0.2);
-    assert.strictEqual(activePro.creatorKeepRate, 0.8);
-    assert.strictEqual(activePro.daysRemaining, 10);
+    assert.strictEqual(activeMonthly.isPro, true);
+    assert.strictEqual(activeMonthly.dailyAiLimit, 200);
+    assert.strictEqual(activeMonthly.payoutFeeRate, 0.2);
+    assert.strictEqual(activeMonthly.creatorKeepRate, 0.8);
+    assert.strictEqual(activeMonthly.daysRemaining, 10);
+
+    const activeStudio = proMembership.resolveProEntitlements(
+      { isPro: true, proPlan: 'pro_elite', proExpiresAt: now + 45 * 86400_000 },
+      now
+    );
+    assert.strictEqual(activeStudio.dailyAiLimit, 350);
 
     const expiredPro = proMembership.resolveProEntitlements(
       { isPro: true, proPlan: 'pro_monthly', proExpiresAt: now - 1000 },
@@ -65,21 +71,27 @@ async function main() {
 
     const adminEnt = proMembership.resolveProEntitlements({ role: 'super_admin' }, now);
     assert.strictEqual(adminEnt.isPro, true);
-    assert.strictEqual(adminEnt.isSuperAdmin, true);
+    assert.strictEqual(adminEnt.isSuperAdmin === true, true);
     assert.strictEqual(adminEnt.payoutFeeRate, 0.2);
   });
 
-  await runTest('4. Pillar 1: Pro expiry extension stacks on active expiry & multi-currency pricing', async () => {
+  await runTest('4. Pillar 1: Pro expiry extension & Weekly/Monthly/$350 Studio/$828 Annual multi-currency pricing', async () => {
     const now = 1_800_000_000_000;
     const existing = now + 5 * 86400_000;
     const extended = proMembership.computeExtendedProExpiryMs(existing, 30, now);
     assert.strictEqual(extended, existing + 30 * 86400_000);
 
-    const fresh = proMembership.computeExtendedProExpiryMs(now - 5000, 30, now);
-    assert.strictEqual(fresh, now + 30 * 86400_000);
+    const fresh = proMembership.computeExtendedProExpiryMs(now - 5000, 7, now);
+    assert.strictEqual(fresh, now + 7 * 86400_000);
 
-    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_monthly, 'NGN'), 3500);
-    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_annual, 'USD'), 49.99);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_weekly, 'USD'), 24.99);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_monthly, 'USD'), 79.99);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_elite, 'USD'), 350);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_elite, 'NGN'), 525000);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_annual, 'USD'), 828);
+    assert.strictEqual(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_annual, 'NGN'), 1242000);
+    assert.ok(proMembership.getProPlanPrice(proMembership.PRO_PLANS.pro_annual, 'GBP') > 600);
+    assert.strictEqual(adsSchema.convertUsdToAdCurrency(10, 'NGN'), 15000);
   });
 
   await runTest('5. Pillar 3: Creator VIP Subscription exact 80/20 zero-sum split', async () => {
@@ -104,13 +116,15 @@ async function main() {
     assert.strictEqual(creatorMonetization.isSafeDeliveryUrl('https://evil.com/app.apk'), false);
   });
 
-  await runTest('7. Firestore Rules: protects Pro fields and locks server-only monetization collections', async () => {
+  await runTest('7. Firestore Rules: protects Pro & adCreditUsd fields and locks server-only monetization collections', async () => {
     const rules = fs.readFileSync(path.join(process.cwd(), 'firestore.rules'), 'utf8');
-    assert.ok(rules.includes("'isPro'") && rules.includes("'proExpiresAt'"));
+    assert.ok(rules.includes("'isPro'") && rules.includes("'proExpiresAt'") && rules.includes("'adCreditUsd'"));
     for (const coll of [
       'ai_daily_quotas',
       'pro_subscriptions',
       'pro_revenue_ledger',
+      'ad_credit_topups',
+      'ad_credit_ledger',
       'creator_vip_tiers',
       'creator_subscriptions',
       'marketplace_listings',

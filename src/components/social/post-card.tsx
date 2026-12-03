@@ -913,7 +913,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         publisherName: currentUser.name || 'Creator',
                         publisherHandle: currentUser.handle || 'creator',
                         publisherAvatar: currentUser.avatarUrl || '',
-                        userCoins: Number(currentUser.coins || 0),
+                        userAdCreditUsd: Number((currentUser as any).adCreditUsd || 0),
                     }}
                 />
             )}

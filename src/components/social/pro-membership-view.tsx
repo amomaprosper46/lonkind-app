@@ -1,21 +1,20 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import {
   Crown,
-  Sparkles,
+  Check,
   CheckCircle2,
-  Coins,
   CreditCard,
   Loader2,
   ShieldCheck,
-  Zap,
+  Sparkles,
   Percent,
   BrainCircuit,
-  Wallet,
+  Globe,
+  Lock,
+  ArrowRight,
 } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -29,8 +28,9 @@ import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
+  formatProCurrencyAmount,
   getProPlanPrice,
-  PRO_CURRENCY_RATES_FROM_NGN,
+  PRO_CURRENCY_RATES_FROM_USD,
   PRO_PLAN_LIST,
   PRO_PLANS,
   type ProPlanId,
@@ -46,7 +46,6 @@ interface ProStatusResponse {
   payoutFeePercent: number;
   creatorKeepPercent: number;
   priorityPayoutQueue: boolean;
-  userCoins: number;
   aiQuota: {
     dayKey: string;
     used: number;
@@ -58,9 +57,8 @@ interface ProStatusResponse {
 export function ProMembershipView() {
   const [status, setStatus] = useState<ProStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedPlan, setSelectedPlan] = useState<ProPlanId>('pro_annual');
-  const [paymentMethod, setPaymentMethod] = useState<'coins' | 'flutterwave'>('coins');
-  const [currency, setCurrency] = useState<string>('NGN');
+  const [selectedPlan, setSelectedPlan] = useState<ProPlanId>('pro_monthly');
+  const [currency, setCurrency] = useState<string>('USD');
   const [submitting, setSubmitting] = useState(false);
 
   const loadStatus = useCallback(async () => {
@@ -88,11 +86,9 @@ export function ProMembershipView() {
     return () => unsub();
   }, [loadStatus]);
 
-  const plan = PRO_PLANS[selectedPlan];
-  const currMeta = PRO_CURRENCY_RATES_FROM_NGN[currency] || PRO_CURRENCY_RATES_FROM_NGN.NGN;
-  const fiatPrice = getProPlanPrice(plan, currency);
-  const userCoins = status?.userCoins ?? 0;
-  const lacksCoins = paymentMethod === 'coins' && userCoins < plan.coins;
+  const activePlan = PRO_PLANS[selectedPlan];
+  const activePrice = getProPlanPrice(activePlan, currency);
+  const formattedPrice = formatProCurrencyAmount(activePrice, currency);
 
   const handleSubscribe = async () => {
     setSubmitting(true);
@@ -102,7 +98,7 @@ export function ProMembershipView() {
         toast({
           variant: 'destructive',
           title: 'Sign In Required',
-          description: 'Please sign in to activate Lonkind Pro.',
+          description: 'Please sign in to subscribe to Lonkind Pro.',
         });
         return;
       }
@@ -117,34 +113,24 @@ export function ProMembershipView() {
         },
         body: JSON.stringify({
           planId: selectedPlan,
-          paymentMethod,
           currency,
         }),
       });
       const data = await res.json().catch(() => null);
 
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not complete Lonkind Pro checkout.');
-      }
-
-      if (paymentMethod === 'flutterwave' && data?.paymentLink) {
-        toast({
-          title: 'Redirecting to Flutterwave...',
-          description: 'Complete your payment to unlock Lonkind Pro instantly.',
-        });
-        window.location.href = data.paymentLink;
-        return;
+      if (!res.ok || !data?.paymentLink) {
+        throw new Error(data?.error || 'Could not initialize Lonkind Pro checkout.');
       }
 
       toast({
-        title: 'Lonkind Pro Activated!',
-        description: data?.message || 'Welcome to Lonkind Pro.',
+        title: 'Opening Secure Checkout...',
+        description: `Complete your ${formattedPrice} (${currency}) payment to activate ${activePlan.name}.`,
       });
-      await loadStatus();
+      window.location.href = data.paymentLink;
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Subscription Failed',
+        title: 'Checkout Unavailable',
         description: safeErrorMessage(err),
       });
     } finally {
@@ -158,235 +144,257 @@ export function ProMembershipView() {
       : 0;
 
   return (
-    <div className="space-y-6">
-      {/* Hero Banner */}
-      <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/15 via-purple-500/10 to-card p-6 space-y-4">
+    <div className="space-y-6 pb-8">
+      {/* Native Top Header + Currency Selector */}
+      <section className="rounded-3xl border border-border/70 bg-card/80 backdrop-blur-xl p-6 sm:p-8 space-y-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <Badge className="bg-indigo-500/20 text-indigo-400 border-indigo-500/40 gap-1.5 font-bold">
-              <Crown className="h-3.5 w-3.5" /> LONKIND PRO MEMBERSHIP
-            </Badge>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Keep More Earnings. Unlock 10x Lonki AI.
-            </h1>
-            <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
-              Upgrade to Lonkind Pro to lower your creator payout fee from 25% to{' '}
-              <strong className="text-foreground">20%</strong> (keep 80% of every Diamond!), get{' '}
-              <strong className="text-foreground">150 daily Lonki AI messages</strong>, priority payout
-              review, and an official Pro Creator badge.
-            </p>
+          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-[11px] font-bold tracking-wide text-indigo-400">
+            <Crown className="h-3.5 w-3.5" />
+            LONKIND PRO
           </div>
-          {status?.isPro && (
-            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-right">
-              <p className="text-xs font-extrabold text-emerald-400 flex items-center justify-end gap-1.5">
-                <CheckCircle2 className="h-4 w-4" /> Pro Active
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+
+          <div className="flex items-center gap-2">
+            {status?.isPro && (
+              <Badge className="bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 rounded-full px-3 py-1 text-[11px] font-bold gap-1">
+                <CheckCircle2 className="h-3 w-3" />
                 {status.tier === 'super_admin'
-                  ? 'Founder Unlimited Access'
-                  : `${status.daysRemaining} day(s) remaining`}
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Live Lonki AI Daily Usage Meter */}
-        {!loading && status && (
-          <div className="rounded-xl border border-border/70 bg-background/70 p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold flex items-center gap-1.5">
-                <BrainCircuit className="h-4 w-4 text-indigo-400" />
-                Today&apos;s Lonki AI Quota ({status.isPro ? 'Pro Tier' : 'Free Tier'})
-              </span>
-              <span className="font-extrabold">
-                {status.aiQuota.used} / {status.aiQuota.limit.toLocaleString()} messages
-              </span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-secondary overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 transition-all"
-                style={{ width: `${aiUsedPct}%` }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Perks Comparison Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Card className="rounded-2xl border-border/70">
-          <CardContent className="p-4 space-y-1.5">
-            <Percent className="h-5 w-5 text-emerald-500" />
-            <h3 className="text-sm font-extrabold">20% Creator Payout Fee</h3>
-            <p className="text-xs text-muted-foreground">
-              Keep <strong>80%</strong> of your Diamond cashouts instead of 75% — Pro pays for itself
-              fast for active creators.
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="rounded-2xl border-border/70">
-          <CardContent className="p-4 space-y-1.5">
-            <Sparkles className="h-5 w-5 text-indigo-400" />
-            <h3 className="text-sm font-extrabold">150 Daily Lonki AI Chats</h3>
-            <p className="text-xs text-muted-foreground">
-              10x the Free daily cap (15/day) across Lonki Assistant &amp; Personal Vision AI with
-              priority response speed.
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="rounded-2xl border-border/70">
-          <CardContent className="p-4 space-y-1.5">
-            <ShieldCheck className="h-5 w-5 text-amber-500" />
-            <h3 className="text-sm font-extrabold">Verified Pro Badge &amp; Queue</h3>
-            <p className="text-xs text-muted-foreground">
-              Stand out with the Lonkind Pro Creator badge and get priority review on payouts and
-              photo/video promotions.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Checkout Card */}
-      <Card className="rounded-2xl border-border/70">
-        <CardHeader>
-          <CardTitle className="text-base font-extrabold flex items-center gap-2">
-            <Zap className="h-4 w-4 text-amber-500" />
-            {status?.isPro ? 'Extend Your Lonkind Pro Membership' : 'Choose Your Lonkind Pro Plan'}
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Pay instantly with your Lonkind Coins balance or via Flutterwave Card / Bank / USSD / MoMo.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* Plan Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {PRO_PLAN_LIST.map((p) => {
-              const active = selectedPlan === p.id;
-              const price = getProPlanPrice(p, currency);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setSelectedPlan(p.id)}
-                  className={cn(
-                    'rounded-2xl border p-4 text-left transition-all space-y-1.5',
-                    active
-                      ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500'
-                      : 'border-border/70 hover:bg-muted/40'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-extrabold">{p.name}</span>
-                    {p.badge && (
-                      <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/35 text-[10px]">
-                        {p.badge}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-lg font-black text-foreground">
-                    {paymentMethod === 'coins'
-                      ? `${p.coins.toLocaleString()} Coins`
-                      : `${currMeta.symbol}${price.toLocaleString()}`}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {p.durationDays} days • {p.savingsLabel || 'Flexible monthly access'}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Payment Method Toggle */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => setPaymentMethod('coins')}
-              className={cn(
-                'rounded-xl border p-3 text-left flex items-center gap-2.5 transition-all',
-                paymentMethod === 'coins'
-                  ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500'
-                  : 'border-border/70 hover:bg-muted/40'
-              )}
-            >
-              <Coins className="h-4 w-4 text-amber-500 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold">Pay with Coins</p>
-                <p className="text-[10px] text-muted-foreground truncate">
-                  Balance: {userCoins.toLocaleString()} Coins
-                </p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentMethod('flutterwave')}
-              className={cn(
-                'rounded-xl border p-3 text-left flex items-center gap-2.5 transition-all',
-                paymentMethod === 'flutterwave'
-                  ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500'
-                  : 'border-border/70 hover:bg-muted/40'
-              )}
-            >
-              <CreditCard className="h-4 w-4 text-emerald-500 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold">Card / Bank Transfer</p>
-                <p className="text-[10px] text-muted-foreground truncate">
-                  Flutterwave Multi-Currency
-                </p>
-              </div>
-            </button>
-          </div>
-
-          {paymentMethod === 'flutterwave' && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Billing Currency</span>
+                  ? 'Founder Unlimited'
+                  : `Active • ${status.daysRemaining}d left`}
+              </Badge>
+            )}
+            <div className="flex items-center gap-1.5 rounded-full border border-border/70 bg-background/80 px-2.5 py-1">
+              <Globe className="h-3.5 w-3.5 text-muted-foreground" />
               <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger className="h-8 w-28 text-xs rounded-lg">
+                <SelectTrigger className="h-6 border-0 bg-transparent px-1 text-xs font-bold focus:ring-0 w-[76px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.entries(PRO_CURRENCY_RATES_FROM_NGN).map(([code, meta]) => (
-                    <SelectItem key={code} value={code}>
-                      {code} ({meta.symbol})
+                  {Object.entries(PRO_CURRENCY_RATES_FROM_USD).map(([code, meta]) => (
+                    <SelectItem key={code} value={code} className="text-xs font-semibold">
+                      {code} ({meta.symbol.trim()})
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-          )}
+          </div>
+        </div>
 
-          {lacksCoins && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span>
-                Need <strong>{plan.coins.toLocaleString()} Coins</strong> (you have{' '}
-                <strong>{userCoins.toLocaleString()}</strong>) — switch to Card/Bank or top up Coins.
+        <div className="space-y-2 max-w-2xl">
+          <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-foreground leading-tight">
+            Built for Serious Creators.
+          </h1>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            Lower your creator payout fee from 25% to{' '}
+            <span className="font-semibold text-foreground">20% (keep 80%)</span>, unlock up to{' '}
+            <span className="font-semibold text-foreground">500 daily Lonki AI chats</span>, earn
+            your official Pro badge, and get priority review on payouts and ad campaigns.
+          </p>
+        </div>
+
+        {/* Live Lonki AI Usage Pill */}
+        {!loading && status && (
+          <div className="rounded-2xl border border-border/60 bg-background/70 px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                <BrainCircuit className="h-4 w-4 text-indigo-400" />
+                Today&apos;s Lonki AI Usage ({status.isPro ? 'Pro' : 'Standard'})
               </span>
-              <Link href="/settings/wallet">
-                <Button size="sm" variant="outline" className="rounded-xl h-8 gap-1.5 font-bold">
-                  <Wallet className="h-3.5 w-3.5" /> Top Up Coins
-                </Button>
-              </Link>
+              <span className="font-bold text-foreground tabular-nums">
+                {status.aiQuota.used} / {status.aiQuota.limit.toLocaleString()}
+              </span>
             </div>
-          )}
+            <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all"
+                style={{ width: `${aiUsedPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </section>
 
-          <Button
-            type="button"
-            disabled={submitting || lacksCoins}
-            onClick={handleSubscribe}
-            className="w-full h-11 rounded-xl font-extrabold gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-95 text-white"
-          >
-            {submitting ? (
+      {/* Native Plan Selector Grid (Weekly • Monthly • Pro Studio $350 • Annual $828) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-sm font-extrabold tracking-tight text-foreground">
+            Choose Your Plan ({currency})
+          </h2>
+          <span className="text-[11px] text-muted-foreground">
+            Direct card, bank transfer &amp; mobile money
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {PRO_PLAN_LIST.map((plan) => {
+            const isSelected = selectedPlan === plan.id;
+            const amount = getProPlanPrice(plan, currency);
+            const displayPrice = formatProCurrencyAmount(amount, currency);
+            const dailyEquivalent = formatProCurrencyAmount(
+              Number((amount / plan.durationDays).toFixed(currency === 'NGN' || currency === 'KES' ? 0 : 2)),
+              currency
+            );
+
+            return (
+              <button
+                key={plan.id}
+                type="button"
+                onClick={() => setSelectedPlan(plan.id)}
+                className={cn(
+                  'group relative rounded-2xl border p-5 text-left transition-all duration-150 active:scale-[0.99] flex flex-col justify-between gap-4',
+                  isSelected
+                    ? 'border-indigo-500 bg-indigo-500/[0.08] ring-1 ring-indigo-500 shadow-sm'
+                    : 'border-border/70 bg-card/60 hover:bg-card hover:border-border'
+                )}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'h-4 w-4 rounded-full border flex items-center justify-center transition-colors',
+                          isSelected
+                            ? 'border-indigo-500 bg-indigo-500 text-white'
+                            : 'border-muted-foreground/40'
+                        )}
+                      >
+                        {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                      </span>
+                      <span className="text-sm font-extrabold text-foreground">{plan.name}</span>
+                    </div>
+                    {plan.badge && (
+                      <Badge
+                        className={cn(
+                          'rounded-full text-[10px] font-bold px-2.5 py-0.5 border',
+                          plan.id === 'pro_elite'
+                            ? 'bg-amber-500/15 text-amber-500 border-amber-500/35'
+                            : plan.id === 'pro_annual'
+                            ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/35'
+                            : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/35'
+                        )}
+                      >
+                        {plan.badge}
+                      </Badge>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-2xl sm:text-3xl font-black tracking-tight text-foreground tabular-nums">
+                        {displayPrice}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        / {plan.billingLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      ~{dailyEquivalent}/day • {plan.tagline}
+                    </p>
+                  </div>
+                </div>
+
+                <ul className="space-y-1.5 pt-3 border-t border-border/50">
+                  {plan.highlights.map((item) => (
+                    <li
+                      key={item}
+                      className="text-xs text-muted-foreground flex items-center gap-2"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Native Sticky-Style Checkout Action Card */}
+      <section className="rounded-3xl border border-border/70 bg-card/85 p-5 sm:p-6 space-y-4 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-muted-foreground">Selected Membership</p>
+            <p className="text-base font-extrabold text-foreground">
+              {activePlan.name} ({activePlan.billingLabel}) — {formattedPrice} {currency}
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-500">
+            <ShieldCheck className="h-4 w-4" />
+            Instant activation after payment
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          disabled={submitting}
+          onClick={handleSubscribe}
+          className="w-full h-12 rounded-2xl font-extrabold text-sm gap-2 bg-indigo-600 hover:bg-indigo-500 text-white shadow-md active:scale-[0.99] transition-all"
+        >
+          {submitting ? (
+            <>
               <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Crown className="h-4 w-4" />
-            )}
-            {submitting
-              ? 'Processing...'
-              : paymentMethod === 'coins'
-              ? `Activate ${plan.name} (${plan.coins.toLocaleString()} Coins)`
-              : `Pay ${currMeta.symbol}${fiatPrice.toLocaleString()} via Flutterwave`}
-          </Button>
-        </CardContent>
-      </Card>
+              Connecting to Flutterwave...
+            </>
+          ) : (
+            <>
+              <CreditCard className="h-4 w-4" />
+              {status?.isPro ? `Extend with ${activePlan.name}` : `Subscribe to ${activePlan.name}`} •{' '}
+              {formattedPrice}
+              <ArrowRight className="h-4 w-4" />
+            </>
+          )}
+        </Button>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="h-3 w-3 text-emerald-500" />
+            Secured by Flutterwave (PCI-DSS Level 1 • Card, Bank, USSD, Mobile Money)
+          </span>
+          <span>Virtual Coins are reserved strictly for creator gifting.</span>
+        </div>
+      </section>
+
+      {/* Clean Free vs Pro Feature Matrix */}
+      <section className="rounded-3xl border border-border/70 bg-card/60 overflow-hidden">
+        <div className="px-5 py-4 border-b border-border/60">
+          <h3 className="text-sm font-extrabold text-foreground">What&apos;s Included</h3>
+        </div>
+        <div className="divide-y divide-border/50 text-xs">
+          {[
+            {
+              icon: <Percent className="h-4 w-4 text-emerald-500" />,
+              label: 'Creator Payout Fee',
+              free: '25% fee (keep 75%)',
+              pro: '20% fee (keep 80%)',
+            },
+            {
+              icon: <Sparkles className="h-4 w-4 text-indigo-400" />,
+              label: 'Daily Lonki AI Quota',
+              free: '15 messages / day',
+              pro: '150 – 500 messages / day',
+            },
+            {
+              icon: <ShieldCheck className="h-4 w-4 text-amber-500" />,
+              label: 'Badge & Review Queue',
+              free: 'Standard review',
+              pro: 'Pro Creator badge + Priority queue',
+            },
+          ].map((row) => (
+            <div
+              key={row.label}
+              className="grid grid-cols-3 items-center gap-2 px-5 py-3.5"
+            >
+              <div className="font-semibold text-foreground flex items-center gap-2">
+                {row.icon}
+                <span>{row.label}</span>
+              </div>
+              <div className="text-muted-foreground text-center">{row.free}</div>
+              <div className="font-bold text-emerald-500 text-right">{row.pro}</div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

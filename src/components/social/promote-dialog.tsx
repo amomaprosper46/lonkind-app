@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Dialog,
@@ -14,7 +14,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
-  Coins,
   CreditCard,
   Megaphone,
   Loader2,
@@ -22,6 +21,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Wallet,
+  PlusCircle,
 } from 'lucide-react';
 import {
   Select,
@@ -34,8 +34,10 @@ import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
-  AD_CURRENCY_RATES_FROM_NGN,
+  AD_CURRENCY_RATES_FROM_USD,
   AD_INTEREST_CATEGORIES,
+  convertUsdToAdCurrency,
+  formatAdCurrency,
   getPromoPackagePrice,
   PROMO_PACKAGE_LIST,
   PROMO_PACKAGES,
@@ -57,14 +59,15 @@ export interface PromoteTarget {
   publisherName: string;
   publisherHandle: string;
   publisherAvatar: string;
-  userCoins: number;
+  userAdCreditUsd?: number;
 }
 
 interface PromoteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   target: PromoteTarget | null;
-  onPromoted?: (campaignId: string, remainingCoins: number) => void;
+  onPromoted?: (campaignId: string, remainingAdCreditUsd: number) => void;
+  onRequestTopUp?: () => void;
 }
 
 export function PromoteDialog({
@@ -72,16 +75,22 @@ export function PromoteDialog({
   onOpenChange,
   target,
   onPromoted,
+  onRequestTopUp,
 }: PromoteDialogProps) {
   const [selectedPkgId, setSelectedPkgId] = useState<PromoPackageId>('starter');
-  const [paymentMethod, setPaymentMethod] = useState<'coins' | 'flutterwave'>('coins');
+  const [paymentMethod, setPaymentMethod] = useState<'ad_credit' | 'flutterwave'>('ad_credit');
   const [currency, setCurrency] = useState<string>('USD');
+  const [liveAdCreditUsd, setLiveAdCreditUsd] = useState<number>(target?.userAdCreditUsd || 0);
   const [headline, setHeadline] = useState(target?.title || '');
   const [ctaLabel, setCtaLabel] = useState(
     target?.mediaType === 'video' ? 'Watch Now' : 'View Post'
   );
   const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
   const [isLaunching, setIsLaunching] = useState(false);
+  const [insufficientError, setInsufficientError] = useState<{
+    requiredUsd: number;
+    currentUsd: number;
+  } | null>(null);
 
   const toggleInterest = (category: AdInterestCategory) => {
     setInterestCategories((prev) => {
@@ -90,12 +99,8 @@ export function PromoteDialog({
       return [...prev, category];
     });
   };
-  const [insufficientError, setInsufficientError] = useState<{
-    required: number;
-    current: number;
-  } | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (open && target) {
       setHeadline(
         target.title ||
@@ -104,16 +109,39 @@ export function PromoteDialog({
       setCtaLabel(target.mediaType === 'video' ? 'Watch Now' : 'View Post');
       setInterestCategories([]);
       setInsufficientError(null);
+      if (typeof target.userAdCreditUsd === 'number') {
+        setLiveAdCreditUsd(target.userAdCreditUsd);
+      }
+      // Refresh live Ads Credit balance from server
+      auth.currentUser
+        ?.getIdToken()
+        .then((token) =>
+          fetch('/api/ads/credits', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          })
+        )
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.adCreditUsd === 'number') {
+            setLiveAdCreditUsd(data.adCreditUsd);
+          }
+        })
+        .catch(() => {});
     }
   }, [open, target]);
 
   if (!target) return null;
 
   const selectedPkg = PROMO_PACKAGES[selectedPkgId];
-  const currentCoins = Math.floor(Number(target.userCoins || 0));
-  const lacksCoins = paymentMethod === 'coins' && currentCoins < selectedPkg.coins;
-  const currencyMeta = AD_CURRENCY_RATES_FROM_NGN[currency] || AD_CURRENCY_RATES_FROM_NGN.NGN;
+  const currentCreditUsd = Number(Number(liveAdCreditUsd || 0).toFixed(2));
+  const lacksCredit = paymentMethod === 'ad_credit' && currentCreditUsd + 0.001 < selectedPkg.priceUsd;
   const selectedFiatPrice = getPromoPackagePrice(selectedPkg, currency);
+  const formattedSelectedPrice = formatAdCurrency(selectedFiatPrice, currency);
+  const displayCreditInCurr = formatAdCurrency(
+    convertUsdToAdCurrency(currentCreditUsd, currency),
+    currency
+  );
 
   const previewCampaign: AdCampaign = {
     id: 'preview',
@@ -139,7 +167,10 @@ export function PromoteDialog({
     placement: 'feed',
     packageId: selectedPkg.id,
     budgetTier: selectedPkg.name,
-    coinsSpent: selectedPkg.coins,
+    coinsSpent: 0,
+    amountPaid: selectedPkg.priceUsd,
+    currencyPaid: 'USD',
+    paymentMethod,
     targetImpressions: selectedPkg.targetImpressions,
     durationHours: selectedPkg.durationHours,
     impressions: 0,
@@ -149,8 +180,11 @@ export function PromoteDialog({
   };
 
   const handleLaunch = async () => {
-    if (paymentMethod === 'coins' && lacksCoins) {
-      setInsufficientError({ required: selectedPkg.coins, current: currentCoins });
+    if (paymentMethod === 'ad_credit' && lacksCredit) {
+      setInsufficientError({
+        requiredUsd: selectedPkg.priceUsd,
+        currentUsd: currentCreditUsd,
+      });
       return;
     }
 
@@ -183,7 +217,7 @@ export function PromoteDialog({
             currency: safeCurrency,
             customerEmail: auth.currentUser?.email || '',
             customerName: target.publisherName || auth.currentUser?.displayName || 'Lonkind Advertiser',
-            targetType: target.targetType,
+            targetType: 'post',
             targetPostId: target.targetPostId,
             title: headline.trim() || target.title,
             description: target.description,
@@ -216,7 +250,8 @@ export function PromoteDialog({
         },
         body: JSON.stringify({
           packageId: selectedPkg.id,
-          targetType: target.targetType,
+          paymentMethod: 'ad_credit',
+          targetType: 'post',
           targetPostId: target.targetPostId,
           title: headline.trim() || target.title,
           description: target.description,
@@ -228,10 +263,10 @@ export function PromoteDialog({
       });
 
       const data = await res.json().catch(() => null);
-      if (res.status === 402 || data?.code === 'INSUFFICIENT_COINS') {
+      if (res.status === 402 || data?.code === 'INSUFFICIENT_AD_CREDIT') {
         setInsufficientError({
-          required: data?.requiredCoins ?? selectedPkg.coins,
-          current: data?.currentCoins ?? currentCoins,
+          requiredUsd: data?.requiredUsd ?? selectedPkg.priceUsd,
+          currentUsd: data?.currentUsd ?? currentCreditUsd,
         });
         return;
       }
@@ -241,10 +276,11 @@ export function PromoteDialog({
       }
 
       toast({
-        title: '✅ Promotion Submitted for Review!',
-        description: `Your ${selectedPkg.name} campaign (${selectedPkg.coins.toLocaleString()} Coins) is pending safety approval and will go live once approved (auto-refunded if rejected).`,
+        title: 'Promotion Submitted for Review!',
+        description: `Your ${selectedPkg.name} campaign ($${selectedPkg.priceUsd.toFixed(2)} Ads Credit) is pending safety approval (auto-refunded to Ads Credit if rejected).`,
       });
-      onPromoted?.(data.campaignId, data.remainingCoins);
+      setLiveAdCreditUsd(Number(data.remainingAdCreditUsd ?? 0));
+      onPromoted?.(data.campaignId, Number(data.remainingAdCreditUsd ?? 0));
       onOpenChange(false);
     } catch (err: any) {
       toast({
@@ -266,39 +302,52 @@ export function PromoteDialog({
             Promote {target.mediaType === 'video' ? 'Video' : 'Photo'} Post
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            Promotions boost photo &amp; video posts to real, interested Lonkind users for genuine{' '}
-            <strong className="text-foreground">
-              Views, Likes, and Link Clicks
-            </strong>{' '}
-            — never guaranteed or paid followers. Pay with Coins or direct Flutterwave checkout.
+            Boost photo &amp; video posts to real, interested Lonkind users for genuine{' '}
+            <strong className="text-foreground">Views, Likes, and Link Clicks</strong> — never paid
+            followers. Pay with your <strong className="text-foreground">Ads Credit</strong> or
+            direct Card/Bank checkout (Virtual Coins are strictly for gifting).
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 pt-1">
-          {/* Payment Method Selector */}
+          {/* Payment Method Selector (Ads Credit vs Direct Flutterwave — ZERO Coins) */}
           <div className="space-y-2">
-            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Payment Method
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Payment Method
+              </Label>
+              <Select value={currency} onValueChange={setCurrency}>
+                <SelectTrigger className="h-7 w-24 text-[11px] font-bold rounded-lg">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(AD_CURRENCY_RATES_FROM_USD).map(([code, meta]) => (
+                    <SelectItem key={code} value={code} className="text-xs">
+                      {code} ({meta.symbol.trim()})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  setPaymentMethod('coins');
+                  setPaymentMethod('ad_credit');
                   setInsufficientError(null);
                 }}
                 className={cn(
                   'rounded-xl border p-2.5 text-left transition-all flex items-center gap-2',
-                  paymentMethod === 'coins'
-                    ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500'
+                  paymentMethod === 'ad_credit'
+                    ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500'
                     : 'border-border/70 hover:bg-muted/40'
                 )}
               >
-                <Coins className="h-4 w-4 text-amber-500 shrink-0" />
+                <Wallet className="h-4 w-4 text-indigo-400 shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-foreground">Pay with Coins</p>
+                  <p className="text-xs font-extrabold text-foreground">Ads Credit</p>
                   <p className="text-[10px] text-muted-foreground truncate">
-                    Balance: {currentCoins.toLocaleString()} Coins
+                    Balance: {displayCreditInCurr}
                   </p>
                 </div>
               </button>
@@ -317,31 +366,13 @@ export function PromoteDialog({
               >
                 <CreditCard className="h-4 w-4 text-emerald-500 shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-foreground">Flutterwave Direct</p>
+                  <p className="text-xs font-extrabold text-foreground">Card / Bank Direct</p>
                   <p className="text-[10px] text-muted-foreground truncate">
-                    Card • Bank • USSD • MoMo
+                    Flutterwave Multi-Currency
                   </p>
                 </div>
               </button>
             </div>
-
-            {paymentMethod === 'flutterwave' && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Billing Currency</span>
-                <Select value={currency} onValueChange={setCurrency}>
-                  <SelectTrigger className="h-8 w-28 text-xs rounded-lg">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(AD_CURRENCY_RATES_FROM_NGN).map(([code, meta]) => (
-                      <SelectItem key={code} value={code}>
-                        {code} ({meta.symbol})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
           </div>
 
           {/* Promotion Packages */}
@@ -376,18 +407,10 @@ export function PromoteDialog({
                         </Badge>
                       )}
                     </div>
-                    {paymentMethod === 'flutterwave' ? (
-                      <p className="text-sm font-black text-emerald-500 flex items-center gap-1">
-                        <CreditCard className="h-3.5 w-3.5" />
-                        {currencyMeta.symbol}
-                        {pkgFiat.toLocaleString()}
-                      </p>
-                    ) : (
-                      <p className="text-sm font-black text-amber-500 flex items-center gap-1">
-                        <Coins className="h-3.5 w-3.5" />
-                        {pkg.coins.toLocaleString()} Coins
-                      </p>
-                    )}
+                    <p className="text-sm font-black text-emerald-500 flex items-center gap-1">
+                      <CreditCard className="h-3.5 w-3.5" />
+                      {formatAdCurrency(pkgFiat, currency)}
+                    </p>
                     <p className="text-[11px] text-muted-foreground">
                       {pkg.durationLabel} • {pkg.targetImpressions.toLocaleString()} views
                     </p>
@@ -424,7 +447,7 @@ export function PromoteDialog({
             </div>
           </div>
 
-          {/* Optional Interest / Category Tags for Genuine Topic Matching */}
+          {/* Optional Interest / Category Tags */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -456,7 +479,7 @@ export function PromoteDialog({
             </div>
           </div>
 
-          {/* Live Sponsored Preview */}
+          {/* Sponsored Preview */}
           <div className="space-y-1.5">
             <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-amber-500" />
@@ -465,28 +488,47 @@ export function PromoteDialog({
             <SponsoredAdCard campaign={previewCampaign} variant="feed" isPreview />
           </div>
 
-          {/* Insufficient Coins Friendly Prompt */}
-          {paymentMethod === 'coins' && (lacksCoins || insufficientError) && (
+          {/* Insufficient Ads Credit Prompt */}
+          {paymentMethod === 'ad_credit' && (lacksCredit || insufficientError) && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs">
                 <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-foreground">Not enough Coins for {selectedPkg.name}</p>
+                  <p className="font-bold text-foreground">Not enough Ads Credit for {selectedPkg.name}</p>
                   <p className="text-muted-foreground">
-                    You need{' '}
-                    <strong>{(insufficientError?.required ?? selectedPkg.coins).toLocaleString()} Coins</strong>{' '}
-                    (currently{' '}
-                    <strong>{(insufficientError?.current ?? currentCoins).toLocaleString()} Coins</strong>),
-                    or switch to <strong>Flutterwave Direct</strong> above.
+                    Required:{' '}
+                    <strong>
+                      {formatAdCurrency(
+                        convertUsdToAdCurrency(insufficientError?.requiredUsd ?? selectedPkg.priceUsd, currency),
+                        currency
+                      )}
+                    </strong>{' '}
+                    (Balance: <strong>{displayCreditInCurr}</strong>). Top up Ads Credit or switch to{' '}
+                    <strong>Card / Bank Direct</strong>.
                   </p>
                 </div>
               </div>
-              <Link href="/settings/wallet" onClick={() => onOpenChange(false)}>
-                <Button size="sm" className="rounded-xl gap-1.5 font-bold shrink-0 w-full sm:w-auto">
-                  <Wallet className="h-3.5 w-3.5" />
-                  Top Up Coins
+              {onRequestTopUp ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onRequestTopUp();
+                  }}
+                  className="rounded-xl gap-1.5 font-bold shrink-0 w-full sm:w-auto"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" />
+                  Top Up Credit
                 </Button>
-              </Link>
+              ) : (
+                <Link href="/settings/promotions" onClick={() => onOpenChange(false)}>
+                  <Button size="sm" className="rounded-xl gap-1.5 font-bold shrink-0 w-full sm:w-auto">
+                    <PlusCircle className="h-3.5 w-3.5" />
+                    Top Up Ads Credit
+                  </Button>
+                </Link>
+              )}
             </div>
           )}
 
@@ -494,7 +536,7 @@ export function PromoteDialog({
           <Button
             type="button"
             onClick={handleLaunch}
-            disabled={isLaunching || lacksCoins || !headline.trim()}
+            disabled={isLaunching || lacksCredit || !headline.trim()}
             className="w-full h-11 rounded-xl font-bold gap-2"
           >
             {isLaunching ? (
@@ -507,10 +549,10 @@ export function PromoteDialog({
             {isLaunching
               ? paymentMethod === 'flutterwave'
                 ? 'Connecting to Flutterwave...'
-                : 'Launching Campaign...'
+                : 'Submitting Campaign...'
               : paymentMethod === 'flutterwave'
-              ? `Pay ${currencyMeta.symbol}${selectedFiatPrice.toLocaleString()} via Flutterwave`
-              : `Launch ${selectedPkg.name} (${selectedPkg.coins.toLocaleString()} Coins)`}
+              ? `Pay ${formattedSelectedPrice} via Flutterwave`
+              : `Launch ${selectedPkg.name} (${formattedSelectedPrice} Ads Credit)`}
           </Button>
         </div>
       </DialogContent>

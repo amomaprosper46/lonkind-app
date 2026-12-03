@@ -49,7 +49,7 @@ service cloud.firestore {
     function protectedUserKeys() {
       return [
         'walletBalance', 'coins', 'diamonds', 'coinBalance', 'bonusBalance', 'cashableBalance',
-        'balance', 'balanceUSD', 'balanceNaira',
+        'adCreditUsd', 'balance', 'balanceUSD', 'balanceNaira',
         'earningsNaira', 'heldEarningsNaira', 'lifetimeTipsReceived', 'lifetimeTipsGiven',
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
         'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
@@ -61,7 +61,7 @@ service cloud.firestore {
     function hasValidInitialWalletState() {
       return !request.resource.data.keys().hasAny([
         'walletBalance', 'bonusBalance', 'cashableBalance',
-        'balance', 'balanceUSD', 'balanceNaira', 'earningsNaira',
+        'adCreditUsd', 'balance', 'balanceUSD', 'balanceNaira', 'earningsNaira',
         'heldEarningsNaira', 'lifetimeTipsReceived', 'lifetimeTipsGiven',
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
         'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
@@ -783,6 +783,17 @@ service cloud.firestore {
 
     match /pro_revenue_ledger/{entryId} {
       allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // Ads Credit Wallet Top-Ups & Ledger (Server API writes only — isolated from Coins/Diamonds)
+    match /ad_credit_topups/{topupId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /ad_credit_ledger/{entryId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow write: if false;
     }
 

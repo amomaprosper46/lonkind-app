@@ -200,11 +200,39 @@ export async function POST(
       }
 
       const publisherUid = String(data.publisherUid || '');
-      const coinsToRefund = Math.floor(Number(data.coinsSpent || 0));
+      const isAdCreditPaid = data.paymentMethod === 'ad_credit';
+      const adCreditRefundUsd = isAdCreditPaid ? Number(Number(data.amountPaid || 0).toFixed(2)) : 0;
+      const coinsToRefund = isAdCreditPaid ? 0 : Math.floor(Number(data.coinsSpent || 0));
       refundedCoins = coinsToRefund;
 
       let balanceBefore = 0;
       let balanceAfter = 0;
+
+      if (publisherUid && isAdCreditPaid && adCreditRefundUsd > 0) {
+        const userRef = adminDb.collection('users').doc(publisherUid);
+        const userSnap = await tx.get(userRef);
+        if (userSnap.exists) {
+          const prevCredit = Number(Number(userSnap.data()?.adCreditUsd || 0).toFixed(2));
+          const nextCredit = Number((prevCredit + adCreditRefundUsd).toFixed(2));
+          tx.update(userRef, {
+            adCreditUsd: nextCredit,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          tx.set(adminDb.collection('ad_credit_ledger').doc(refundId), {
+            uid: publisherUid,
+            type: 'ad_refund',
+            amountUsd: adCreditRefundUsd,
+            balanceBeforeUsd: prevCredit,
+            balanceAfterUsd: nextCredit,
+            amountPaid: adCreditRefundUsd,
+            currencyPaid: 'USD',
+            campaignId,
+            reference: refundId,
+            description: `Ad promotion rejected (${reason}) — $${adCreditRefundUsd.toFixed(2)} USD Ads Credit refunded`,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
 
       if (publisherUid && coinsToRefund > 0) {
         const userRef = adminDb.collection('users').doc(publisherUid);

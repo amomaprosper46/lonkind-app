@@ -16,12 +16,26 @@ import {
   Image as ImageIcon,
   Film,
   BarChart3,
-  Coins,
+  Wallet,
+  CreditCard,
+  PlusCircle,
+  Loader2,
+  Globe,
+  History,
 } from 'lucide-react';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -29,11 +43,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { auth, db } from '@/lib/firebase';
-import { formatCtrPercent, type AdCampaign } from '@/lib/ads-schema';
+import { auth, db, getAppCheckHeaders } from '@/lib/firebase';
+import { toast } from '@/hooks/use-toast';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
+import {
+  AD_CREDIT_TOPUP_PACKS_USD,
+  AD_CURRENCY_RATES_FROM_USD,
+  convertUsdToAdCurrency,
+  formatAdCurrency,
+  formatCtrPercent,
+  MAX_AD_CREDIT_TOPUP_USD,
+  MIN_AD_CREDIT_TOPUP_USD,
+  type AdCampaign,
+} from '@/lib/ads-schema';
 import { AdCardSkeleton, EmptyState } from '@/components/ui/skeletons';
 import { PromoteDialog, type PromoteTarget } from './promote-dialog';
 import type { CurrentUser } from './social-dashboard';
+import { cn } from '@/lib/utils';
 
 interface PromotablePostItem {
   id: string;
@@ -42,6 +68,18 @@ interface PromotablePostItem {
   mediaType: 'image' | 'video';
   createdAtMs: number;
   promotionStatus?: string;
+}
+
+interface AdCreditLedgerItem {
+  id: string;
+  type: string;
+  amountUsd: number;
+  balanceAfterUsd: number;
+  currencyPaid: string;
+  amountPaid: number;
+  description: string;
+  reference: string;
+  createdAt: string | null;
 }
 
 function formatRemainingDuration(expiresAt: string | null, status: string): string {
@@ -100,6 +138,17 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'pending' | 'completed'>('all');
 
+  // Ads Credit Wallet State
+  const [currency, setCurrency] = useState<string>('USD');
+  const [adCreditUsd, setAdCreditUsd] = useState<number>(
+    Number((currentUser as any)?.adCreditUsd || 0)
+  );
+  const [creditHistory, setCreditHistory] = useState<AdCreditLedgerItem[]>([]);
+  const [showCreditHistory, setShowCreditHistory] = useState(false);
+  const [isTopUpOpen, setIsTopUpOpen] = useState(false);
+  const [topUpUsd, setTopUpUsd] = useState<string>('15');
+  const [isStartingTopUp, setIsStartingTopUp] = useState(false);
+
   // Self-Serve Photo/Video Post Picker
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [loadingPosts, setLoadingPosts] = useState(false);
@@ -107,26 +156,113 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
   const [selectedTarget, setSelectedTarget] = useState<PromoteTarget | null>(null);
   const [isPromoteOpen, setIsPromoteOpen] = useState(false);
 
-  const fetchMyCampaigns = useCallback(async () => {
+  const fetchMyCampaignsAndCredits = useCallback(async () => {
     setIsLoading(true);
     try {
       const token = await auth.currentUser?.getIdToken();
       if (!token) return;
-      const res = await fetch('/api/ads?scope=mine', {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      setCampaigns(data.campaigns || []);
+      const [adsRes, credRes] = await Promise.all([
+        fetch('/api/ads?scope=mine', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }),
+        fetch('/api/ads/credits', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }),
+      ]);
+      if (adsRes.ok) {
+        const data = await adsRes.json();
+        setCampaigns(data.campaigns || []);
+      }
+      if (credRes.ok) {
+        const cData = await credRes.json();
+        setAdCreditUsd(Number(cData.adCreditUsd || 0));
+        setCreditHistory(cData.history || []);
+      }
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchMyCampaigns();
-  }, [fetchMyCampaigns]);
+    fetchMyCampaignsAndCredits();
+  }, [fetchMyCampaignsAndCredits]);
+
+  // Show return toast after Flutterwave Ads Credit top-up redirect
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const state = params.get('adCreditTopup');
+    const addedUsd = params.get('addedUsd');
+    if (state === 'success') {
+      toast({
+        title: 'Ads Credit Added!',
+        description: addedUsd
+          ? `$${Number(addedUsd).toFixed(2)} USD has been added to your Ads Credit balance.`
+          : 'Your Ads Credit balance has been updated.',
+      });
+      fetchMyCampaignsAndCredits();
+    } else if (state === 'cancelled') {
+      toast({ title: 'Top-Up Cancelled', description: 'No payment was charged.' });
+    } else if (state === 'failed' || state === 'mismatch' || state === 'error') {
+      toast({
+        variant: 'destructive',
+        title: 'Top-Up Verification Issue',
+        description: 'Could not confirm your top-up automatically. Contact support@lonkind.com if debited.',
+      });
+    }
+  }, [fetchMyCampaignsAndCredits]);
+
+  const handleStartTopUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedUsd = Number(topUpUsd);
+    if (!Number.isFinite(parsedUsd) || parsedUsd < MIN_AD_CREDIT_TOPUP_USD || parsedUsd > MAX_AD_CREDIT_TOPUP_USD) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid Amount',
+        description: `Enter between $${MIN_AD_CREDIT_TOPUP_USD} and $${MAX_AD_CREDIT_TOPUP_USD.toLocaleString()} USD equivalent.`,
+      });
+      return;
+    }
+
+    setIsStartingTopUp(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Please sign in again.');
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch('/api/ads/credits/topup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...appCheckHeaders,
+        },
+        body: JSON.stringify({
+          amountUsd: parsedUsd,
+          currency,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.paymentLink) {
+        throw new Error(data?.error || 'Could not start Ads Credit top-up.');
+      }
+
+      toast({
+        title: 'Opening Flutterwave Checkout...',
+        description: `Adding ${formatAdCurrency(convertUsdToAdCurrency(parsedUsd, currency), currency)} to your Ads Credit.`,
+      });
+      window.location.href = data.paymentLink;
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Top-Up Failed',
+        description: safeErrorMessage(err),
+      });
+    } finally {
+      setIsStartingTopUp(false);
+    }
+  };
 
   const loadMyPromotableMediaPosts = useCallback(async () => {
     if (!currentUser?.uid) return;
@@ -198,7 +334,7 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
       publisherName: currentUser.name,
       publisherHandle: currentUser.handle,
       publisherAvatar: currentUser.avatarUrl || '',
-      userCoins: Number(currentUser.coins || 0),
+      userAdCreditUsd: adCreditUsd,
     });
     setIsPickerOpen(false);
     setIsPromoteOpen(true);
@@ -207,11 +343,16 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
   const totalImpressions = campaigns.reduce((s, c) => s + (c.impressions || 0), 0);
   const totalClicks = campaigns.reduce((s, c) => s + (c.uniqueClicks || 0), 0);
   const activeCount = campaigns.filter((c) => c.status === 'active').length;
-  const totalCoinsSpent = campaigns.reduce(
-    (s, c) => s + (c.status === 'rejected' ? 0 : Number(c.coinsSpent || 0)),
-    0
-  );
+  const totalSpendUsd = campaigns.reduce((s, c) => {
+    if (c.status === 'rejected' || c.status === 'rejected_refund_needed') return s;
+    if (c.currencyPaid === 'USD' || c.paymentMethod === 'ad_credit') {
+      return s + Number(c.amountPaid || 0);
+    }
+    return s;
+  }, 0);
   const overallCtr = formatCtrPercent(totalImpressions, totalClicks);
+  const displayAdCredit = formatAdCurrency(convertUsdToAdCurrency(adCreditUsd, currency), currency);
+  const displayTotalSpend = formatAdCurrency(convertUsdToAdCurrency(totalSpendUsd, currency), currency);
 
   const filteredCampaigns = campaigns.filter((c) => {
     if (statusFilter === 'active') return c.status === 'active';
@@ -234,8 +375,8 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
           </p>
           <h1 className="text-xl font-black tracking-tight">Photo &amp; Video Promotions</h1>
           <p className="text-xs text-muted-foreground">
-            Boost your photo and video posts to real, interested Lonkind users for genuine Views,
-            Likes, and Link Clicks — never paid followers.
+            Boost photo &amp; video posts with your <strong>Ads Credit</strong> or direct Card/Bank
+            checkout (Virtual Coins are strictly for creator gifting).
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -243,7 +384,7 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
             type="button"
             variant="outline"
             size="sm"
-            onClick={fetchMyCampaigns}
+            onClick={fetchMyCampaignsAndCredits}
             disabled={isLoading}
             className="rounded-xl h-9"
           >
@@ -260,6 +401,97 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
           </Button>
         </div>
       </div>
+
+      {/* Ads Credit Wallet Balance Card (Check Balance & Top Up Anytime) */}
+      <Card className="rounded-2xl border-indigo-500/35 bg-gradient-to-br from-indigo-500/10 via-card to-emerald-500/5">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+                  <Wallet className="h-3.5 w-3.5" /> Ads Credit Balance
+                </span>
+                <div className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/80 px-2 py-0.5">
+                  <Globe className="h-3 w-3 text-muted-foreground" />
+                  <Select value={currency} onValueChange={setCurrency}>
+                    <SelectTrigger className="h-5 border-0 bg-transparent px-0.5 text-[11px] font-bold focus:ring-0 w-[64px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(AD_CURRENCY_RATES_FROM_USD).map(([code, meta]) => (
+                        <SelectItem key={code} value={code} className="text-xs">
+                          {code} ({meta.symbol.trim()})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <p className="text-3xl font-black tracking-tight text-foreground tabular-nums">
+                {displayAdCredit}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Available for photo &amp; video promotions • Rejected campaigns auto-refund to Ads Credit
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowCreditHistory((v) => !v)}
+                className="rounded-xl h-9 text-xs font-bold gap-1.5"
+              >
+                <History className="h-3.5 w-3.5" />
+                {showCreditHistory ? 'Hide History' : `Credit History (${creditHistory.length})`}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsTopUpOpen(true)}
+                className="rounded-xl h-9 font-bold gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white"
+              >
+                <PlusCircle className="h-4 w-4" />
+                Top Up Ads Credit
+              </Button>
+            </div>
+          </div>
+
+          {showCreditHistory && (
+            <div className="pt-3 border-t border-border/60 space-y-2">
+              {creditHistory.length === 0 ? (
+                <p className="text-xs text-muted-foreground text-center py-3">
+                  No Ads Credit activity yet. Top up anytime to launch photo &amp; video ads in 1 click.
+                </p>
+              ) : (
+                creditHistory.slice(0, 10).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-border/60 bg-background/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">{entry.description}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {entry.createdAt ? new Date(entry.createdAt).toLocaleString() : 'Recent'} • Ref:{' '}
+                        {entry.reference}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-extrabold tabular-nums shrink-0 ${
+                        entry.amountUsd >= 0 ? 'text-emerald-500' : 'text-foreground'
+                      }`}
+                    >
+                      {entry.amountUsd >= 0 ? '+' : ''}
+                      {formatAdCurrency(convertUsdToAdCurrency(entry.amountUsd, currency), currency)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Advertiser Analytics KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -293,9 +525,9 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
         <Card className="rounded-2xl border-border/70">
           <CardContent className="p-3.5">
             <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-              <Coins className="h-3.5 w-3.5 text-purple-500" /> Coins Invested
+              <CreditCard className="h-3.5 w-3.5 text-indigo-400" /> Ad Spend
             </p>
-            <p className="text-xl font-black mt-0.5">{totalCoinsSpent.toLocaleString()}</p>
+            <p className="text-xl font-black mt-0.5 tabular-nums">{displayTotalSpend}</p>
           </CardContent>
         </Card>
       </div>
@@ -336,7 +568,7 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
         <EmptyState
           icon={<BarChart3 className="h-6 w-6 text-amber-500" />}
           title={campaigns.length === 0 ? 'No Photo or Video Promotions Yet' : 'No Matching Campaigns'}
-          description="Select any of your photo or video posts to boost reach for genuine views, likes, and clicks across the Lonkind Feed."
+          description="Top up your Ads Credit or pay directly to boost any of your photo or video posts across the Lonkind Feed."
           action={
             <Button
               type="button"
@@ -387,9 +619,11 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
                           <p className="font-bold text-sm text-foreground truncate">{camp.title}</p>
                           <p className="text-[11px] text-muted-foreground">
                             {camp.budgetTier} •{' '}
-                            {camp.paymentMethod === 'flutterwave'
+                            {camp.paymentMethod === 'ad_credit'
+                              ? `$${Number(camp.amountPaid || 0).toFixed(2)} USD via Ads Credit`
+                              : camp.paymentMethod === 'flutterwave'
                               ? `${camp.currencyPaid || 'USD'} ${Number(camp.amountPaid || 0).toLocaleString()} via Flutterwave`
-                              : `${camp.coinsSpent.toLocaleString()} Coins`}
+                              : 'Sponsored Campaign'}
                           </p>
                         </div>
                         {renderStatusBadge(camp)}
@@ -441,6 +675,110 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
           })}
         </div>
       )}
+
+      {/* Top Up Ads Credit Dialog */}
+      <Dialog open={isTopUpOpen} onOpenChange={setIsTopUpOpen}>
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-extrabold">
+              <Wallet className="h-5 w-5 text-indigo-400" />
+              Top Up Ads Credit
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Add funds to your Lonkind Ads Credit balance via Card, Bank Transfer, USSD, or Mobile
+              Money. Use your credit anytime to boost photo &amp; video posts.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleStartTopUp} className="space-y-4 pt-1">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-2">
+              <span className="text-xs font-semibold text-muted-foreground">Payment Currency</span>
+              <Select value={currency} onValueChange={setCurrency}>
+                <SelectTrigger className="h-8 w-28 text-xs font-bold">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(AD_CURRENCY_RATES_FROM_USD).map(([code, meta]) => (
+                    <SelectItem key={code} value={code} className="text-xs">
+                      {code} ({meta.symbol.trim()})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold">Quick Packs</Label>
+              <div className="grid grid-cols-3 gap-2">
+                {AD_CREDIT_TOPUP_PACKS_USD.map((amtUsd) => {
+                  const active = Number(topUpUsd) === amtUsd;
+                  return (
+                    <button
+                      key={amtUsd}
+                      type="button"
+                      onClick={() => setTopUpUsd(String(amtUsd))}
+                      className={cn(
+                        'rounded-xl border py-2.5 px-2 text-center transition-all',
+                        active
+                          ? 'border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-500'
+                          : 'border-border/70 hover:bg-muted/40'
+                      )}
+                    >
+                      <p className="text-xs font-black text-foreground">
+                        {formatAdCurrency(convertUsdToAdCurrency(amtUsd, currency), currency)}
+                      </p>
+                      {currency !== 'USD' && (
+                        <p className="text-[10px] text-muted-foreground">${amtUsd} USD</p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">
+                Custom Amount (USD Equivalent — min ${MIN_AD_CREDIT_TOPUP_USD})
+              </Label>
+              <Input
+                type="number"
+                min={MIN_AD_CREDIT_TOPUP_USD}
+                max={MAX_AD_CREDIT_TOPUP_USD}
+                step="1"
+                value={topUpUsd}
+                onChange={(e) => setTopUpUsd(e.target.value)}
+                className="h-10 font-bold"
+              />
+              {Number(topUpUsd) >= MIN_AD_CREDIT_TOPUP_USD && (
+                <p className="text-[11px] text-muted-foreground">
+                  Total due:{' '}
+                  <strong className="text-foreground">
+                    {formatAdCurrency(convertUsdToAdCurrency(Number(topUpUsd), currency), currency)}{' '}
+                    ({currency})
+                  </strong>
+                </p>
+              )}
+            </div>
+
+            <Button
+              type="submit"
+              disabled={isStartingTopUp}
+              className="w-full h-11 rounded-xl font-bold gap-2 bg-indigo-600 hover:bg-indigo-500 text-white"
+            >
+              {isStartingTopUp ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CreditCard className="h-4 w-4" />
+              )}
+              {isStartingTopUp
+                ? 'Connecting to Flutterwave...'
+                : `Pay ${formatAdCurrency(
+                    convertUsdToAdCurrency(Math.max(0, Number(topUpUsd) || 0), currency),
+                    currency
+                  )} via Flutterwave`}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Photo & Video Post Selector Dialog */}
       <Dialog open={isPickerOpen} onOpenChange={setIsPickerOpen}>
@@ -520,8 +858,10 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
         open={isPromoteOpen}
         onOpenChange={setIsPromoteOpen}
         target={selectedTarget}
-        onPromoted={() => {
-          fetchMyCampaigns();
+        onRequestTopUp={() => setIsTopUpOpen(true)}
+        onPromoted={(_id, remainingUsd) => {
+          setAdCreditUsd(remainingUsd);
+          fetchMyCampaignsAndCredits();
         }}
       />
     </div>

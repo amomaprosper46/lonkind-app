@@ -86,6 +86,40 @@ export function sanitizeAdInterestCategories(raw: unknown): AdInterestCategory[]
   return out;
 }
 
+export const AD_CURRENCY_RATES_FROM_USD: Record<
+  string,
+  { symbol: string; multFromUsd: number; decimals: number }
+> = {
+  USD: { symbol: '$', multFromUsd: 1, decimals: 2 },
+  NGN: { symbol: '₦', multFromUsd: 1500, decimals: 0 },
+  GBP: { symbol: '£', multFromUsd: 0.79, decimals: 2 },
+  EUR: { symbol: '€', multFromUsd: 0.92, decimals: 2 },
+  GHS: { symbol: '₵', multFromUsd: 15.5, decimals: 2 },
+  KES: { symbol: 'KSh ', multFromUsd: 129, decimals: 0 },
+  ZAR: { symbol: 'R ', multFromUsd: 18.5, decimals: 2 },
+};
+
+export const AD_CREDIT_TOPUP_PACKS_USD = [5, 15, 50, 150, 350] as const;
+export const MIN_AD_CREDIT_TOPUP_USD = 5;
+export const MAX_AD_CREDIT_TOPUP_USD = 5000;
+
+export function convertUsdToAdCurrency(usdAmount: number, currency: string): number {
+  const code = String(currency || 'USD').toUpperCase();
+  const meta = AD_CURRENCY_RATES_FROM_USD[code] || AD_CURRENCY_RATES_FROM_USD.USD;
+  const raw = Number(usdAmount || 0) * meta.multFromUsd;
+  return meta.decimals === 0 ? Math.round(raw) : Number(raw.toFixed(meta.decimals));
+}
+
+export function formatAdCurrency(amount: number, currency: string): string {
+  const code = String(currency || 'USD').toUpperCase();
+  const meta = AD_CURRENCY_RATES_FROM_USD[code] || AD_CURRENCY_RATES_FROM_USD.USD;
+  const formatted = Number(amount || 0).toLocaleString(undefined, {
+    minimumFractionDigits: meta.decimals === 0 ? 0 : 2,
+    maximumFractionDigits: meta.decimals,
+  });
+  return `${meta.symbol}${formatted}`;
+}
+
 export const AD_CURRENCY_RATES_FROM_NGN: Record<string, { symbol: string; multFromNgn: number }> = {
   NGN: { symbol: '₦', multFromNgn: 1 },
   USD: { symbol: '$', multFromNgn: 0.0015 },
@@ -97,12 +131,9 @@ export const AD_CURRENCY_RATES_FROM_NGN: Record<string, { symbol: string; multFr
 };
 
 export function getPromoPackagePrice(pkg: PromoPackage, currency: string): number {
-  const code = String(currency || 'NGN').toUpperCase();
-  if (code === 'NGN') return pkg.priceNgn;
+  const code = String(currency || 'USD').toUpperCase();
   if (code === 'USD') return pkg.priceUsd;
-  const info = AD_CURRENCY_RATES_FROM_NGN[code];
-  if (!info) return pkg.priceNgn;
-  return Number((pkg.priceNgn * info.multFromNgn).toFixed(2));
+  return convertUsdToAdCurrency(pkg.priceUsd, code);
 }
 
 export const PROMO_PACKAGE_LIST: PromoPackage[] = [
@@ -218,7 +249,7 @@ export interface AdCampaign {
   impressions: number;
   uniqueClicks: number;
   blockedInvalidViews?: number;
-  paymentMethod?: 'coins' | 'flutterwave' | 'brand_free';
+  paymentMethod?: 'ad_credit' | 'flutterwave' | 'brand_free' | 'coins';
   paymentStatus?: 'paid' | 'pending' | 'refund_needed' | 'refunded';
   refundStatus?: AdRefundStatus;
   flutterwaveTxRef?: string | null;
