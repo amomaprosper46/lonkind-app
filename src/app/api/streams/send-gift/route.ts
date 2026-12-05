@@ -121,11 +121,13 @@ export async function POST(req: NextRequest) {
     const unifiedGiftRef = adminDb.collection('gifts').doc(giftEventRef.id);
 
     const txResult = await adminDb.runTransaction(async (tx) => {
-      const [idemSnap, senderSnap, hostSnap, streamSnap] = await Promise.all([
+      const legacyCohostRef = liveStreamRef.collection('cohost_requests').doc(senderUid);
+      const [idemSnap, senderSnap, hostSnap, streamSnap, legacyCohostSnap] = await Promise.all([
         tx.get(idempotencyRef),
         tx.get(senderRef),
         tx.get(hostRef),
         tx.get(streamRef),
+        tx.get(legacyCohostRef),
       ]);
 
       if (idemSnap.exists) {
@@ -144,6 +146,18 @@ export async function POST(req: NextRequest) {
         throw {
           code: 'HOST_SELF_GIFT_FORBIDDEN',
           message: 'Live stream hosts cannot send gifts or tip themselves.',
+        };
+      }
+
+      // Restrict active co-hosts from sending gifts to themselves on their live broadcast
+      const activeGuests: any[] = Array.isArray(streamDocData.activeGuests) ? streamDocData.activeGuests : [];
+      const isStageCoHost =
+        activeGuests.some((g) => g?.userId === senderUid) ||
+        (legacyCohostSnap.exists && legacyCohostSnap.data()?.status === 'accepted');
+      if (isStageCoHost) {
+        throw {
+          code: 'COHOST_SELF_GIFT_FORBIDDEN',
+          message: 'Live stream co-hosts cannot send gifts to themselves while on stage.',
         };
       }
 
@@ -335,7 +349,7 @@ export async function POST(req: NextRequest) {
       ...txResult,
     });
   } catch (err: any) {
-    if (err?.code === 'HOST_SELF_GIFT_FORBIDDEN') {
+    if (err?.code === 'HOST_SELF_GIFT_FORBIDDEN' || err?.code === 'COHOST_SELF_GIFT_FORBIDDEN') {
       return NextResponse.json({ error: err.message }, { status: 403 });
     }
     if (err?.code === 'INSUFFICIENT_FUNDS') {

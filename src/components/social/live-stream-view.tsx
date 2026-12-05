@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, Scissors, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -48,6 +48,7 @@ import {
 } from './live-moderation-system';
 import GiftTakeoverEngine, { GiftTakeoverEvent } from './gifts/GiftTakeoverEngine';
 import CinematicGiftStage, { type CinematicGiftStageEvent } from './gifts/CinematicGiftStage';
+import InLiveCoinRechargeModal from './in-live-coin-recharge-modal';
 import { useGiftPlaybackPreferences } from '@/lib/gift-quality-profile';
 import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
 import { useGiftQueueManager } from '@/lib/gift-queue-manager';
@@ -461,9 +462,11 @@ function LiveStreamViewInner({
   const [isSending, setIsSending] = useState(false);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
   const [rechargeModalGift, setRechargeModalGift] = useState<typeof GIFT_CATALOG[0] | null>(null);
+  const [isInLiveRechargeOpen, setIsInLiveRechargeOpen] = useState(false);
+  const [inLiveRechargeRequiredCoins, setInLiveRechargeRequiredCoins] = useState<number | undefined>(undefined);
   const [floatingGifts, setFloatingGifts] = useState<FloatingGift[]>([]);
   const [floatingLikes, setFloatingLikes] = useState<FloatingLike[]>([]);
-  const [viewerCount, setViewerCount] = useState(1);
+  const [viewerCount, setViewerCount] = useState(0);
   const [userCoins, setUserCoins] = useState(initialCoins);
   const [entranceBanner, setEntranceBanner] = useState<{ name: string; avatarUrl?: string } | null>(null);
   const [isCoHostRequested, setIsCoHostRequested] = useState(false);
@@ -499,6 +502,10 @@ function LiveStreamViewInner({
     isGuestViewer: isGuest,
     allowCoHostRequests,
   });
+
+  // Restrict both the live stream host AND any active co-host on stage from gifting themselves
+  const isActiveCoHost = Boolean(multiGuest.isMeActiveOnStage || isCoHostAccepted);
+  const isGiftSelfRestricted = Boolean(isSelfHost || isActiveCoHost);
 
   // High-Impact Gifting Moments State
   const [giftCombo, setGiftCombo] = useState<{ giftId: string; count: number }>({ giftId: '', count: 1 });
@@ -880,33 +887,39 @@ function LiveStreamViewInner({
     const actualHostUid = (hostUid || validUserId).replace(/^live_/, '');
     const currentVip = getVipTier(userCoins);
 
-    // Register active viewer entry in Firestore (including VIP level & vehicle)
-    setDoc(viewerRef, {
-      uid: validUserId,
-      name: validUserName,
-      avatarUrl: userAvatar || '',
-      vipLevel: currentVip.level,
-      vipBadge: currentVip.badge,
-      vipTitle: currentVip.title,
-      vipVehicle: currentVip.vehicle,
-      vipVideoUrl: currentVip.videoUrl,
-      vipColor: currentVip.color,
-      joinedAt: serverTimestamp(),
-    }, { merge: true }).catch(console.error);
-
-    // Trigger Luxury VIP Entrance Banner for VIP users upon joining
-    if (currentVip.level >= 3) {
-      setVipEntranceBanner({
+    // Register active viewer entry in Firestore ONLY for non-host viewers.
+    // Hosts broadcasting a live stream must NEVER be counted as viewers/views.
+    if (!isSelfHost) {
+      setDoc(viewerRef, {
+        uid: validUserId,
         name: validUserName,
-        avatarUrl: userAvatar,
-        badge: currentVip.badge,
-        title: currentVip.title,
-        vehicle: currentVip.vehicle,
-        videoUrl: currentVip.videoUrl,
-        color: currentVip.color,
-      });
-      playLonkindSoundEffect('fanfare');
-      setTimeout(() => setVipEntranceBanner(null), 5000);
+        avatarUrl: userAvatar || '',
+        vipLevel: currentVip.level,
+        vipBadge: currentVip.badge,
+        vipTitle: currentVip.title,
+        vipVehicle: currentVip.vehicle,
+        vipVideoUrl: currentVip.videoUrl,
+        vipColor: currentVip.color,
+        joinedAt: serverTimestamp(),
+      }, { merge: true }).catch(console.error);
+
+      // Trigger Luxury VIP Entrance Banner for VIP viewers upon joining
+      if (currentVip.level >= 3) {
+        setVipEntranceBanner({
+          name: validUserName,
+          avatarUrl: userAvatar,
+          badge: currentVip.badge,
+          title: currentVip.title,
+          vehicle: currentVip.vehicle,
+          videoUrl: currentVip.videoUrl,
+          color: currentVip.color,
+        });
+        playLonkindSoundEffect('fanfare');
+        setTimeout(() => setVipEntranceBanner(null), 5000);
+      }
+    } else {
+      // Ensure any stale host doc in viewers subcollection is removed
+      deleteDoc(viewerRef).catch(() => {});
     }
 
     // Update stream status to active if host & wipe old chat/gift messages from any previous live session
@@ -953,7 +966,7 @@ function LiveStreamViewInner({
         allowGifts,
         allowCoHostRequests,
         thumbnailUrl: streamThumbnailUrl || userAvatar || '',
-        viewerCount: 1,
+        viewerCount: 0,
         sessionStartedAtMs: freshSessionMs,
         pinnedComment: null,
         treasureChest: null,
@@ -986,7 +999,9 @@ function LiveStreamViewInner({
 
     // Clean up when user closes browser, tab, or navigates away
     const handleBeforeUnload = () => {
-      deleteDoc(viewerRef).catch(() => {});
+      if (!isSelfHost) {
+        deleteDoc(viewerRef).catch(() => {});
+      }
       if (isHost && hasStartedLive) {
         setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp() }, { merge: true }).catch(() => {});
         updateDoc(doc(db, 'users', validUserId), { isLive: false, liveRoomId: null }).catch(() => {});
@@ -997,24 +1012,49 @@ function LiveStreamViewInner({
     return () => {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      deleteDoc(viewerRef).catch(console.error);
+      if (!isSelfHost) {
+        deleteDoc(viewerRef).catch(console.error);
+      }
       if (isHost && hasStartedLive && hasJoinedRoomRef.current) {
         setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp() }, { merge: true }).catch(() => {});
         updateDoc(doc(db, 'users', validUserId), { isLive: false, liveRoomId: null }).catch(() => {});
       }
     };
-  }, [roomId, validUserId, validUserName, userAvatar, isHost, hostUid, hasStartedLive, streamTitle, streamCategory, streamMode, goalEnabled, goalTitle, goalTarget]);
+  }, [roomId, validUserId, validUserName, userAvatar, isHost, isSelfHost, hostUid, hasStartedLive, streamTitle, streamCategory, streamMode, goalEnabled, goalTitle, goalTarget]);
 
   // 2. REAL-TIME VIEWERS COUNT & VIP / STANDARD ENTRANCE BANNER LISTENER
+  // Strictly excludes the stream host from the viewer count.
   useEffect(() => {
     if (!roomId) return;
     const viewersCol = collection(db, 'live_streams', roomId, 'viewers');
 
     const unsubscribe = onSnapshot(viewersCol, (snapshot) => {
-      setViewerCount(Math.max(1, snapshot.size));
+      const realViewerDocs = snapshot.docs.filter((docSnap) => {
+        const d = docSnap.data();
+        if (cleanHostUid && (docSnap.id === cleanHostUid || d?.uid === cleanHostUid)) {
+          return false;
+        }
+        if (isSelfHost && docSnap.id === validUserId) {
+          return false;
+        }
+        return true;
+      });
+
+      const realCount = realViewerDocs.length;
+      setViewerCount(realCount);
+
+      if (isHost && hasStartedLive) {
+        updateDoc(doc(db, 'live_streams', roomId), {
+          viewerCount: realCount,
+        }).catch(() => {});
+      }
 
       snapshot.docChanges().forEach((change) => {
-        if (change.type === 'added' && change.doc.id !== validUserId) {
+        if (
+          change.type === 'added' &&
+          change.doc.id !== validUserId &&
+          (!cleanHostUid || change.doc.id !== cleanHostUid)
+        ) {
           const data = change.doc.data();
           if (data.name) {
             if (data.vipLevel && data.vipLevel >= 3 && data.vipVideoUrl) {
@@ -1039,7 +1079,7 @@ function LiveStreamViewInner({
     });
 
     return () => unsubscribe();
-  }, [roomId, validUserId]);
+  }, [roomId, validUserId, cleanHostUid, isSelfHost, isHost, hasStartedLive]);
 
   // 3. REAL-TIME CO-HOST REQUESTS & ACCEPTANCE LISTENER
   useEffect(() => {
@@ -1048,12 +1088,14 @@ function LiveStreamViewInner({
 
     const unsubscribe = onSnapshot(reqsCol, (snapshot) => {
       const reqList: any[] = [];
+      let myDocStatus: string | null = null;
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
         reqList.push({ id: docSnap.id, ...data });
 
-        // If viewer's request was accepted by host
+        // Track viewer's own co-host status (accepted vs removed/declined)
         if (!isHost && docSnap.id === validUserId) {
+          myDocStatus = data.status || null;
           if (data.status === 'accepted' && !isCoHostAccepted) {
             setIsCoHostAccepted(true);
             toast({
@@ -1063,6 +1105,17 @@ function LiveStreamViewInner({
           }
         }
       });
+
+      if (!isHost && isCoHostAccepted && myDocStatus !== 'accepted') {
+        setIsCoHostAccepted(false);
+        setIsCoHostRequested(false);
+        setHasCoHostStream(false);
+        toast({
+          title: 'Removed from Co-Host Stage',
+          description: 'The host ended your co-host session.',
+        });
+      }
+
       setCoHostRequests(reqList);
     });
 
@@ -1122,6 +1175,31 @@ function LiveStreamViewInner({
       title: 'Request Declined',
       description: 'Co-Host seat request was declined.',
     });
+  };
+
+  const handleRemoveCoHost = async (reqUid: string, reqName?: string) => {
+    if (!isHost || !roomId || !reqUid) return;
+    try {
+      await deleteDoc(doc(db, 'live_streams', roomId, 'cohost_requests', reqUid)).catch(() => {});
+      await multiGuest.handleHostRemoveGuest(reqUid, reqName);
+      const existingPeer = hostPeersRef.current.get(reqUid);
+      if (existingPeer) {
+        try {
+          existingPeer.pc.close();
+        } catch {}
+        hostPeersRef.current.delete(reqUid);
+      }
+      if (coHostVideoRef.current) {
+        coHostVideoRef.current.srcObject = null;
+      }
+      setHasCoHostStream(false);
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Removal Failed',
+        description: 'Could not remove co-host right now. Please try again.',
+      });
+    }
   };
 
   // 4. REDIS SORTED SET (`ZINCRBY` / `ZREVRANGE`) LIVE LEADERBOARD ENGINE
@@ -2045,11 +2123,13 @@ function LiveStreamViewInner({
 
   const handleSendGift = async (gift: typeof GIFT_CATALOG[0]) => {
     setIsGiftModalOpen(false);
-    if (isSelfHost) {
+    if (isGiftSelfRestricted) {
       toast({
         variant: 'destructive',
         title: 'Self-Gifting Restricted',
-        description: 'Live stream hosts are not allowed to send gifts or tip themselves.',
+        description: isActiveCoHost
+          ? 'Live stream co-hosts are not allowed to send gifts to themselves while on stage.'
+          : 'Live stream hosts are not allowed to send gifts or tip themselves.',
       });
       return;
     }
@@ -2340,6 +2420,25 @@ function LiveStreamViewInner({
               muted={isCoHostAccepted}
               className="w-full h-full object-cover"
             />
+            {isHost && (
+              <button
+                type="button"
+                onClick={() => {
+                  const accepted = coHostRequests.find((r) => r.status === 'accepted');
+                  if (accepted) {
+                    void handleRemoveCoHost(accepted.uid || accepted.id, accepted.name);
+                  } else {
+                    if (coHostVideoRef.current) coHostVideoRef.current.srcObject = null;
+                    setHasCoHostStream(false);
+                  }
+                }}
+                title="Remove Co-Host"
+                className="absolute top-1.5 right-1.5 z-30 h-6 px-2 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-[9px] font-black flex items-center gap-1 shadow-md pointer-events-auto"
+              >
+                <UserMinus className="h-3 w-3" />
+                <span>Remove</span>
+              </button>
+            )}
             <span className="absolute bottom-1.5 left-1.5 bg-emerald-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-full">
               Co-Host 🎙️
             </span>
@@ -2688,7 +2787,7 @@ function LiveStreamViewInner({
 
             <div className="flex items-center justify-between text-[10px] text-slate-400 mt-1.5">
               <span>{Math.min(100, Math.round(((streamGoal.currentCoins || 0) / (streamGoal.targetCoins || 1)) * 100))}% complete</span>
-              {!isSelfHost && (
+              {!isGiftSelfRestricted && (
                 <button
                   type="button"
                   onClick={() => setIsGiftModalOpen(true)}
@@ -2899,6 +2998,7 @@ function LiveStreamViewInner({
         hostAvatar={hostDisplayAvatar}
         myGuestStream={multiGuest.myGuestStream}
         remoteGuestStreams={multiGuest.remoteGuestStreams}
+        isHost={isHost}
         isMeActiveOnStage={multiGuest.isMeActiveOnStage}
         isMutedByHost={multiGuest.isMutedByHost}
         guestMicOn={multiGuest.guestMicOn}
@@ -2907,6 +3007,8 @@ function LiveStreamViewInner({
         setGuestCamOn={multiGuest.setGuestCamOn}
         isSpeakingLocal={multiGuest.isSpeakingLocal}
         onLeaveStage={multiGuest.leaveStageCleanly}
+        onToggleMuteGuest={multiGuest.handleHostToggleMuteGuest}
+        onRemoveGuest={multiGuest.handleHostRemoveGuest}
       />
 
       {/* Host Multi-Guest Management Drawer */}
@@ -2949,7 +3051,12 @@ function LiveStreamViewInner({
         hostUid={hostUid}
         userCoins={userCoins}
         isGuest={isGuest}
+        isCoHost={isActiveCoHost}
         onRequireAuth={onRequireAuth}
+        onOpenRecharge={(reqCoins) => {
+          setInLiveRechargeRequiredCoins(reqCoins);
+          setIsInLiveRechargeOpen(true);
+        }}
         onBalanceUpdated={(newCoins) => setUserCoins(newCoins)}
       />
 
@@ -3019,7 +3126,7 @@ function LiveStreamViewInner({
               </Button>
             )}
 
-            {!isSelfHost && (
+            {!isGiftSelfRestricted && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -3268,7 +3375,7 @@ function LiveStreamViewInner({
             }
             className="h-9 text-xs bg-white/10 border-white/10 text-white placeholder:text-slate-400 rounded-xl focus-visible:ring-indigo-500 disabled:opacity-50"
           />
-          {!isSelfHost && (
+          {!isGiftSelfRestricted && (
             <Button
               type="button"
               size="icon"
@@ -3414,7 +3521,7 @@ function LiveStreamViewInner({
             </button>
           )}
 
-          {!isSelfHost && (
+          {!isGiftSelfRestricted && (
             <button
               type="button"
               onClick={() => {
@@ -3468,11 +3575,11 @@ function LiveStreamViewInner({
                   variant="ghost"
                   onClick={() => {
                     setIsGiftModalOpen(false);
-                    if (onGoToWallet) onGoToWallet();
-                    else window.location.href = '/?view=wallet';
+                    setInLiveRechargeRequiredCoins(undefined);
+                    setIsInLiveRechargeOpen(true);
                   }}
                   className="h-7 px-2.5 text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 rounded-full border border-amber-500/30"
-                  title="Buy coins"
+                  title="Buy coins without leaving live stream"
                 >
                   Buy Coins
                 </Button>
@@ -3708,13 +3815,11 @@ function LiveStreamViewInner({
               </Button>
               <Button
                 onClick={() => {
+                  const needed = rechargeModalGift?.price;
                   setRechargeModalGift(null);
                   setIsGiftModalOpen(false);
-                  if (onGoToWallet) {
-                    onGoToWallet();
-                  } else {
-                    window.location.href = '/?view=wallet';
-                  }
+                  setInLiveRechargeRequiredCoins(needed);
+                  setIsInLiveRechargeOpen(true);
                 }}
                 className="w-1/2 bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:opacity-95 text-white font-extrabold rounded-xl text-xs h-11 shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-1.5"
               >
@@ -3748,6 +3853,47 @@ function LiveStreamViewInner({
             </div>
 
             <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1 no-scrollbar">
+              {/* Active Accepted Co-Hosts with Direct Host Removal */}
+              {coHostRequests.filter((r) => r.status === 'accepted').length > 0 && (
+                <div className="space-y-2 pb-2 border-b border-white/10">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                    Active Co-Hosts ({coHostRequests.filter((r) => r.status === 'accepted').length})
+                  </p>
+                  {coHostRequests
+                    .filter((r) => r.status === 'accepted')
+                    .map((activeReq) => (
+                      <div
+                        key={`active-${activeReq.id}`}
+                        className="flex items-center justify-between bg-emerald-950/30 border border-emerald-500/35 p-3 rounded-2xl"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Avatar className="h-9 w-9 border border-emerald-400/60">
+                            <AvatarImage src={activeReq.avatarUrl} alt={activeReq.name} />
+                            <AvatarFallback className="bg-emerald-600 text-white text-xs">
+                              {activeReq.name ? activeReq.name.charAt(0) : 'U'}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="flex flex-col">
+                            <span className="text-xs font-bold text-white">@{activeReq.name}</span>
+                            <span className="text-[10px] text-emerald-300 font-medium">
+                              Live on split-screen
+                            </span>
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleRemoveCoHost(activeReq.uid || activeReq.id, activeReq.name)}
+                          className="h-8 px-2.5 text-xs border-rose-500/50 text-rose-300 hover:bg-rose-500/20 rounded-xl font-bold gap-1"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              )}
+
               {coHostRequests.filter(r => r.status === 'pending').length === 0 ? (
                 <p className="text-slate-400 text-xs text-center py-6">
                   No pending guest requests right now. Viewers on phone or PC can tap "Request Co-Host" to join your live!
@@ -3827,7 +3973,7 @@ function LiveStreamViewInner({
                 <p className="text-xs text-slate-400 max-w-xs mb-4">
                   Be the first to send a gift and claim the #1 Crown on the podium!
                 </p>
-                {!isSelfHost && (
+                {!isGiftSelfRestricted && (
                   <Button
                     size="sm"
                     onClick={() => {
@@ -3978,7 +4124,7 @@ function LiveStreamViewInner({
             )}
 
             {/* Footer */}
-            {!isSelfHost && (
+            {!isGiftSelfRestricted && (
               <div className="pt-3 border-t border-white/10 shrink-0 flex items-center justify-end">
                 <Button
                   size="sm"
@@ -4167,7 +4313,7 @@ function LiveStreamViewInner({
                   )}
                 </div>
               </div>
-              {!isSelfHost && (
+              {!isGiftSelfRestricted && (
                 <Button
                   size="sm"
                   onClick={() => {
@@ -4216,6 +4362,15 @@ function LiveStreamViewInner({
           </div>
         </div>
       )}
+
+      {/* In-Live Quick Coin Recharge Modal (Popup Checkout — Keeps Viewer Live Without Reload!) */}
+      <InLiveCoinRechargeModal
+        isOpen={isInLiveRechargeOpen}
+        onClose={() => setIsInLiveRechargeOpen(false)}
+        userCoins={userCoins}
+        requiredCoins={inLiveRechargeRequiredCoins}
+        hostUid={hostUid}
+      />
 
       {/* 🛡️ Trusted Moderator & Chat Safety Action Modal */}
       <ChatMessageModerationModal

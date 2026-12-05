@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
         .set(
           {
             ...streamPayload,
-            viewerCount: 1,
+            viewerCount: 0,
           },
           { merge: true }
         ),

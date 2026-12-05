@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
 import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
+import { buildPopupCheckoutCallbackResponse } from '@/lib/coin-checkout-popup';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
@@ -20,21 +21,35 @@ export async function GET(req: NextRequest) {
   const status = searchParams.get('status');
   const txRef = searchParams.get('tx_ref');
   const transactionId = searchParams.get('transaction_id');
+  const isPopupMode = searchParams.get('mode') === 'popup';
+  const returnPath = searchParams.get('returnPath');
+
+  const respondFailure = (reason: string, type: 'failed' | 'error' = 'failed') => {
+    if (isPopupMode) {
+      return buildPopupCheckoutCallbackResponse({
+        status: 'failed',
+        reason,
+        returnPath,
+        origin,
+      });
+    }
+    return NextResponse.redirect(
+      `${origin}/settings/wallet?payment=${type}&reason=${encodeURIComponent(reason)}`
+    );
+  };
 
   if (status && status !== 'successful' && status !== 'completed') {
-    return NextResponse.redirect(
-      `${origin}/settings/wallet?payment=failed&reason=${encodeURIComponent(status)}`
-    );
+    return respondFailure(status);
   }
 
   if (!txRef && !transactionId) {
-    return NextResponse.redirect(`${origin}/settings/wallet?payment=failed&reason=no_reference`);
+    return respondFailure('no_reference');
   }
 
   try {
     if (!FLW_SECRET_KEY || FLW_SECRET_KEY.includes('xxxxxxx')) {
       console.error('[Flutterwave Callback Error]: FLW_SECRET_KEY missing');
-      return NextResponse.redirect(`${origin}/settings/wallet?payment=failed&reason=gateway_offline`);
+      return respondFailure('gateway_offline');
     }
 
     const verifyUrl = transactionId
@@ -52,9 +67,7 @@ export async function GET(req: NextRequest) {
 
     if (verifyData.status !== 'success' || verifyData.data?.status !== 'successful') {
       console.warn('[Flutterwave Callback Verification Failure]:', verifyData.message);
-      return NextResponse.redirect(
-        `${origin}/settings/wallet?payment=failed&reason=verification_failed`
-      );
+      return respondFailure('verification_failed');
     }
 
     const txData = verifyData.data;
@@ -77,9 +90,7 @@ export async function GET(req: NextRequest) {
 
     if (!userId || !numCoins || numCoins <= 0) {
       console.error('[Flutterwave Callback Missing Metadata]:', txData.meta);
-      return NextResponse.redirect(
-        `${origin}/settings/wallet?payment=failed&reason=invalid_metadata`
-      );
+      return respondFailure('invalid_metadata');
     }
 
     // Cross-check paid amount against expected currency rate floor (prevents amount tampering)
@@ -90,9 +101,7 @@ export async function GET(req: NextRequest) {
       console.error(
         `[Flutterwave Callback Amount Mismatch] Paid ${cleanCurrency} ${amountPaid}, min expected ${expectedMinAmount} for ${numCoins} coins`
       );
-      return NextResponse.redirect(
-        `${origin}/settings/wallet?payment=failed&reason=amount_mismatch`
-      );
+      return respondFailure('amount_mismatch');
     }
 
     const settled = await settleCoinPurchaseWithFirstTimeBonus(adminDb, {
@@ -107,14 +116,23 @@ export async function GET(req: NextRequest) {
       source: 'flutterwave_callback',
     });
 
+    if (isPopupMode) {
+      return buildPopupCheckoutCallbackResponse({
+        status: 'success',
+        coins: settled.totalCoinsCredited,
+        bonus: settled.bonusCoins,
+        reference: referenceId,
+        returnPath,
+        origin,
+      });
+    }
+
     const bonusParam = settled.bonusCoins > 0 ? `&bonus=${settled.bonusCoins}` : '';
     return NextResponse.redirect(
       `${origin}/settings/wallet?payment=success&coins=${settled.totalCoinsCredited}${bonusParam}&reference=${encodeURIComponent(referenceId)}`
     );
   } catch (error: any) {
     console.error('[Flutterwave Callback Exception]:', error);
-    return NextResponse.redirect(
-      `${origin}/settings/wallet?payment=error&reason=processing_exception`
-    );
+    return respondFailure('processing_exception', 'error');
   }
 }

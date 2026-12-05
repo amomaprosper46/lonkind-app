@@ -536,7 +536,7 @@ export default function HomeFeed({
                                             {stream.hostName || 'Live Streamer'}
                                         </span>
                                         <span className="text-[10px] text-rose-300 flex items-center gap-1 mt-0.5 font-medium">
-                                            <Eye className="h-3 w-3 text-rose-400" /> {stream.viewerCount || 1} watching
+                                            <Eye className="h-3 w-3 text-rose-400" /> {typeof stream.viewerCount === 'number' ? stream.viewerCount : 0} watching
                                         </span>
                                     </div>
                                     <Button size="sm" className="h-7 px-2.5 text-[11px] font-extrabold bg-rose-600 group-hover:bg-rose-500 text-white rounded-lg ml-1 shadow">

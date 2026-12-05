@@ -586,8 +586,21 @@ export function useMultiGuestSystem({
   };
 
   const handleHostRemoveGuest = async (guestUid: string, guestName?: string) => {
-    if (!isHost || !streamId) return;
+    if (!isHost || !streamId || !guestUid) return;
+
+    // Immediately tear down WebRTC connection for this co-host
+    const existingPc = peerConnectionsRef.current.get(guestUid);
+    if (existingPc) {
+      try {
+        existingPc.close();
+      } catch {}
+      peerConnectionsRef.current.delete(guestUid);
+    }
+
     const streamRef = doc(db, 'streams', streamId);
+    const legacyCohostRef = doc(db, 'live_streams', streamId, 'cohost_requests', guestUid);
+    let removed = false;
+
     try {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(streamRef);
@@ -604,14 +617,36 @@ export function useMultiGuestSystem({
         );
         tx.delete(doc(db, 'streams', streamId, 'guest_requests', guestUid));
       });
+      await deleteDoc(legacyCohostRef).catch(() => {});
+      removed = true;
+    } catch {
+      // Fallback to authenticated server-side Admin SDK removal endpoint
+      try {
+        const idToken = await auth?.currentUser?.getIdToken().catch(() => '');
+        if (idToken) {
+          const res = await fetch('/api/streams/guest-leave', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ streamId, userId: guestUid }),
+          });
+          if (res.ok) removed = true;
+        }
+      } catch {}
+    }
+
+    if (removed) {
+      setActiveGuests((prev) => prev.filter((g) => g.userId !== guestUid));
       setRemoteGuestStreams((prev) => {
         const copy = { ...prev };
         delete copy[guestUid];
         return copy;
       });
-      toast({ title: 'Guest Removed', description: `${guestName || 'Guest'} has been removed from stage.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not remove guest.' });
+      toast({ title: 'Co-Host Removed', description: `${guestName || 'Co-host'} has been removed from stage.` });
+    } else {
+      toast({ variant: 'destructive', title: 'Error', description: 'Could not remove co-host. Please try again.' });
     }
   };
 
@@ -648,6 +683,9 @@ function CoHostVideoTile({
   isSpeaking,
   isCamOn,
   isMicOn,
+  canHostManage,
+  onToggleMute,
+  onRemove,
 }: {
   guest: ActiveGuestItem;
   mediaStream: MediaStream | null;
@@ -655,6 +693,9 @@ function CoHostVideoTile({
   isSpeaking: boolean;
   isCamOn: boolean;
   isMicOn: boolean;
+  canHostManage?: boolean;
+  onToggleMute?: (uid: string) => void;
+  onRemove?: (uid: string, name?: string) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -713,6 +754,43 @@ function CoHostVideoTile({
         </Badge>
       </div>
 
+      {/* Top-Right Host Direct Controls (Mute & Remove Co-Host right on the tile) */}
+      {canHostManage && !isSelf && (
+        <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 pointer-events-auto">
+          {onToggleMute && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMute(guest.userId);
+              }}
+              title={guest.isMutedByHost ? 'Unmute co-host' : 'Mute co-host'}
+              className={`h-7 px-2 rounded-full backdrop-blur-md border text-[10px] font-bold flex items-center gap-1 transition-all shadow-md ${
+                guest.isMutedByHost
+                  ? 'bg-amber-500/85 border-amber-300/60 text-black'
+                  : 'bg-black/70 border-white/20 text-white hover:bg-black/85'
+              }`}
+            >
+              {guest.isMutedByHost ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+            </button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(guest.userId, guest.username);
+              }}
+              title={`Remove @${guest.username} from stage`}
+              className="h-7 px-2.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-300/40 text-[10px] font-extrabold flex items-center gap-1 shadow-md transition-all"
+            >
+              <UserMinus className="h-3 w-3" />
+              <span>Remove</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Bottom-Left Username Pill */}
       <div className="absolute bottom-2.5 left-2.5 bg-black/60 backdrop-blur-md border border-white/15 rounded-full px-2.5 py-1 flex items-center gap-1.5 max-w-[85%]">
         <Avatar className="h-4 w-4 shrink-0">
@@ -737,6 +815,7 @@ export function MultiGuestSplitGridOverlay({
   hostAvatar,
   myGuestStream,
   remoteGuestStreams,
+  isHost = false,
   isMeActiveOnStage,
   isMutedByHost,
   guestMicOn,
@@ -745,6 +824,8 @@ export function MultiGuestSplitGridOverlay({
   setGuestCamOn,
   isSpeakingLocal,
   onLeaveStage,
+  onToggleMuteGuest,
+  onRemoveGuest,
 }: {
   activeGuests: ActiveGuestItem[];
   currentUserId: string;
@@ -752,6 +833,7 @@ export function MultiGuestSplitGridOverlay({
   hostAvatar?: string;
   myGuestStream: MediaStream | null;
   remoteGuestStreams: Record<string, MediaStream>;
+  isHost?: boolean;
   isMeActiveOnStage: boolean;
   isMutedByHost: boolean;
   guestMicOn: boolean;
@@ -760,6 +842,8 @@ export function MultiGuestSplitGridOverlay({
   setGuestCamOn: (v: boolean) => void;
   isSpeakingLocal: boolean;
   onLeaveStage: () => void;
+  onToggleMuteGuest?: (uid: string) => void;
+  onRemoveGuest?: (uid: string, name?: string) => void;
 }) {
   if (activeGuests.length === 0) return null;
 
@@ -805,6 +889,9 @@ export function MultiGuestSplitGridOverlay({
                   isSpeaking={isSelf ? isSpeakingLocal : false}
                   isCamOn={isSelf ? guestCamOn : guest.isCamEnabled !== false}
                   isMicOn={isSelf ? guestMicOn : guest.isMicEnabled !== false}
+                  canHostManage={isHost}
+                  onToggleMute={onToggleMuteGuest}
+                  onRemove={onRemoveGuest}
                 />
               );
             })}

@@ -232,7 +232,9 @@ export function ComboGiftDrawer({
   hostUid,
   userCoins,
   isGuest,
+  isCoHost = false,
   onRequireAuth,
+  onOpenRecharge,
   onBalanceUpdated,
   onGiftSentLocal,
 }: {
@@ -242,7 +244,9 @@ export function ComboGiftDrawer({
   hostUid: string;
   userCoins: number;
   isGuest?: boolean;
+  isCoHost?: boolean;
   onRequireAuth?: () => void;
+  onOpenRecharge?: (requiredCoins?: number) => void;
   onBalanceUpdated?: (newCoins: number) => void;
   onGiftSentLocal?: (gift: StreamGiftCatalogItem, comboCount: number) => void;
 }) {
@@ -269,11 +273,13 @@ export function ComboGiftDrawer({
       return;
     }
 
-    if (isSelfHost) {
+    if (isSelfHost || isCoHost) {
       toast({
         variant: 'destructive',
         title: 'Self-Gifting Restricted',
-        description: 'Live stream hosts are not allowed to send gifts or tip themselves.',
+        description: isCoHost
+          ? 'Live stream co-hosts are not allowed to send gifts to themselves while on stage.'
+          : 'Live stream hosts are not allowed to send gifts or tip themselves.',
       });
       return;
     }
@@ -363,14 +369,29 @@ export function ComboGiftDrawer({
           </div>
 
           <div className="flex items-center gap-2">
-            <Link
-              href="/settings/wallet"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-xs font-extrabold text-amber-300 transition-colors"
-            >
-              <Wallet className="h-3.5 w-3.5" />
-              <span>{userCoins.toLocaleString()}</span>
-              <ArrowUpRight className="h-3 w-3" />
-            </Link>
+            {onOpenRecharge ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRecharge();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-xs font-extrabold text-amber-300 transition-colors"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>{userCoins.toLocaleString()}</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            ) : (
+              <Link
+                href="/settings/wallet"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-xs font-extrabold text-amber-300 transition-colors"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>{userCoins.toLocaleString()}</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </Link>
+            )}
 
             <Button
               type="button"
@@ -404,15 +425,31 @@ export function ComboGiftDrawer({
                   </p>
                 </div>
               </div>
-              <Button
-                asChild
-                size="sm"
-                className="rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs shrink-0 gap-1"
-              >
-                <Link href="/settings/wallet">
-                  Top Up Wallet <ArrowUpRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
+              {onOpenRecharge ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const needed = insufficientGift.price;
+                    setInsufficientGift(null);
+                    onClose();
+                    onOpenRecharge(needed);
+                  }}
+                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs shrink-0 gap-1"
+                >
+                  Buy Coins <ArrowUpRight className="h-3.5 w-3.5" />
+                </Button>
+              ) : (
+                <Button
+                  asChild
+                  size="sm"
+                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs shrink-0 gap-1"
+                >
+                  <Link href="/settings/wallet">
+                    Top Up Wallet <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -473,12 +510,25 @@ export function ComboGiftDrawer({
           <span className="text-zinc-400">
             Wallet: <strong className="text-amber-300">{userCoins.toLocaleString()} Coins</strong>
           </span>
-          <Link
-            href="/settings/wallet"
-            className="text-indigo-400 hover:text-indigo-300 font-bold inline-flex items-center gap-1"
-          >
-            Recharge Coins <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
+          {onOpenRecharge ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenRecharge();
+              }}
+              className="text-indigo-400 hover:text-indigo-300 font-bold inline-flex items-center gap-1"
+            >
+              Recharge Coins <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <Link
+              href="/settings/wallet"
+              className="text-indigo-400 hover:text-indigo-300 font-bold inline-flex items-center gap-1"
+            >
+              Recharge Coins <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
         </div>
       </motion.div>
     </div>

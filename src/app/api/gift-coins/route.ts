@@ -194,6 +194,26 @@ export async function POST(req: NextRequest) {
         throw new Error('HOST_SELF_GIFT_FORBIDDEN');
       }
 
+      // Restrict active live stream hosts and co-hosts from self-gifting on their broadcast
+      if (roomId) {
+        const streamDocSnap = await transaction.get(db.collection('streams').doc(roomId));
+        const legacyCohostSnap = await transaction.get(
+          db.collection('live_streams').doc(roomId).collection('cohost_requests').doc(verifiedSenderUid)
+        );
+        const sData = streamDocSnap.exists ? streamDocSnap.data() || {} : {};
+        const sHostUid = String(sData.hostUid || sData.hostId || '').replace(/^live_/, '');
+        if (sHostUid && sHostUid === verifiedSenderUid) {
+          throw new Error('HOST_SELF_GIFT_FORBIDDEN');
+        }
+        const activeGuests: any[] = Array.isArray(sData.activeGuests) ? sData.activeGuests : [];
+        const isStageCoHost =
+          activeGuests.some((g) => g?.userId === verifiedSenderUid) ||
+          (legacyCohostSnap.exists && legacyCohostSnap.data()?.status === 'accepted');
+        if (isStageCoHost) {
+          throw new Error('COHOST_SELF_GIFT_FORBIDDEN');
+        }
+      }
+
       // ── PHASE B: SOLVENCY & EXACT BALANCE COMPUTATION ──
       const senderData = senderDoc.data() || {};
       const receiverData = receiverDoc.data() || {};
@@ -537,6 +557,12 @@ export async function POST(req: NextRequest) {
     if (error.message === 'HOST_SELF_GIFT_FORBIDDEN') {
       return NextResponse.json(
         { error: 'Live stream hosts cannot send gifts or tip themselves.' },
+        { status: 403 }
+      );
+    }
+    if (error.message === 'COHOST_SELF_GIFT_FORBIDDEN') {
+      return NextResponse.json(
+        { error: 'Live stream co-hosts cannot send gifts to themselves while on stage.' },
         { status: 403 }
       );
     }

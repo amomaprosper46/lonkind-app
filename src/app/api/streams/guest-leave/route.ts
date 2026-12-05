@@ -65,22 +65,26 @@ export async function POST(req: NextRequest) {
     }
 
     const streamRef = adminDb.collection('streams').doc(streamId);
+    const liveStreamRef = adminDb.collection('live_streams').doc(streamId);
     const reqRef = streamRef.collection('guest_requests').doc(userId);
+    const legacyCohostRef = liveStreamRef.collection('cohost_requests').doc(userId);
 
     const txOutcome = await adminDb.runTransaction(async (tx) => {
-      const snap = await tx.get(streamRef);
+      const [snap, liveSnap] = await Promise.all([tx.get(streamRef), tx.get(liveStreamRef)]);
       const streamData = snap.exists ? (snap.data() as Record<string, any>) : null;
+      const liveData = liveSnap.exists ? (liveSnap.data() as Record<string, any>) : null;
       const isSelf = callerUid === userId;
       const isStreamHost =
-        Boolean(streamData) &&
-        (streamData?.hostUid === callerUid ||
-          streamData?.hostId === callerUid ||
-          streamId === `live_${callerUid}`);
+        streamId === `live_${callerUid}` ||
+        streamData?.hostUid === callerUid ||
+        streamData?.hostId === callerUid ||
+        liveData?.hostUid === callerUid ||
+        liveData?.hostId === callerUid;
 
       if (!isSelf && !isStreamHost) {
         const callerSnap = await tx.get(adminDb.collection('users').doc(callerUid));
         const isSuperAdmin =
-          callerSnap.exists && callerSnap.data()?.role === 'super_admin' ||
+          (callerSnap.exists && callerSnap.data()?.role === 'super_admin') ||
           decodedToken.role === 'super_admin';
         if (!isSuperAdmin) {
           return { forbidden: true };
@@ -100,6 +104,7 @@ export async function POST(req: NextRequest) {
         );
       }
       tx.delete(reqRef);
+      tx.delete(legacyCohostRef);
       return { forbidden: false };
     });
 

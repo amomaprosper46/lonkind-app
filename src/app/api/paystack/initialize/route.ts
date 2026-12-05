@@ -5,6 +5,7 @@ import { assertEmailVerifiedForAction } from '@/lib/email-verification-gate';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
+import { sanitizeInternalReturnPath } from '@/lib/coin-checkout-popup';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -52,7 +53,16 @@ export async function POST(req: NextRequest) {
     const userId = decodedToken.uid;
 
     const body = await req.json();
-    const { email, amount, amountNaira, coins, coinsToCredit: rawCoins, currency = 'NGN' } = body;
+    const {
+      email,
+      amount,
+      amountNaira,
+      coins,
+      coinsToCredit: rawCoins,
+      currency = 'NGN',
+      returnMode,
+      returnPath,
+    } = body;
     const finalAmount = Number(amount || amountNaira || 0);
     const coinsToCredit = parseStrictPositiveInt(Number(rawCoins || coins), 10_000_000);
     const customerEmail = String(decodedToken.email || email || '').trim();
@@ -101,6 +111,13 @@ export async function POST(req: NextRequest) {
     }
 
     const origin = resolveCanonicalOrigin(req);
+    const isPopupMode = returnMode === 'popup';
+    const safeReturnPath = sanitizeInternalReturnPath(returnPath);
+    const callbackParams = new URLSearchParams();
+    if (isPopupMode) callbackParams.set('mode', 'popup');
+    if (safeReturnPath) callbackParams.set('returnPath', safeReturnPath);
+    const callbackQuery = callbackParams.toString();
+    const callbackUrl = `${origin}/api/paystack/callback${callbackQuery ? `?${callbackQuery}` : ''}`;
 
     /**
      * 2. Construct the Paystack Transaction Invoice
@@ -118,7 +135,7 @@ export async function POST(req: NextRequest) {
           { display_name: 'Coins Allocated', variable_name: 'coinAmount', value: String(coinsToCredit) },
         ],
       },
-      callback_url: `${origin}/api/paystack/callback`,
+      callback_url: callbackUrl,
     };
 
     const response = await fetch('https://api.paystack.co/transaction/initialize', {

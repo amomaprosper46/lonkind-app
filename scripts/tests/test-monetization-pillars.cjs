@@ -268,7 +268,7 @@ async function main() {
     assert.strictEqual(rules.includes('match /gifts/{giftId} {\n      allow read: if true;'), false, 'gifts must not allow public unauthenticated reads');
   });
 
-  await runTest('14. Live Host Self-Gifting Restriction: blocked across UI and server endpoints', async () => {
+  await runTest('14. Live Host & Co-Host Self-Gifting Restriction: blocked across UI and server endpoints', async () => {
     const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
     const streamGiftApi = read('src/app/api/streams/send-gift/route.ts');
     const giftCoinsApi = read('src/app/api/gift-coins/route.ts');
@@ -277,12 +277,47 @@ async function main() {
     const tipDialog = read('src/components/social/tip-dialog.tsx');
 
     assert.ok(streamGiftApi.includes('HOST_SELF_GIFT_FORBIDDEN'), 'send-gift API must verify actual stream hostUid in transaction');
+    assert.ok(streamGiftApi.includes('COHOST_SELF_GIFT_FORBIDDEN'), 'send-gift API must block active co-hosts from self-gifting');
     assert.ok(streamGiftApi.includes('live_${senderUid}'), 'send-gift API must block gifting own live_ room');
     assert.ok(giftCoinsApi.includes('HOST_SELF_GIFT_FORBIDDEN'), 'gift-coins API must block live space host self-tipping');
-    assert.ok(liveView.includes('if (isSelfHost)'), 'LiveStreamView handleSendGift must block host self-gifting');
-    assert.ok(liveView.includes('{!isSelfHost &&'), 'LiveStreamView must hide gift buttons for host');
-    assert.ok(comboDrawer.includes('if (isSelfHost)'), 'ComboGiftDrawer must block host self-gifting');
+    assert.ok(giftCoinsApi.includes('COHOST_SELF_GIFT_FORBIDDEN'), 'gift-coins API must block active live co-hosts from self-gifting');
+    assert.ok(liveView.includes('if (isGiftSelfRestricted)'), 'LiveStreamView handleSendGift must block host & co-host self-gifting');
+    assert.ok(liveView.includes('{!isGiftSelfRestricted &&'), 'LiveStreamView must hide gift buttons for host & active co-hosts');
+    assert.ok(comboDrawer.includes('if (isSelfHost || isCoHost)'), 'ComboGiftDrawer must block host & co-host self-gifting');
     assert.ok(tipDialog.includes('if (isSelfTip)'), 'TipDialog must block creator/host self-tipping');
+  });
+
+  await runTest('15. Live Views (No Host Count), Host Co-Host Removal & In-Live Popup Coin Recharge', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const startScheduled = read('src/app/api/streams/start-scheduled/route.ts');
+    const homeFeed = read('src/components/social/home-feed.tsx');
+    const multiGuest = read('src/components/social/multi-guest-stage.tsx');
+    const guestLeaveApi = read('src/app/api/streams/guest-leave/route.ts');
+    const flwCallback = read('src/app/api/flutterwave/callback/route.ts');
+    const psCallback = read('src/app/api/paystack/callback/route.ts');
+    const popupHelper = loadTsModule('src/lib/coin-checkout-popup.ts');
+
+    // 1. Host never counted as live viewer
+    assert.ok(liveView.includes('useState(0)'), 'LiveStreamView viewerCount must initialize at 0');
+    assert.strictEqual(liveView.includes('Math.max(1, snapshot.size)'), false, 'LiveStreamView must not inflate empty room to 1 viewer');
+    assert.ok(liveView.includes('viewerCount: 0'), 'Host stream start must initialize viewerCount to 0');
+    assert.ok(startScheduled.includes('viewerCount: 0'), 'Scheduled stream start must initialize viewerCount to 0');
+    assert.strictEqual(homeFeed.includes('stream.viewerCount || 1'), false, 'Home feed must not fallback 0 viewers to 1');
+
+    // 2. Host can remove any co-host directly from tile & drawer + Admin SDK fallback
+    assert.ok(multiGuest.includes('canHostManage') && multiGuest.includes('onRemove(guest.userId, guest.username)'), 'CoHostVideoTile must expose direct Remove button for host');
+    assert.ok(multiGuest.includes("fetch('/api/streams/guest-leave'"), 'handleHostRemoveGuest must have authenticated server fallback');
+    assert.ok(guestLeaveApi.includes('legacyCohostRef'), 'guest-leave API must also clean up legacy cohost_requests');
+    assert.ok(liveView.includes('handleRemoveCoHost'), 'LiveStreamView must support removing legacy co-hosts');
+
+    // 3. In-live popup coin recharge keeps viewer on live without reload + safe returnPath validation
+    assert.ok(liveView.includes('<InLiveCoinRechargeModal'), 'LiveStreamView must render InLiveCoinRechargeModal');
+    assert.ok(flwCallback.includes('buildPopupCheckoutCallbackResponse'), 'Flutterwave callback must support popup mode');
+    assert.ok(psCallback.includes('buildPopupCheckoutCallbackResponse'), 'Paystack callback must support popup mode');
+    assert.strictEqual(popupHelper.sanitizeInternalReturnPath('/live/abc123'), '/live/abc123');
+    assert.strictEqual(popupHelper.sanitizeInternalReturnPath('https://evil.com/phish'), null);
+    assert.strictEqual(popupHelper.sanitizeInternalReturnPath('//evil.com'), null);
   });
 
   const passed = results.filter((r) => r.passed).length;

@@ -6,6 +6,7 @@ import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
+import { sanitizeInternalReturnPath } from '@/lib/coin-checkout-popup';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -61,6 +62,8 @@ export async function POST(req: NextRequest) {
       coins,
       coinsToCredit: rawCoinsToCredit,
       currency = 'NGN',
+      returnMode,
+      returnPath,
     } = body;
 
     const coinsToCredit = parseStrictPositiveInt(Number(rawCoinsToCredit || coins), 10_000_000);
@@ -116,12 +119,19 @@ export async function POST(req: NextRequest) {
 
     const origin = resolveCanonicalOrigin(req);
     const txRef = `flw_tx_${userId}_${Date.now()}`;
+    const isPopupMode = returnMode === 'popup';
+    const safeReturnPath = sanitizeInternalReturnPath(returnPath);
+    const callbackParams = new URLSearchParams();
+    if (isPopupMode) callbackParams.set('mode', 'popup');
+    if (safeReturnPath) callbackParams.set('returnPath', safeReturnPath);
+    const callbackQuery = callbackParams.toString();
+    const redirectUrl = `${origin}/api/flutterwave/callback${callbackQuery ? `?${callbackQuery}` : ''}`;
 
     const flwPayload = {
       tx_ref: txRef,
       amount: numericAmount,
       currency: cleanCurrency,
-      redirect_url: `${origin}/api/flutterwave/callback`,
+      redirect_url: redirectUrl,
       meta: {
         userId,
         coinAmount: String(coinsToCredit),

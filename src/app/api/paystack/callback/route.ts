@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
+import { buildPopupCheckoutCallbackResponse } from '@/lib/coin-checkout-popup';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
@@ -17,9 +18,25 @@ export async function GET(req: NextRequest) {
   const origin = resolveCanonicalOrigin(req);
   const { searchParams } = new URL(req.url);
   const reference = searchParams.get('reference') || searchParams.get('trxref');
+  const isPopupMode = searchParams.get('mode') === 'popup';
+  const returnPath = searchParams.get('returnPath');
+
+  const respondFailure = (reason: string, type: 'failed' | 'error' = 'failed') => {
+    if (isPopupMode) {
+      return buildPopupCheckoutCallbackResponse({
+        status: 'failed',
+        reason,
+        returnPath,
+        origin,
+      });
+    }
+    return NextResponse.redirect(
+      `${origin}/settings/wallet?payment=${type}&reason=${encodeURIComponent(reason)}`
+    );
+  };
 
   if (!reference) {
-    return NextResponse.redirect(`${origin}/settings/wallet?payment=failed&reason=no_reference`);
+    return respondFailure('no_reference');
   }
 
   try {
@@ -41,9 +58,7 @@ export async function GET(req: NextRequest) {
       console.warn(
         `[Paystack Callback] Transaction validation failed for verification token: ${reference}`
       );
-      return NextResponse.redirect(
-        `${origin}/settings/wallet?payment=failed&reason=payment_not_successful`
-      );
+      return respondFailure('payment_not_successful');
     }
 
     const { userId, coinAmount } = verifyData.data.metadata || {};
@@ -52,9 +67,7 @@ export async function GET(req: NextRequest) {
 
     if (!userId || !numCoins || numCoins <= 0) {
       console.error('Invalid payment metadata:', verifyData.data.metadata);
-      return NextResponse.redirect(
-        `${origin}/settings/wallet?payment=error&reason=invalid_metadata`
-      );
+      return respondFailure('invalid_metadata', 'error');
     }
 
     const settled = await settleCoinPurchaseWithFirstTimeBonus(adminDb, {
@@ -69,14 +82,23 @@ export async function GET(req: NextRequest) {
       source: 'paystack_callback',
     });
 
+    if (isPopupMode) {
+      return buildPopupCheckoutCallbackResponse({
+        status: 'success',
+        coins: settled.totalCoinsCredited,
+        bonus: settled.bonusCoins,
+        reference,
+        returnPath,
+        origin,
+      });
+    }
+
     const bonusParam = settled.bonusCoins > 0 ? `&bonus=${settled.bonusCoins}` : '';
     return NextResponse.redirect(
       `${origin}/settings/wallet?payment=success&coins=${settled.totalCoinsCredited}${bonusParam}&amount=${amountNaira}&reference=${encodeURIComponent(reference)}`
     );
   } catch (error: any) {
     console.error('[Paystack Callback Engine Exception]:', error);
-    return NextResponse.redirect(
-      `${origin}/settings/wallet?payment=error&reason=processing_exception`
-    );
+    return respondFailure('processing_exception', 'error');
   }
 }
