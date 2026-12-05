@@ -70,6 +70,29 @@ export interface EnqueueGiftPayload {
   quantity?: number;
 }
 
+export const MAX_GIFT_QUEUE_DEPTH = 12;
+export const GIFT_QUEUE_ITEM_TTL_MS = 45_000;
+export const INTER_GIFT_COOLDOWN_MS = 280;
+
+/**
+ * Pure helper to prune stale queued gifts and enforce bounded queue depth
+ * (keeps highest-value / freshest items so viral bursts never clog playback).
+ */
+export function pruneAndBoundGiftQueue(
+  queue: QueuedGiftItem[],
+  nowMs: number = Date.now(),
+  maxDepth: number = MAX_GIFT_QUEUE_DEPTH,
+  ttlMs: number = GIFT_QUEUE_ITEM_TTL_MS
+): QueuedGiftItem[] {
+  const fresh = queue.filter((item) => nowMs - item.lastStackedAtMs <= ttlMs);
+  fresh.sort((a, b) => {
+    const valDiff = b.price * b.combo - a.price * a.combo;
+    if (valDiff !== 0) return valDiff;
+    return a.enqueuedAtMs - b.enqueuedAtMs;
+  });
+  return fresh.slice(0, Math.max(1, maxDepth));
+}
+
 function formatSenderLabel(primarySender: string, contributors: string[]): string {
   if (contributors.length <= 1) return primarySender;
   return `${primarySender} + ${contributors.length - 1} other${contributors.length - 1 === 1 ? '' : 's'}`;
@@ -84,6 +107,7 @@ export function useGiftQueueManager(roomId: string) {
   const activeGiftRef = useRef<QueuedGiftItem | null>(null);
   const queueRef = useRef<QueuedGiftItem[]>([]);
   const slotTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     activeGiftRef.current = activeGift;
@@ -264,15 +288,11 @@ export function useGiftQueueManager(roomId: string) {
         currentQueue.push(targetItem);
       }
 
-      // Sort priority queue by total stacked coin value descending, then FIFO
-      currentQueue.sort((a, b) => {
-        const valDiff = b.price * b.combo - a.price * a.combo;
-        if (valDiff !== 0) return valDiff;
-        return a.enqueuedAtMs - b.enqueuedAtMs;
-      });
+      // Sort priority queue by total stacked coin value descending, prune stale items, and cap depth
+      const boundedQueue = pruneAndBoundGiftQueue(currentQueue, now);
 
-      queueRef.current = currentQueue;
-      setQueuedGifts(currentQueue);
+      queueRef.current = boundedQueue;
+      setQueuedGifts(boundedQueue);
       upsertSideComboSlot(targetItem);
       return targetItem;
     },
@@ -281,7 +301,8 @@ export function useGiftQueueManager(roomId: string) {
 
   /**
    * Called when the current fullscreen gift takeover finishes playing (`onComplete`).
-   * Automatically pops the next stacked gift from the priority queue and clears the finished side banner!
+   * Clears the active stage, waits a short GPU/GC cooldown (`280ms`), and pops the
+   * next fresh high-priority gift from the queue so two animations never overlap.
    */
   const completeActiveGift = useCallback(() => {
     const finished = activeGiftRef.current;
@@ -290,12 +311,34 @@ export function useGiftQueueManager(roomId: string) {
         prev.filter((s) => s.queueId !== finished.queueId && s.giftId !== finished.giftId)
       );
     }
-    const nextQueue = [...queueRef.current];
-    const nextItem = nextQueue.shift() || null;
-    queueRef.current = nextQueue;
-    activeGiftRef.current = nextItem;
-    setQueuedGifts(nextQueue);
-    setActiveGift(nextItem);
+    if (cooldownTimerRef.current) {
+      clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+
+    // Immediately release current stage so GPU resources tear down cleanly
+    activeGiftRef.current = null;
+    setActiveGift(null);
+
+    const freshQueue = pruneAndBoundGiftQueue(queueRef.current, Date.now());
+    if (freshQueue.length === 0) {
+      queueRef.current = [];
+      setQueuedGifts([]);
+      return;
+    }
+
+    const nextItem = freshQueue.shift() || null;
+    queueRef.current = freshQueue;
+    setQueuedGifts(freshQueue);
+
+    if (nextItem) {
+      cooldownTimerRef.current = setTimeout(() => {
+        cooldownTimerRef.current = null;
+        if (activeGiftRef.current) return;
+        activeGiftRef.current = nextItem;
+        setActiveGift(nextItem);
+      }, INTER_GIFT_COOLDOWN_MS);
+    }
   }, []);
 
   /**
@@ -304,6 +347,10 @@ export function useGiftQueueManager(roomId: string) {
   const resetGiftQueue = useCallback(() => {
     slotTimersRef.current.forEach((t) => clearTimeout(t));
     slotTimersRef.current.clear();
+    if (cooldownTimerRef.current) {
+      clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
     queueRef.current = [];
     activeGiftRef.current = null;
     setQueuedGifts([]);
@@ -358,6 +405,9 @@ export function useGiftQueueManager(roomId: string) {
     const timers = slotTimersRef.current;
     return () => {
       timers.forEach((t) => clearTimeout(t));
+      if (cooldownTimerRef.current) {
+        clearTimeout(cooldownTimerRef.current);
+      }
     };
   }, []);
 

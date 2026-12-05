@@ -9,6 +9,9 @@ import {
 } from '@/lib/ledger';
 import { giftEventBroker } from '@/lib/gift-event-broker';
 import { redisStreamLeaderboard } from '@/lib/redis-leaderboard';
+import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
+import { verifySuperAdminRequest } from '@/lib/admin-auth';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -109,6 +112,38 @@ export async function POST(req: NextRequest) {
     const effectiveQuantity = quantity && quantity > 0 ? quantity : 1;
     const effectiveUnitPrice = unitPrice && unitPrice > 0 ? unitPrice : Math.round(coinAmount / effectiveQuantity);
 
+    // Strictly block self-gifting & live-host self-tipping (prevents Coin-to-Diamond arbitrage / wash-gifting)
+    if (
+      verifiedSenderUid === targetUserId ||
+      (roomId && roomId.replace(/^live_/, '') === verifiedSenderUid)
+    ) {
+      return NextResponse.json(
+        { error: 'Live stream hosts and creators cannot send gifts or tip themselves.' },
+        { status: 400 }
+      );
+    }
+
+    // Enforce 18+ age compliance on both sender & recipient, plus user-configured spending safeguards
+    const [senderAgeGate, recipientAgeGate, spendGuard] = await Promise.all([
+      assertAdultUserForAction(verifiedSenderUid, 'sending paid gifts'),
+      assertAdultUserForAction(targetUserId, 'receiving paid gifts'),
+      assertSpendingSafeguardsForCoins(db, verifiedSenderUid, coinAmount),
+    ]);
+    if (!senderAgeGate.allowed) {
+      return NextResponse.json({ error: senderAgeGate.error }, { status: 403 });
+    }
+    if (!recipientAgeGate.allowed) {
+      return NextResponse.json(
+        { error: 'This creator account is not eligible to receive paid gifts.' },
+        { status: 403 }
+      );
+    }
+    if (!spendGuard.allowed) {
+      return NextResponse.json({ error: spendGuard.error, code: spendGuard.code }, { status: 403 });
+    }
+
+    const revenueSource = spaceId || roomId ? 'live_gift' : postId ? 'post_tip' : 'direct_gift';
+
     // 1 Lonkind Coin (L) = ₦10 Naira (or $0.01 USD equivalent)
     const cashEarningsNaira = Number((coinAmount * 10).toFixed(2));
     const cashEarningsUSD = Number((coinAmount * 0.01).toFixed(4));
@@ -155,6 +190,9 @@ export async function POST(req: NextRequest) {
       const postDoc = postRef ? await transaction.get(postRef) : null;
       const spaceRef = spaceId ? db.collection('spaces').doc(spaceId) : null;
       const spaceDoc = spaceRef ? await transaction.get(spaceRef) : null;
+      if (spaceDoc?.exists && spaceDoc.data()?.host?.uid === verifiedSenderUid) {
+        throw new Error('HOST_SELF_GIFT_FORBIDDEN');
+      }
 
       // ── PHASE B: SOLVENCY & EXACT BALANCE COMPUTATION ──
       const senderData = senderDoc.data() || {};
@@ -308,6 +346,8 @@ export async function POST(req: NextRequest) {
         toUserId: targetUserId,
         toUserName: receiverData.name || 'Unknown User',
         coins: coinAmount,
+        diamonds: coinAmount,
+        revenueSource,
         cashValueNaira: cashEarningsNaira,
         cashValueUSD: cashEarningsUSD,
         senderCoinsBefore,
@@ -317,6 +357,8 @@ export async function POST(req: NextRequest) {
         giftName: giftName || 'Tip',
         giftEmoji: giftEmoji || '🎁',
         postId: postId || null,
+        spaceId: spaceId || null,
+        roomId: roomId || null,
         isCauseDonation: isCauseDonation || false,
         time: FieldValue.serverTimestamp(),
       });
@@ -474,6 +516,10 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    if (!txResult.alreadyProcessed) {
+      void recordDailyCoinSpend(db, verifiedSenderUid, coinAmount);
+    }
+
     return NextResponse.json({
       success: true,
       alreadyProcessed: txResult.alreadyProcessed,
@@ -488,6 +534,12 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error processing double-entry gift transaction:', error);
+    if (error.message === 'HOST_SELF_GIFT_FORBIDDEN') {
+      return NextResponse.json(
+        { error: 'Live stream hosts cannot send gifts or tip themselves.' },
+        { status: 403 }
+      );
+    }
     if (error.message?.startsWith('INSUFFICIENT_SOLVENCY')) {
       return NextResponse.json(
         { error: 'Insufficient Lonkind Coins (L) balance. Please top up your wallet.' },
@@ -501,7 +553,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const adminCheck = await verifySuperAdminRequest(req);
+  if (!adminCheck.authorized) {
+    return NextResponse.json({ error: 'Unauthorized.' }, { status: 403 });
+  }
   return NextResponse.json({
     broker: giftEventBroker.getTelemetry(),
   });

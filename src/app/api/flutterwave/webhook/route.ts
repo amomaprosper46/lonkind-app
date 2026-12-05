@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb as db } from '@/lib/firebase-admin';
 import {
   buildIdempotencyKey,
@@ -7,6 +7,13 @@ import {
   DoubleEntryLeg,
 } from '@/lib/ledger';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
+import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
+import {
+  computeExtendedProExpiryMs,
+  PRO_PLANS,
+  resolveTimestampMs,
+  type ProPlanId,
+} from '@/lib/pro-membership';
 import {
   getClientIp,
   verifyWebhookSignatureTimingSafe,
@@ -21,7 +28,10 @@ const FLW_WEBHOOK_HASH =
   '';
 
 /**
- * POST: Flutterwave Webhook Handler (ACID Double-Entry Ledger)
+ * POST: Flutterwave Webhook Handler (ACID Double-Entry Ledger, Fail-Closed)
+ * Handles:
+ *  - `charge.completed` for Coins (`flw_tx_*`), Lonkind Pro (`LONKIND_PRO_*`), and Ads Credits (`LONKIND_ADCRED_*`)
+ *  - `transfer.completed` / `transfer.failed` / `transfer.reversed` for Creator Payouts
  */
 export async function POST(req: NextRequest) {
   try {
@@ -52,46 +62,217 @@ export async function POST(req: NextRequest) {
     }
 
     const rawTxRef = data.reference || data.tx_ref || String(data.id);
-    const txRef = String(rawTxRef).replace('_exec', '');
+    const txRef = String(rawTxRef).replace(/_exec$/, '');
     const webhookLogRef = db.collection('webhookLogs').doc(`flw_${txRef}_${event}`);
 
     // =========================================================================
-    // CASE 1: COIN PURCHASE (charge.completed)
+    // CASE 1: INCOMING PAYMENT (`charge.completed`)
     // =========================================================================
     if (event === 'charge.completed' && data?.status === 'successful') {
-      // Server-to-server verification with Flutterwave API so unverified webhooks cannot forge credits
-      let verifiedData = data;
-      if (FLW_SECRET_KEY && data?.id) {
-        try {
-          const vRes = await fetch(
-            `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(String(data.id))}/verify`,
-            {
-              headers: { Authorization: `Bearer ${FLW_SECRET_KEY}` },
-            }
-          );
-          const vJson = await vRes.json();
-          if (vJson.status !== 'success' || vJson.data?.status !== 'successful') {
-            return NextResponse.json({ error: 'Transaction verification failed' }, { status: 400 });
-          }
-          verifiedData = vJson.data;
-        } catch (vErr) {
-          console.warn('[Flutterwave Webhook] Verify call fallback:', vErr);
-        }
+      // Fail-CLOSED server-to-server verification with Flutterwave API
+      if (!FLW_SECRET_KEY || !data?.id) {
+        console.error('[Flutterwave Webhook] Missing FLW_SECRET_KEY or transaction id for verify');
+        return NextResponse.json({ error: 'Verification unavailable' }, { status: 503 });
       }
 
+      let verifiedData: any;
+      try {
+        const vRes = await fetch(
+          `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(String(data.id))}/verify`,
+          {
+            headers: { Authorization: `Bearer ${FLW_SECRET_KEY}` },
+          }
+        );
+        const vJson = await vRes.json();
+        if (!vRes.ok || vJson.status !== 'success' || vJson.data?.status !== 'successful') {
+          return NextResponse.json({ error: 'Transaction verification failed' }, { status: 400 });
+        }
+        verifiedData = vJson.data;
+      } catch (vErr) {
+        console.error('[Flutterwave Webhook] Verify call failed (failing closed for retry):', vErr);
+        return NextResponse.json({ error: 'Upstream verification unavailable' }, { status: 502 });
+      }
+
+      const verifiedTxRef = String(verifiedData.tx_ref || txRef);
+      const paidAmount = Number(verifiedData.amount || 0);
+      const paidCurrency = String(verifiedData.currency || 'NGN').toUpperCase();
+      const flwTxId = String(verifiedData.id || data.id);
+
+      // ── 1A. Lonkind Pro Membership fallback settlement ─────────────────────
+      if (verifiedTxRef.startsWith('LONKIND_PRO_')) {
+        const orderSnap = await db
+          .collection('pro_subscriptions')
+          .where('txRef', '==', verifiedTxRef)
+          .limit(1)
+          .get();
+
+        if (!orderSnap.empty) {
+          const orderDoc = orderSnap.docs[0];
+          const orderData = orderDoc.data();
+          const uid = String(orderData.uid || '');
+          const planId = String(orderData.planId || 'pro_monthly') as ProPlanId;
+          const plan = PRO_PLANS[planId] || PRO_PLANS.pro_monthly;
+          const expectedAmount = Number(orderData.expectedAmount || 0);
+          const expectedCurrency = String(orderData.currency || 'NGN').toUpperCase();
+
+          if (uid && paidCurrency === expectedCurrency && paidAmount + 0.01 >= expectedAmount) {
+            const userRef = db.collection('users').doc(uid);
+            const revenueRef = db.collection('pro_revenue_ledger').doc(`flw_${flwTxId}`);
+
+            await db.runTransaction(async (tx) => {
+              const [freshOrder, freshUser, freshRev] = await Promise.all([
+                tx.get(orderDoc.ref),
+                tx.get(userRef),
+                tx.get(revenueRef),
+              ]);
+              if (freshOrder.data()?.status === 'active' || freshRev.exists) return;
+
+              const existingExpiryMs = freshUser.exists
+                ? resolveTimestampMs(freshUser.data()?.proExpiresAt)
+                : null;
+              const nextExpiryMs = computeExtendedProExpiryMs(existingExpiryMs, plan.durationDays);
+              const expiresTs = Timestamp.fromMillis(nextExpiryMs);
+
+              tx.update(userRef, {
+                isPro: true,
+                proTier: 'pro',
+                proPlan: plan.id,
+                proExpiresAt: expiresTs,
+                proActivatedAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+              tx.update(orderDoc.ref, {
+                status: 'active',
+                flutterwaveTransactionId: flwTxId,
+                amountPaid: paidAmount,
+                currencyPaid: paidCurrency,
+                expiresAt: expiresTs,
+                activatedAt: FieldValue.serverTimestamp(),
+              });
+              tx.set(revenueRef, {
+                provider: 'flutterwave',
+                transactionId: flwTxId,
+                txRef: verifiedTxRef,
+                orderId: orderDoc.id,
+                uid,
+                planId: plan.id,
+                amount: paidAmount,
+                currency: paidCurrency,
+                source: 'flutterwave_webhook',
+                createdAt: FieldValue.serverTimestamp(),
+              });
+              tx.set(webhookLogRef, {
+                event,
+                reference: verifiedTxRef,
+                purpose: 'lonkind_pro',
+                status: 'successful',
+                processedAt: FieldValue.serverTimestamp(),
+              });
+            });
+          }
+        }
+        return NextResponse.json({ received: true, purpose: 'lonkind_pro' });
+      }
+
+      // ── 1B. Ads Credit Wallet Top-Up fallback settlement ───────────────────
+      if (verifiedTxRef.startsWith('LONKIND_ADCRED_')) {
+        const topupSnap = await db
+          .collection('ad_credit_topups')
+          .where('txRef', '==', verifiedTxRef)
+          .limit(1)
+          .get();
+
+        if (!topupSnap.empty) {
+          const topupDoc = topupSnap.docs[0];
+          const topupData = topupDoc.data();
+          const uid = String(topupData.uid || '');
+          const amountUsd = Number(Number(topupData.amountUsd || 0).toFixed(2));
+          const expectedAmount = Number(topupData.expectedAmount || 0);
+          const expectedCurrency = String(topupData.currency || 'USD').toUpperCase();
+
+          if (uid && amountUsd > 0 && paidCurrency === expectedCurrency && paidAmount + 0.01 >= expectedAmount) {
+            const userRef = db.collection('users').doc(uid);
+            const ledgerRef = db.collection('ad_credit_ledger').doc(`topup_${flwTxId}`);
+            const revRef = db.collection('ad_revenue_ledger').doc(`adcred_${flwTxId}`);
+
+            await db.runTransaction(async (tx) => {
+              const [freshTopup, freshUser, freshLedger] = await Promise.all([
+                tx.get(topupDoc.ref),
+                tx.get(userRef),
+                tx.get(ledgerRef),
+              ]);
+              if (freshTopup.data()?.status === 'completed' || freshLedger.exists) return;
+
+              const prevCredit = Number(freshUser.exists ? freshUser.data()?.adCreditUsd || 0 : 0);
+              const nextCredit = Number((prevCredit + amountUsd).toFixed(2));
+
+              tx.set(
+                userRef,
+                { adCreditUsd: nextCredit, updatedAt: FieldValue.serverTimestamp() },
+                { merge: true }
+              );
+              tx.update(topupDoc.ref, {
+                status: 'completed',
+                flutterwaveTransactionId: flwTxId,
+                amountPaid: paidAmount,
+                currencyPaid: paidCurrency,
+                completedAt: FieldValue.serverTimestamp(),
+              });
+              tx.set(ledgerRef, {
+                uid,
+                type: 'topup',
+                amountUsd,
+                balanceBeforeUsd: prevCredit,
+                balanceAfterUsd: nextCredit,
+                amountPaid: paidAmount,
+                currencyPaid: paidCurrency,
+                reference: verifiedTxRef,
+                transactionId: flwTxId,
+                description: `Ads Credit Top-Up (+$${amountUsd.toFixed(2)} USD via Flutterwave)`,
+                source: 'flutterwave_webhook',
+                createdAt: FieldValue.serverTimestamp(),
+              });
+              tx.set(revRef, {
+                transactionId: flwTxId,
+                txRef: verifiedTxRef,
+                type: 'direct_ad_revenue',
+                provider: 'flutterwave',
+                campaignId: `ad_credit_topup_${topupDoc.id}`,
+                payerUid: uid,
+                payerHandle: String(topupData.payerHandle || 'advertiser'),
+                amount: paidAmount,
+                currency: paidCurrency,
+                status: 'settled',
+                refundStatus: 'none',
+                createdAt: FieldValue.serverTimestamp(),
+              });
+              tx.set(webhookLogRef, {
+                event,
+                reference: verifiedTxRef,
+                purpose: 'ad_credit_topup',
+                status: 'successful',
+                processedAt: FieldValue.serverTimestamp(),
+              });
+            });
+          }
+        }
+        return NextResponse.json({ received: true, purpose: 'ad_credit_topup' });
+      }
+
+      // ── 1C. Standard Lonkind Coin Purchase settlement ──────────────────────
       const meta = verifiedData.meta || data.meta || {};
       let userId = meta.userId;
       let coinAmount = Number(meta.coinAmount || meta.coins || 0);
 
-      if (!userId && txRef.startsWith('flw_tx_')) {
-        const parts = txRef.split('_');
+      if (!userId && verifiedTxRef.startsWith('flw_tx_')) {
+        const parts = verifiedTxRef.split('_');
         if (parts.length >= 3) {
           userId = parts[2];
         }
       }
 
       if (!userId || !coinAmount) {
-        const pendingSnap = await db.collection('transactions').doc(txRef).get();
+        const pendingSnap = await db.collection('transactions').doc(verifiedTxRef).get();
         if (pendingSnap.exists) {
           const p = pendingSnap.data() || {};
           if (!userId && p.userId) userId = p.userId;
@@ -100,17 +281,26 @@ export async function POST(req: NextRequest) {
       }
 
       if (userId && coinAmount > 0) {
+        const unitRate = CURRENCY_RATE_PER_COIN[paidCurrency] || CURRENCY_RATE_PER_COIN.NGN;
+        const expectedMinAmount = Number((coinAmount * unitRate * 0.55).toFixed(2));
+        if (paidAmount + 0.01 < expectedMinAmount) {
+          console.error(
+            `[Flutterwave Webhook] Amount mismatch for ${verifiedTxRef}: paid ${paidCurrency} ${paidAmount}, min ${expectedMinAmount}`
+          );
+          return NextResponse.json({ error: 'Amount mismatch' }, { status: 400 });
+        }
+
         await settleCoinPurchaseWithFirstTimeBonus(db, {
           gateway: 'flutterwave',
-          providerTransactionId: String(verifiedData.id || data.id || txRef),
-          reference: txRef,
+          providerTransactionId: flwTxId,
+          reference: verifiedTxRef,
           userId,
           baseCoins: coinAmount,
-          amountPaid: Number(verifiedData.amount || data.amount || 0),
-          currency: String(verifiedData.currency || data.currency || 'NGN').toUpperCase(),
+          amountPaid: paidAmount,
+          currency: paidCurrency,
           purpose: meta.purpose || 'coin_purchase',
           source: 'flutterwave_webhook',
-          webhookLogDocId: `flw_${txRef}_${event}`,
+          webhookLogDocId: `flw_${verifiedTxRef}_${event}`,
           webhookEvent: event,
         });
       }
@@ -119,24 +309,30 @@ export async function POST(req: NextRequest) {
     }
 
     // =========================================================================
-    // CASE 2: CREATOR PAYOUT TRANSFERS (transfer.completed / transfer.failed)
+    // CASE 2: CREATOR PAYOUT TRANSFERS (transfer.completed / failed / reversed)
     // =========================================================================
     const payoutRef = db.collection('payoutRequests').doc(txRef);
+    const mirrorPayoutRef = db.collection('payout_requests').doc(txRef);
 
     const isSuccess =
       event === 'transfer.completed' ||
-      (event === 'transfer' && data?.status === 'SUCCESSFUL');
+      (event === 'transfer' && String(data?.status || '').toUpperCase() === 'SUCCESSFUL');
+
+    const isReversed =
+      event === 'transfer.reversed' ||
+      (event === 'transfer' && String(data?.status || '').toUpperCase() === 'REVERSED');
 
     const isFailure =
+      isReversed ||
       event === 'transfer.failed' ||
-      (event === 'transfer' && data?.status === 'FAILED') ||
-      event === 'transfer.reversed';
+      (event === 'transfer' && String(data?.status || '').toUpperCase() === 'FAILED');
 
     if (isSuccess) {
       await db.runTransaction(async (tx) => {
-        const [webhookSnap, payoutSnap] = await Promise.all([
+        const [webhookSnap, payoutSnap, mirrorSnap] = await Promise.all([
           tx.get(webhookLogRef),
           tx.get(payoutRef),
+          tx.get(mirrorPayoutRef),
         ]);
         if (webhookSnap.exists || !payoutSnap.exists) return;
 
@@ -146,8 +342,10 @@ export async function POST(req: NextRequest) {
         const userRef = db.collection('users').doc(payoutData.userId);
         const diamondAmount = Number(payoutData.diamondAmount || 0);
         const idempotencyKey = buildIdempotencyKey('payout_settled_flw', txRef);
+        const settleIdemRef = db.collection('ledger_idempotency').doc(idempotencyKey);
+        const settleIdemSnap = await tx.get(settleIdemRef);
 
-        if (diamondAmount > 0) {
+        if (diamondAmount > 0 && !settleIdemSnap.exists) {
           const legs: DoubleEntryLeg[] = [
             {
               accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
@@ -187,11 +385,16 @@ export async function POST(req: NextRequest) {
           processedAt: FieldValue.serverTimestamp(),
         });
 
-        tx.update(payoutRef, {
+        const settledFields = {
           status: 'completed',
-          flutterwaveTransferId: data.id || null,
+          flutterwaveTransferId: data.id || payoutData.flutterwaveTransferId || null,
           webhookConfirmedAt: FieldValue.serverTimestamp(),
-        });
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.update(payoutRef, settledFields);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorPayoutRef, settledFields);
+        }
 
         const notifRef = userRef.collection('notifications').doc();
         tx.set(notifRef, {
@@ -203,15 +406,17 @@ export async function POST(req: NextRequest) {
         });
       });
     } else if (isFailure) {
+      const terminalStatus = isReversed ? 'reversed' : 'failed';
       await db.runTransaction(async (tx) => {
-        const [webhookSnap, payoutSnap] = await Promise.all([
+        const [webhookSnap, payoutSnap, mirrorSnap] = await Promise.all([
           tx.get(webhookLogRef),
           tx.get(payoutRef),
+          tx.get(mirrorPayoutRef),
         ]);
         if (webhookSnap.exists || !payoutSnap.exists) return;
 
         const payoutData = payoutSnap.data()!;
-        if (['failed', 'rejected', 'cancelled'].includes(payoutData.status)) return;
+        if (['failed', 'reversed', 'rejected', 'cancelled'].includes(payoutData.status)) return;
 
         const userRef = db.collection('users').doc(payoutData.userId);
         const userSnap = await tx.get(userRef);
@@ -219,8 +424,10 @@ export async function POST(req: NextRequest) {
         const refundDiamonds = Number(payoutData.diamondAmount || 0);
         const diamondsAfter = diamondsBefore + refundDiamonds;
         const idempotencyKey = buildIdempotencyKey('payout_refund_flw', txRef);
+        const refundIdemRef = db.collection('ledger_idempotency').doc(idempotencyKey);
+        const refundIdemSnap = await tx.get(refundIdemRef);
 
-        if (refundDiamonds > 0) {
+        if (refundDiamonds > 0 && !refundIdemSnap.exists) {
           const legs: DoubleEntryLeg[] = [
             {
               accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
@@ -247,24 +454,33 @@ export async function POST(req: NextRequest) {
             idempotencyKey,
             reference: txRef,
             actorUid: payoutData.userId,
-            description: `Flutterwave transfer failed — refunded ${refundDiamonds} diamonds`,
+            description: `Flutterwave transfer ${terminalStatus} — refunded ${refundDiamonds} diamonds`,
             legs,
-            metadata: { failureReason: data?.complete_message || event, event },
+            metadata: { failureReason: data?.complete_message || event, event, terminalStatus },
           });
         }
 
         tx.set(webhookLogRef, {
           event,
           reference: txRef,
-          status: data?.status || 'FAILED',
+          status: data?.status || terminalStatus.toUpperCase(),
           processedAt: FieldValue.serverTimestamp(),
         });
 
-        tx.update(payoutRef, {
-          status: 'failed',
-          failureReason: data?.complete_message || event,
+        const failFields = {
+          status: terminalStatus,
+          failureReason:
+            data?.complete_message ||
+            (isReversed
+              ? 'Transfer was reversed by the receiving bank.'
+              : 'Transfer could not be completed by the payment provider.'),
           webhookFailedAt: FieldValue.serverTimestamp(),
-        });
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.update(payoutRef, failFields);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorPayoutRef, failFields);
+        }
 
         tx.update(userRef, {
           diamonds: diamondsAfter,
@@ -276,7 +492,9 @@ export async function POST(req: NextRequest) {
           type: 'payout_rejected',
           amount: payoutData.amount,
           currency: payoutData.currency || 'NGN',
-          reason: 'Payment gateway declined the transfer. Your diamonds have been refunded.',
+          reason: isReversed
+            ? 'Your bank reversed this transfer. Your full Diamond balance has been refunded.'
+            : 'The payment provider declined this transfer. Your full Diamond balance has been refunded.',
           timestamp: FieldValue.serverTimestamp(),
           read: false,
         });

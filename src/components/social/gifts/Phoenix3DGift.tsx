@@ -10,6 +10,10 @@ export interface Phoenix3DGiftProps {
   senderAvatar?: string;
   combo?: number;
   muted?: boolean;
+  /** Adaptive max pixel ratio from device quality tier */
+  maxDpr?: number;
+  /** Adaptive particle density multiplier (0.3..1.0) */
+  particleScale?: number;
   onComplete?: () => void;
 }
 
@@ -300,6 +304,7 @@ export const Phoenix3DGift: React.FC<Phoenix3DGiftProps> = ({
   senderAvatar,
   combo = 1,
   muted = false,
+  maxDpr = 2,
   onComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -343,8 +348,8 @@ export const Phoenix3DGift: React.FC<Phoenix3DGiftProps> = ({
       alpha: true,
       powerPreference: 'high-performance',
     });
-    // Cap pixelRatio at 2.0 to avoid excessive GPU/memory usage on high-DPI Android devices
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Cap pixelRatio dynamically using adaptive device quality tier
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Math.max(1, maxDpr)));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0); // 100% transparent background for live-stream overlay
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1052,11 +1057,14 @@ export const Phoenix3DGift: React.FC<Phoenix3DGiftProps> = ({
         sp.material.dispose();
       }
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch (_) {}
       if (renderer.domElement && renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [muted]);
+  }, [muted, maxDpr]);
 
   return (
     <div

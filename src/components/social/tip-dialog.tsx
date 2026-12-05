@@ -48,7 +48,17 @@ export default function TipDialog({ isOpen, onOpenChange, currentUser, recipient
     
     const userCoins = currentUser.coins || 0;
 
+    const isSelfTip = Boolean(currentUser?.uid && recipient?.uid && currentUser.uid === recipient.uid);
+
     const handleSendTip = async () => {
+        if (isSelfTip) {
+            toast({
+                variant: 'destructive',
+                title: 'Self-Tipping Not Allowed',
+                description: 'Hosts and creators cannot send tips or gifts to themselves.',
+            });
+            return;
+        }
         const tip = tipOptions.find(o => o.coins === selectedAmount);
         if (!tip) return;
 
@@ -131,24 +141,47 @@ export default function TipDialog({ isOpen, onOpenChange, currentUser, recipient
     const handlePurchaseCoins = async () => {
         setIsTipping(true);
         try {
+            const idToken = await auth.currentUser?.getIdToken();
+            if (!idToken) {
+                throw new Error('Please sign in again to purchase coins.');
+            }
             const priceLocal = selectedAmount * 10; // ₦10 per coin
-            const response = await fetch('/api/paystack/initialize', {
+            const payload = {
+                email: currentUser.email || auth.currentUser?.email || 'user@lonkind.com',
+                amount: priceLocal,
+                coinsToCredit: selectedAmount,
+                currency: 'NGN',
+            };
+            let response = await fetch('/api/flutterwave/initialize', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: currentUser.email || 'user@lonkind.com',
-                    amount: priceLocal,
-                    coinsToCredit: selectedAmount,
-                    currency: 'NGN',
-                    userId: currentUser.uid,
-                }),
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify(payload),
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Payment initialization failed');
+            let data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.authorizationUrl) {
+                const fbRes = await fetch('/api/paystack/initialize', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${idToken}`,
+                    },
+                    body: JSON.stringify(payload),
+                });
+                const fbData = await fbRes.json().catch(() => ({}));
+                if (fbRes.ok && fbData.authorizationUrl) {
+                    response = fbRes;
+                    data = fbData;
+                } else {
+                    throw new Error(data.error || fbData.error || 'Payment initialization failed');
+                }
+            }
             if (data.authorizationUrl) {
                 window.location.href = data.authorizationUrl;
             } else {
-                throw new Error('No authorization URL returned from Paystack gateway');
+                throw new Error('No checkout URL returned from payment gateway');
             }
         } catch (error: any) {
             toast({ variant: 'destructive', title: 'Payment Failed', description: error.message });

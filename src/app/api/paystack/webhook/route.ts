@@ -8,14 +8,23 @@ import {
   DoubleEntryLeg,
 } from '@/lib/ledger';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
+import {
+  getClientIp,
+  verifyWebhookSignatureTimingSafe,
+  writeSecurityAuditLog,
+} from '@/lib/security-shield';
 
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 
 /**
- * POST: Paystack Webhook Handler (ACID Double-Entry Ledger)
+ * POST: Paystack Webhook Handler (ACID Double-Entry Ledger, Timing-Safe HMAC)
  */
 export async function POST(req: NextRequest) {
   try {
+    if (!PAYSTACK_SECRET_KEY || PAYSTACK_SECRET_KEY.includes('xxxxxxx')) {
+      return NextResponse.json({ error: 'Paystack webhook not configured' }, { status: 503 });
+    }
+
     const rawBody = await req.text();
     const signature = req.headers.get('x-paystack-signature') || '';
 
@@ -24,8 +33,15 @@ export async function POST(req: NextRequest) {
       .update(rawBody)
       .digest('hex');
 
-    if (!signature || signature !== expectedSig) {
+    if (!signature || !verifyWebhookSignatureTimingSafe(signature, expectedSig)) {
       console.warn('[Paystack Webhook] Invalid signature — request rejected');
+      await writeSecurityAuditLog({
+        action: 'webhook_signature_rejected',
+        ipAddress: getClientIp(req),
+        userAgent: req.headers.get('user-agent') || '',
+        status: 'blocked',
+        details: { endpoint: '/api/paystack/webhook', hasHeader: Boolean(signature) },
+      });
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     }
 
@@ -77,14 +93,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ received: true, credited: true });
     }
 
-    const payoutId = String(data.reference).replace('_exec', '');
+    const payoutId = String(data.reference).replace(/_exec$/, '');
     const payoutRef = db.collection('payoutRequests').doc(payoutId);
+    const mirrorPayoutRef = db.collection('payout_requests').doc(payoutId);
 
     if (event === 'transfer.success') {
       await db.runTransaction(async (tx) => {
-        const [webhookSnap, payoutSnap] = await Promise.all([
+        const [webhookSnap, payoutSnap, mirrorSnap] = await Promise.all([
           tx.get(webhookLogRef),
           tx.get(payoutRef),
+          tx.get(mirrorPayoutRef),
         ]);
         if (webhookSnap.exists || !payoutSnap.exists) return;
 
@@ -94,8 +112,9 @@ export async function POST(req: NextRequest) {
         const userRef = db.collection('users').doc(payoutData.userId);
         const diamondAmount = Number(payoutData.diamondAmount || 0);
         const idempotencyKey = buildIdempotencyKey('payout_settled_ps', payoutId);
+        const settleIdemSnap = await tx.get(db.collection('ledger_idempotency').doc(idempotencyKey));
 
-        if (diamondAmount > 0) {
+        if (diamondAmount > 0 && !settleIdemSnap.exists) {
           const legs: DoubleEntryLeg[] = [
             {
               accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
@@ -134,11 +153,16 @@ export async function POST(req: NextRequest) {
           processedAt: FieldValue.serverTimestamp(),
         });
 
-        tx.update(payoutRef, {
+        const settledFields = {
           status: 'completed',
-          paystackTransferCode: data.transfer_code || null,
+          paystackTransferCode: data.transfer_code || payoutData.paystackTransferCode || null,
           webhookConfirmedAt: FieldValue.serverTimestamp(),
-        });
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.update(payoutRef, settledFields);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorPayoutRef, settledFields);
+        }
 
         const notifRef = userRef.collection('notifications').doc();
         tx.set(notifRef, {
@@ -150,16 +174,18 @@ export async function POST(req: NextRequest) {
         });
       });
     } else if (event === 'transfer.failed' || event === 'transfer.reversed') {
+      const terminalStatus = event === 'transfer.reversed' ? 'reversed' : 'failed';
       await db.runTransaction(async (tx) => {
-        const [webhookSnap, payoutSnap] = await Promise.all([
+        const [webhookSnap, payoutSnap, mirrorSnap] = await Promise.all([
           tx.get(webhookLogRef),
           tx.get(payoutRef),
+          tx.get(mirrorPayoutRef),
         ]);
         if (webhookSnap.exists || !payoutSnap.exists) return;
 
         const payoutData = payoutSnap.data()!;
-        // Guard against double-refund if already failed/rejected
-        if (['failed', 'rejected', 'cancelled'].includes(payoutData.status)) return;
+        // Guard against double-refund if already failed/reversed/rejected
+        if (['failed', 'reversed', 'rejected', 'cancelled'].includes(payoutData.status)) return;
 
         const userRef = db.collection('users').doc(payoutData.userId);
         const userSnap = await tx.get(userRef);
@@ -167,8 +193,9 @@ export async function POST(req: NextRequest) {
         const refundDiamonds = Number(payoutData.diamondAmount || 0);
         const diamondsAfter = diamondsBefore + refundDiamonds;
         const idempotencyKey = buildIdempotencyKey('payout_refund_ps', payoutId);
+        const refundIdemSnap = await tx.get(db.collection('ledger_idempotency').doc(idempotencyKey));
 
-        if (refundDiamonds > 0) {
+        if (refundDiamonds > 0 && !refundIdemSnap.exists) {
           const legs: DoubleEntryLeg[] = [
             {
               accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
@@ -195,9 +222,9 @@ export async function POST(req: NextRequest) {
             idempotencyKey,
             reference: payoutId,
             actorUid: payoutData.userId,
-            description: `Paystack transfer failed/reversed — refunded ${refundDiamonds} diamonds`,
+            description: `Paystack transfer ${terminalStatus} — refunded ${refundDiamonds} diamonds`,
             legs,
-            metadata: { reason: data.reason || event, event },
+            metadata: { reason: data.reason || event, event, terminalStatus },
           });
         }
 
@@ -207,11 +234,20 @@ export async function POST(req: NextRequest) {
           processedAt: FieldValue.serverTimestamp(),
         });
 
-        tx.update(payoutRef, {
-          status: 'failed',
-          failureReason: data.reason || event,
+        const failFields = {
+          status: terminalStatus,
+          failureReason:
+            data.reason ||
+            (terminalStatus === 'reversed'
+              ? 'Transfer was reversed by the receiving bank.'
+              : 'Transfer could not be completed by Paystack.'),
           webhookFailedAt: FieldValue.serverTimestamp(),
-        });
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.update(payoutRef, failFields);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorPayoutRef, failFields);
+        }
 
         tx.update(userRef, {
           diamonds: diamondsAfter,
@@ -223,7 +259,10 @@ export async function POST(req: NextRequest) {
           type: 'payout_rejected',
           amount: payoutData.amount,
           currency: payoutData.currency || 'NGN',
-          reason: 'Payment gateway declined the transfer. Your diamonds have been refunded.',
+          reason:
+            terminalStatus === 'reversed'
+              ? 'Your bank reversed this transfer. Your full Diamond balance has been refunded.'
+              : 'Payment gateway declined the transfer. Your diamonds have been refunded.',
           timestamp: FieldValue.serverTimestamp(),
           read: false,
         });

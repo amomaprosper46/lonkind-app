@@ -7,11 +7,13 @@ import { assertEmailVerifiedForAction } from '@/lib/email-verification-gate';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
 import { resolveProEntitlements } from '@/lib/pro-membership';
+import { getRegionByCurrency } from '@/lib/monetization-regions';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
   RATE_LIMIT_PRESETS,
   rateLimitExceededResponse,
+  sanitizePlainText,
 } from '@/lib/security-shield';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
@@ -260,8 +262,20 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { diamondAmount: rawDiamondAmount, bankCode, accountNumber, accountName, currency = 'NGN' } = body;
+    const {
+      diamondAmount: rawDiamondAmount,
+      bankCode,
+      bankName: rawBankName,
+      accountNumber: rawAccountNumberInput,
+      accountName: rawAccountNameInput,
+      routingCode: rawRoutingCode,
+      currency = 'NGN',
+    } = body;
     const diamondAmount = parseStrictPositiveInt(Number(rawDiamondAmount), 10_000_000);
+    const accountNumber = String(rawAccountNumberInput || '').trim();
+    const accountName = sanitizePlainText(String(rawAccountNameInput || ''), 120);
+    const bankName = sanitizePlainText(String(rawBankName || ''), 120) || String(bankCode || '');
+    const routingCode = sanitizePlainText(String(rawRoutingCode || ''), 40);
 
     if (diamondAmount === null || !bankCode || !accountNumber || !accountName) {
       return NextResponse.json({ error: 'Invalid or missing payout fields. diamondAmount must be a positive integer.' }, { status: 400 });
@@ -273,8 +287,16 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const cleanCurrency = currency.toUpperCase();
+    const cleanCurrency = String(currency || 'NGN').toUpperCase();
+    const region = getRegionByCurrency(cleanCurrency);
     const rate = DIAMOND_PAYOUT_RATE[cleanCurrency] || DIAMOND_PAYOUT_RATE['NGN'];
+
+    if (region.requiresRoutingCode && !routingCode) {
+      return NextResponse.json(
+        { error: `${region.routingCodeLabel || 'Routing / SWIFT code'} is required for ${region.name} payouts.` },
+        { status: 400 }
+      );
+    }
 
     // ── Fetch user doc & Firebase Auth record for accurate creation time & Pro fee tier ──
     const [userDoc, authUserRecord] = await Promise.all([
@@ -366,10 +388,11 @@ export async function POST(req: NextRequest) {
       }, { status: 429 });
     }
 
-    // ── Guard 4: High-Value ($1,000+) Manual Review & Velocity Soft-Flag ───────
+    // ── Guard 4: Internal Compliance Review & Corridor Settlement Mode ───────
     const recentGains = userData.diamondsGainedLast24h || 0;
     const isVelocityFlagged = recentGains > VELOCITY_THRESHOLD;
-    const needsManualReview = isVelocityFlagged || equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD;
+    const isManualCorridor = region.payoutMode !== 'automated';
+    const needsManualReview = isManualCorridor || isVelocityFlagged || equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD;
     const payoutStatus = isVelocityFlagged
       ? 'flagged_velocity'
       : needsManualReview
@@ -385,9 +408,13 @@ export async function POST(req: NextRequest) {
       .digest('hex');
 
     const payoutRef      = db.collection('payoutRequests').doc(reference);
+    const mirrorRef      = db.collection('payout_requests').doc(reference);
+    const bankVaultRef   = db.collection('payout_bank_vault').doc(reference);
     const idempotencyRef = db.collection('payoutIdempotency').doc(idempotencyKey);
     const auditRef       = db.collection('wallet_audit_logs').doc();
     const clientIp       = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    const maskedAccount  = accountNumber.replace(/.(?=.{4})/g, '*');
+    const maskedRouting  = routingCode ? routingCode.replace(/.(?=.{4})/g, '*') : null;
 
     // ── Atomic Transaction: verify → double-entry journal → deduct exact balance → record ──
     try {
@@ -441,6 +468,8 @@ export async function POST(req: NextRequest) {
             payoutMethod: 'flutterwave',
             amount: amountPaid,
             currency: cleanCurrency,
+            country: region.country,
+            corridorMode: region.payoutMode,
             ip: clientIp,
           },
         });
@@ -453,7 +482,21 @@ export async function POST(req: NextRequest) {
           createdAt: FieldValue.serverTimestamp(),
         });
 
-        // Write payout record to both `payoutRequests` and `payout_requests`
+        // Store raw banking credentials exclusively in server-only vault (never client-readable)
+        tx.set(bankVaultRef, {
+          reference,
+          userId,
+          country: region.country,
+          currency: cleanCurrency,
+          bankCode,
+          bankName,
+          rawAccountNumber: accountNumber,
+          routingCode: routingCode || null,
+          accountName,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        // Write sanitized payout record (NO rawAccountNumber) to `payoutRequests` & `payout_requests`
         const payoutDocData = {
           id: reference,
           journalId,
@@ -461,23 +504,29 @@ export async function POST(req: NextRequest) {
           amount: amountPaid,
           grossAmount,
           platformFee,
+          platformFeeRate: feeRate,
           amountNaira: equivalentNaira,
           currency: cleanCurrency,
+          country: region.country,
+          corridorMode: region.payoutMode,
           diamondAmount,
           diamondsBefore: currentDiamonds,
           diamondsAfter,
           bankCode,
-          accountNumber: accountNumber.replace(/\d(?=\d{4})/g, '*'),
-          rawAccountNumber: accountNumber,
+          bankName,
+          accountNumber: maskedAccount,
+          routingCodeMasked: maskedRouting,
           accountName,
           reference,
           payoutMethod: 'flutterwave',
+          gateway: 'flutterwave',
           status: payoutStatus,
           createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
           ip: clientIp,
         };
         tx.set(payoutRef, payoutDocData);
-        tx.set(db.collection('payout_requests').doc(reference), payoutDocData);
+        tx.set(mirrorRef, payoutDocData);
 
         // Write exact computed diamond balance (never blind decrement)
         tx.update(userRef, {
@@ -494,8 +543,8 @@ export async function POST(req: NextRequest) {
       throw txError;
     }
 
-    // ── Auto-Dispatch Payouts Under ₦5,000,000 Directly to Bank ──────────────
-    if (!needsManualReview) {
+    // ── Auto-Dispatch ONLY for Verified Automated Corridors (NGN) ────────────
+    if (!needsManualReview && region.payoutMode === 'automated') {
       try {
         const transferRes = await fetch('https://api.flutterwave.com/v3/transfers', {
           method: 'POST',
@@ -516,18 +565,17 @@ export async function POST(req: NextRequest) {
         const transferData = await transferRes.json();
 
         if (transferData.status === 'success' && transferData.data) {
-          await payoutRef.update({
-            status: 'completed',
-            autoExecutedAt: FieldValue.serverTimestamp(),
+          // Keep status as `processing` until Flutterwave settlement webhook confirms bank completion
+          const dispatchPatch = {
+            status: 'processing',
+            dispatchedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
             flutterwaveTransferId: transferData.data.id,
-          });
-          await userRef.collection('notifications').doc().set({
-            type: 'payout_approved',
-            amount: amountPaid,
-            currency: cleanCurrency,
-            timestamp: FieldValue.serverTimestamp(),
-            read: false,
-          });
+          };
+          await Promise.all([
+            payoutRef.update(dispatchPatch),
+            mirrorRef.update(dispatchPatch).catch(() => {}),
+          ]);
           await auditRef.set({
             userId,
             type: 'payout_auto_dispatched',
@@ -542,30 +590,42 @@ export async function POST(req: NextRequest) {
 
           return NextResponse.json({
             success: true,
-            status: 'completed',
-            message: `Your payout of ${cleanCurrency} ${amountPaid.toLocaleString()} has been approved and sent to your bank account!`,
+            status: 'processing',
+            reference,
+            message: `Your payout of ${cleanCurrency} ${amountPaid.toLocaleString()} has been dispatched to your bank and is currently processing.`,
           });
         } else {
-          // Gateway returned an error — keep safely in pending_review so Admin or 26h worker can dispatch
-          await payoutRef.update({
+          // Gateway returned an error — keep safely in pending_review for admin settlement review
+          const reviewPatch = {
             status: 'pending_review',
             lastError: transferData.message || 'Gateway transfer queued for review',
-          });
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          await Promise.all([
+            payoutRef.update(reviewPatch),
+            mirrorRef.update(reviewPatch).catch(() => {}),
+          ]);
         }
       } catch (autoErr: any) {
-        await payoutRef.update({
+        const fallbackPatch = {
           status: 'pending_review',
           lastError: autoErr.message || 'Auto-dispatch network fallback',
-        }).catch(() => {});
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        await Promise.all([
+          payoutRef.update(fallbackPatch).catch(() => {}),
+          mirrorRef.update(fallbackPatch).catch(() => {}),
+        ]);
       }
     }
 
     return NextResponse.json({
       success: true,
       status: 'pending_review',
-      message: needsManualReview
-        ? `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} (≥ ₦5,000,000 threshold) is queued for high-value security verification.`
-        : `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} has been submitted and is being processed.`,
+      reference,
+      message: isManualCorridor
+        ? `Your ${region.name} (${cleanCurrency}) payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} has been submitted for compliance and settlement review (${region.expectedProcessingTime}).`
+        : `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} has been submitted for standard security and settlement verification.`,
     });
 
   } catch (error: any) {

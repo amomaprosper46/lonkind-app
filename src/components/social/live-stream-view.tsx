@@ -47,6 +47,8 @@ import {
   type ModTargetMessage,
 } from './live-moderation-system';
 import GiftTakeoverEngine, { GiftTakeoverEvent } from './gifts/GiftTakeoverEngine';
+import CinematicGiftStage, { type CinematicGiftStageEvent } from './gifts/CinematicGiftStage';
+import { useGiftPlaybackPreferences } from '@/lib/gift-quality-profile';
 import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
 import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
@@ -279,14 +281,6 @@ interface LiveStreamViewProps {
 export function playLonkindSoundEffect(type: 'applause' | 'cheer' | 'airhorn' | 'fanfare' | 'bell' | 'dragon_roar') {
   if (typeof window === 'undefined') return;
   try {
-    if (type === 'dragon_roar') {
-      try {
-        const realRoar = new Audio('/gifts/audio/dragon-roar.mp3');
-        realRoar.volume = 0.92;
-        realRoar.play().catch(() => {});
-      } catch (_) {}
-    }
-
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
@@ -430,6 +424,8 @@ function LiveStreamViewInner({
   const roomId = getLiveRoomId(hostUid || userId || 'default_host');
   const validUserId = userId || `guest_${Math.floor(100000 + Math.random() * 900000)}`;
   const validUserName = userName || 'Guest Viewer';
+  const cleanHostUid = String(hostUid || '').replace(/^live_/, '');
+  const isSelfHost = Boolean(isHost || (userId && cleanHostUid && userId === cleanHostUid));
 
   const handleShareLiveStream = async () => {
     const cleanHostId = (hostUid || validUserId).replace(/^live_/, '');
@@ -531,11 +527,18 @@ function LiveStreamViewInner({
     combo: number;
   } | null>(null);
   const [customTakeoverEvent, setCustomTakeoverEvent] = useState<GiftTakeoverEvent | null>(null);
+  const [previewGiftEvent, setPreviewGiftEvent] = useState<CinematicGiftStageEvent | null>(null);
   const [showCustomAssetPanel, setShowCustomAssetPanel] = useState(false);
   const [customWebmUrl, setCustomWebmUrl] = useState('');
   const [customLottieUrl, setCustomLottieUrl] = useState('');
   const [isScreenShaking, setIsScreenShaking] = useState(false);
   const sessionStartedAtMsRef = useRef<number>(Date.now());
+  const {
+    preferences: giftPlaybackPrefs,
+    effectiveMode: giftEffectiveMode,
+    qualityProfile: giftQualityProfile,
+    updatePreferences: updateGiftPlaybackPrefs,
+  } = useGiftPlaybackPreferences();
 
   // TikTok-Scale Frontend Gift Queue, Combo Coalescer & Kafka Broker Telemetry
   const {
@@ -2037,6 +2040,14 @@ function LiveStreamViewInner({
 
   const handleSendGift = async (gift: typeof GIFT_CATALOG[0]) => {
     setIsGiftModalOpen(false);
+    if (isSelfHost) {
+      toast({
+        variant: 'destructive',
+        title: 'Self-Gifting Restricted',
+        description: 'Live stream hosts are not allowed to send gifts or tip themselves.',
+      });
+      return;
+    }
     if (isGuest) {
       toast({
         title: '🎁 Sign Up to Send Gifts',
@@ -2672,13 +2683,15 @@ function LiveStreamViewInner({
 
             <div className="flex items-center justify-between text-[10px] text-slate-400 mt-1.5">
               <span>{Math.min(100, Math.round(((streamGoal.currentCoins || 0) / (streamGoal.targetCoins || 1)) * 100))}% complete</span>
-              <button
-                type="button"
-                onClick={() => setIsGiftModalOpen(true)}
-                className="text-amber-400 hover:text-amber-300 font-bold hover:underline"
-              >
-                Contribute Gift 🎁
-              </button>
+              {!isSelfHost && (
+                <button
+                  type="button"
+                  onClick={() => setIsGiftModalOpen(true)}
+                  className="text-amber-400 hover:text-amber-300 font-bold hover:underline"
+                >
+                  Contribute Gift 🎁
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2789,91 +2802,86 @@ function LiveStreamViewInner({
         </div>
       )}
 
-      {/* 🦁👑 SINGLE-STAGE QUEUED FULLSCREEN GIFT RENDERER (Never stacks 50 heavy animations on top of each other) */}
+      {/* 🦁👑 SINGLE-STAGE QUEUED FULLSCREEN GIFT RENDERER (Unified Lonkind Cinema Stage — Never overlaps heavy animations) */}
       <div data-live-gift-stage="active" className="hidden" aria-hidden="true" />
-      {queuedActiveGift?.giftId === 'lion' && (
-        <KingLionGift
+      {queuedActiveGift && (
+        <CinematicGiftStage
           key={queuedActiveGift.queueId}
-          senderName={queuedActiveGift.displaySenderLabel}
-          senderAvatar={queuedActiveGift.senderAvatar}
-          combo={queuedActiveGift.combo}
-          cloudflareVideoIdOrUrl={queuedActiveGift.videoUrl}
+          event={{
+            id: queuedActiveGift.queueId,
+            giftId: queuedActiveGift.giftId,
+            giftName: queuedActiveGift.giftName,
+            giftIcon: queuedActiveGift.giftIcon,
+            price: queuedActiveGift.price,
+            senderName: queuedActiveGift.displaySenderLabel,
+            senderAvatar: queuedActiveGift.senderAvatar,
+            combo: queuedActiveGift.combo,
+            webmAlphaUrl: queuedActiveGift.webmUrl,
+            videoUrl: queuedActiveGift.videoUrl,
+            lottieUrl: queuedActiveGift.lottieUrl,
+          }}
           onComplete={completeActiveGift}
         />
       )}
 
-      {queuedActiveGift?.giftId === 'crown' && (
-        <RoyalCrownSvgGift
-          key={queuedActiveGift.queueId}
-          senderName={queuedActiveGift.displaySenderLabel}
-          senderAvatar={queuedActiveGift.senderAvatar}
-          combo={queuedActiveGift.combo}
-          onComplete={completeActiveGift}
+      {/* Zero-Coin Safe Local Preview from Gift Drawer (never charges Coins or overlaps active stage) */}
+      {previewGiftEvent && !queuedActiveGift && (
+        <CinematicGiftStage
+          key={previewGiftEvent.id}
+          event={previewGiftEvent}
+          onComplete={() => setPreviewGiftEvent(null)}
         />
       )}
-
-      {queuedActiveGift?.giftId === 'universe' && (
-        <UniverseGift
-          senderName={queuedActiveGift.displaySenderLabel}
-          senderAvatar={queuedActiveGift.senderAvatar}
-          combo={queuedActiveGift.combo}
-          onComplete={completeActiveGift}
-        />
-      )}
-
-      {queuedActiveGift?.giftId === 'phoenix' && (
-        <Phoenix3DGift
-          key={queuedActiveGift.queueId}
-          senderName={queuedActiveGift.displaySenderLabel}
-          senderAvatar={queuedActiveGift.senderAvatar}
-          combo={queuedActiveGift.combo}
-          onComplete={completeActiveGift}
-        />
-      )}
-
-      {queuedActiveGift &&
-        queuedActiveGift.giftId !== 'lion' &&
-        queuedActiveGift.giftId !== 'crown' &&
-        queuedActiveGift.giftId !== 'universe' &&
-        queuedActiveGift.giftId !== 'phoenix' && (
-          <GiftTakeoverEngine
-            event={{
-              id: queuedActiveGift.queueId,
-              giftId: queuedActiveGift.giftId,
-              giftName: queuedActiveGift.giftName,
-              price: queuedActiveGift.price,
-              senderName: queuedActiveGift.displaySenderLabel,
-              senderAvatar: queuedActiveGift.senderAvatar,
-              combo: queuedActiveGift.combo,
-              videoUrl: queuedActiveGift.webmUrl || queuedActiveGift.videoUrl,
-              lottieUrl: queuedActiveGift.lottieUrl,
-            }}
-            onComplete={completeActiveGift}
-          />
-        )}
 
       {/* Direct Manual Override Overlays (from Custom Asset Injector) */}
-      {activeKingLionGift && !queuedActiveGift && (
-        <KingLionGift
-          senderName={activeKingLionGift.senderName}
-          senderAvatar={activeKingLionGift.senderAvatar}
-          combo={activeKingLionGift.combo}
+      {activeKingLionGift && !queuedActiveGift && !previewGiftEvent && (
+        <CinematicGiftStage
+          key={`manual_lion_${activeKingLionGift.senderName}_${activeKingLionGift.combo}`}
+          event={{
+            id: `manual_lion_${activeKingLionGift.senderName}_${activeKingLionGift.combo}`,
+            giftId: 'lion',
+            giftName: 'Golden Lion',
+            giftIcon: '🦁',
+            senderName: activeKingLionGift.senderName,
+            senderAvatar: activeKingLionGift.senderAvatar,
+            combo: activeKingLionGift.combo,
+          }}
           onComplete={() => setActiveKingLionGift(null)}
         />
       )}
 
-      {activeUniverseGift && !queuedActiveGift && (
-        <UniverseGift
-          senderName={activeUniverseGift.senderName}
-          senderAvatar={activeUniverseGift.senderAvatar}
-          combo={activeUniverseGift.combo}
+      {activeUniverseGift && !queuedActiveGift && !previewGiftEvent && (
+        <CinematicGiftStage
+          key={`manual_univ_${activeUniverseGift.senderName}_${activeUniverseGift.combo}`}
+          event={{
+            id: `manual_univ_${activeUniverseGift.senderName}_${activeUniverseGift.combo}`,
+            giftId: 'universe',
+            giftName: 'Universe',
+            giftIcon: '🌌',
+            senderName: activeUniverseGift.senderName,
+            senderAvatar: activeUniverseGift.senderAvatar,
+            combo: activeUniverseGift.combo,
+          }}
           onComplete={() => setActiveUniverseGift(null)}
         />
       )}
 
-      {customTakeoverEvent && !queuedActiveGift && (
-        <GiftTakeoverEngine
-          event={customTakeoverEvent}
+      {customTakeoverEvent && !queuedActiveGift && !previewGiftEvent && (
+        <CinematicGiftStage
+          key={customTakeoverEvent.id || `custom_${customTakeoverEvent.giftId}`}
+          event={{
+            id: customTakeoverEvent.id || `custom_${customTakeoverEvent.giftId}`,
+            giftId: customTakeoverEvent.giftId,
+            giftName: customTakeoverEvent.giftName,
+            price: customTakeoverEvent.price,
+            senderName: customTakeoverEvent.senderName,
+            senderAvatar: customTakeoverEvent.senderAvatar,
+            combo: customTakeoverEvent.combo,
+            webmAlphaUrl: customTakeoverEvent.webmUrl,
+            videoUrl: customTakeoverEvent.videoUrl,
+            lottieUrl: customTakeoverEvent.lottieUrl,
+            lottieData: customTakeoverEvent.lottieData,
+          }}
           onComplete={() => setCustomTakeoverEvent(null)}
         />
       )}
@@ -3006,24 +3014,26 @@ function LiveStreamViewInner({
               </Button>
             )}
 
-            <Button
-              size="sm"
-              onClick={() => {
-                if (isGuest) {
-                  toast({
-                    title: '🎁 Sign Up to Send Gifts',
-                    description: 'Create your account to send virtual gifts!',
-                  });
-                  onRequireAuth?.();
-                  return;
-                }
-                setIsGiftModalOpen(true);
-              }}
-              className="h-7 px-2.5 bg-gradient-to-r from-indigo-500 via-purple-600 to-pink-500 hover:from-indigo-600 hover:to-pink-600 text-white font-bold text-[11px] rounded-full shadow-md flex items-center gap-1.5 border border-white/20 transform hover:scale-105 transition-all"
-            >
-              <Gift className="h-3.5 w-3.5" />
-              Send Gift
-            </Button>
+            {!isSelfHost && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (isGuest) {
+                    toast({
+                      title: '🎁 Sign Up to Send Gifts',
+                      description: 'Create your account to send virtual gifts!',
+                    });
+                    onRequireAuth?.();
+                    return;
+                  }
+                  setIsGiftModalOpen(true);
+                }}
+                className="h-7 px-2.5 bg-gradient-to-r from-indigo-500 via-purple-600 to-pink-500 hover:from-indigo-600 hover:to-pink-600 text-white font-bold text-[11px] rounded-full shadow-md flex items-center gap-1.5 border border-white/20 transform hover:scale-105 transition-all"
+              >
+                <Gift className="h-3.5 w-3.5" />
+                Send Gift
+              </Button>
+            )}
           </div>
         </div>
 
@@ -3253,25 +3263,27 @@ function LiveStreamViewInner({
             }
             className="h-9 text-xs bg-white/10 border-white/10 text-white placeholder:text-slate-400 rounded-xl focus-visible:ring-indigo-500 disabled:opacity-50"
           />
-          <Button
-            type="button"
-            size="icon"
-            title="Send Combo Virtual Gift"
-            onClick={() => {
-              if (isGuest) {
-                toast({
-                  title: '🎁 Sign Up to Send Gifts',
-                  description: 'Create your account to send virtual gifts!',
-                });
-                onRequireAuth?.();
-                return;
-              }
-              setIsComboGiftDrawerOpen(true);
-            }}
-            className="h-9 w-9 shrink-0 bg-gradient-to-tr from-amber-500 to-pink-600 hover:opacity-90 text-white rounded-xl shadow-md"
-          >
-            <Gift className="h-4 w-4" />
-          </Button>
+          {!isSelfHost && (
+            <Button
+              type="button"
+              size="icon"
+              title="Send Combo Virtual Gift"
+              onClick={() => {
+                if (isGuest) {
+                  toast({
+                    title: '🎁 Sign Up to Send Gifts',
+                    description: 'Create your account to send virtual gifts!',
+                  });
+                  onRequireAuth?.();
+                  return;
+                }
+                setIsComboGiftDrawerOpen(true);
+              }}
+              className="h-9 w-9 shrink-0 bg-gradient-to-tr from-amber-500 to-pink-600 hover:opacity-90 text-white rounded-xl shadow-md"
+            >
+              <Gift className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             size="icon"
             onClick={handleSendMessage}
@@ -3397,24 +3409,26 @@ function LiveStreamViewInner({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (isGuest) {
-                toast({
-                  title: '🎁 Sign Up to Send Gifts',
-                  description: 'Create your account to send virtual gifts!',
-                });
-                onRequireAuth?.();
-                return;
-              }
-              setIsGiftModalOpen(true);
-            }}
-            className="h-9 px-4 rounded-full bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 hover:opacity-95 text-white font-extrabold text-xs shadow-lg flex items-center gap-1.5 border border-white/20 active:scale-95 transition-all"
-          >
-            <Gift className="h-4 w-4" />
-            <span>Gifts</span>
-          </button>
+          {!isSelfHost && (
+            <button
+              type="button"
+              onClick={() => {
+                if (isGuest) {
+                  toast({
+                    title: '🎁 Sign Up to Send Gifts',
+                    description: 'Create your account to send virtual gifts!',
+                  });
+                  onRequireAuth?.();
+                  return;
+                }
+                setIsGiftModalOpen(true);
+              }}
+              className="h-9 px-4 rounded-full bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 hover:opacity-95 text-white font-extrabold text-xs shadow-lg flex items-center gap-1.5 border border-white/20 active:scale-95 transition-all"
+            >
+              <Gift className="h-4 w-4" />
+              <span>Gifts</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -3487,6 +3501,31 @@ function LiveStreamViewInner({
                 )}
               </div>
             )}
+
+            {/* Gift Animation Accessibility & Quality Controls inside Gift Drawer */}
+            <div className="mb-3 px-2.5 py-2 rounded-xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+              <div className="flex items-center gap-1.5 text-slate-300">
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                <span className="font-semibold">Animations:</span>
+                {(['full', 'reduced', 'disabled'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => updateGiftPlaybackPrefs({ animationsMode: m })}
+                    className={`px-2 py-0.5 rounded-full font-bold capitalize transition ${
+                      giftEffectiveMode === m
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                    }`}
+                  >
+                    {m === 'full' ? 'Cinema' : m === 'reduced' ? 'Reduced' : 'Off'}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
+                Quality: {giftQualityProfile.tier} ({giftPlaybackPrefs.qualityPreference})
+              </span>
+            </div>
 
             {/* Gift Cards Grid */}
             {GIFT_CATALOG.length === 0 ? (
@@ -3562,15 +3601,65 @@ function LiveStreamViewInner({
                         )}
                       </div>
                       <span className="font-bold text-white text-xs mb-1 truncate w-full">{gift.name}</span>
-                      {isFreeEventGift ? (
-                        <Badge className="bg-emerald-500 text-black font-black text-[10px] px-2 py-0.5 rounded-full border-none shadow-sm">
-                          FREE 🎁
-                        </Badge>
-                      ) : (
-                        <Badge className={`bg-gradient-to-r ${gift.color} text-white font-extrabold text-[10px] px-2 py-0.5 rounded-full border-none shadow-sm flex items-center gap-1`}>
-                          <span className="font-black">L</span> {gift.price.toLocaleString()}
-                        </Badge>
-                      )}
+                      <div className="flex items-center justify-center gap-1.5">
+                        {isFreeEventGift ? (
+                          <Badge className="bg-emerald-500 text-black font-black text-[10px] px-2 py-0.5 rounded-full border-none shadow-sm">
+                            FREE 🎁
+                          </Badge>
+                        ) : (
+                          <Badge className={`bg-gradient-to-r ${gift.color} text-white font-extrabold text-[10px] px-2 py-0.5 rounded-full border-none shadow-sm flex items-center gap-1`}>
+                            <span className="font-black">L</span> {gift.price.toLocaleString()}
+                          </Badge>
+                        )}
+                        {(gift.isSuper || gift.price >= 1000) && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            title="Preview animation (no Coins spent)"
+                            aria-label={`Preview ${gift.name} animation`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsGiftModalOpen(false);
+                              setPreviewGiftEvent({
+                                id: `preview_${gift.id}_${Date.now()}`,
+                                giftId: gift.id,
+                                giftName: `${gift.name} (Preview)`,
+                                giftIcon: gift.icon,
+                                price: gift.price,
+                                senderName: userName || 'Preview',
+                                senderAvatar: userAvatar,
+                                combo: 1,
+                                webmAlphaUrl: gift.webmUrl,
+                                videoUrl: gift.videoUrl || undefined,
+                                lottieUrl: gift.lottieUrl,
+                              });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setIsGiftModalOpen(false);
+                                setPreviewGiftEvent({
+                                  id: `preview_${gift.id}_${Date.now()}`,
+                                  giftId: gift.id,
+                                  giftName: `${gift.name} (Preview)`,
+                                  giftIcon: gift.icon,
+                                  price: gift.price,
+                                  senderName: userName || 'Preview',
+                                  senderAvatar: userAvatar,
+                                  combo: 1,
+                                  webmAlphaUrl: gift.webmUrl,
+                                  videoUrl: gift.videoUrl || undefined,
+                                  lottieUrl: gift.lottieUrl,
+                                });
+                              }
+                            }}
+                            className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-white/15 hover:bg-amber-400 hover:text-black text-slate-200 transition-colors"
+                          >
+                            <Eye className="h-3 w-3" />
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -3733,16 +3822,18 @@ function LiveStreamViewInner({
                 <p className="text-xs text-slate-400 max-w-xs mb-4">
                   Be the first to send a gift and claim the #1 Crown on the podium!
                 </p>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setIsContributorsModalOpen(false);
-                    setIsGiftModalOpen(true);
-                  }}
-                  className="bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-black font-extrabold text-xs rounded-xl shadow-lg h-10 px-5"
-                >
-                  Send First Gift 🎁
-                </Button>
+                {!isSelfHost && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setIsContributorsModalOpen(false);
+                      setIsGiftModalOpen(true);
+                    }}
+                    className="bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-black font-extrabold text-xs rounded-xl shadow-lg h-10 px-5"
+                  >
+                    Send First Gift 🎁
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto no-scrollbar space-y-4 pr-1">
@@ -3882,18 +3973,20 @@ function LiveStreamViewInner({
             )}
 
             {/* Footer */}
-            <div className="pt-3 border-t border-white/10 shrink-0 flex items-center justify-end">
-              <Button
-                size="sm"
-                onClick={() => {
-                  setIsContributorsModalOpen(false);
-                  setIsGiftModalOpen(true);
-                }}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl h-8 px-3"
-              >
-                Send Gift 🎁
-              </Button>
-            </div>
+            {!isSelfHost && (
+              <div className="pt-3 border-t border-white/10 shrink-0 flex items-center justify-end">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setIsContributorsModalOpen(false);
+                    setIsGiftModalOpen(true);
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl h-8 px-3"
+                >
+                  Send Gift 🎁
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -4069,16 +4162,18 @@ function LiveStreamViewInner({
                   )}
                 </div>
               </div>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setIsPkModalOpen(false);
-                  setIsGiftModalOpen(true);
-                }}
-                className="bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs rounded-xl h-9 px-3 shadow-md"
-              >
-                Boost PK 🔥
-              </Button>
+              {!isSelfHost && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setIsPkModalOpen(false);
+                    setIsGiftModalOpen(true);
+                  }}
+                  className="bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs rounded-xl h-9 px-3 shadow-md"
+                >
+                  Boost PK 🔥
+                </Button>
+              )}
             </div>
 
             {/* Loser Penalty Spin Wheel Section */}

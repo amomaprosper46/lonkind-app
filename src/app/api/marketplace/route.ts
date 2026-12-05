@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import {
   checkRateLimit,
@@ -165,6 +167,10 @@ export async function POST(req: NextRequest) {
     const action = String(body.action || '');
 
     if (action === 'create_listing') {
+      const creatorAgeGate = await assertAdultUserForAction(uid, 'creator marketplace monetization');
+      if (!creatorAgeGate.allowed) {
+        return NextResponse.json({ error: creatorAgeGate.error }, { status: 403 });
+      }
       const title = sanitizePlainText(body.title, 90);
       const description = sanitizePlainText(body.description, 400);
       const category = sanitizeMarketplaceCategory(body.category);
@@ -244,12 +250,31 @@ export async function POST(req: NextRequest) {
       const listingId = String(body.listingId || '').trim();
       if (!listingId) return NextResponse.json({ error: 'Listing ID required.' }, { status: 400 });
 
+      const [buyerAgeGate, preListingSnap] = await Promise.all([
+        assertAdultUserForAction(uid, 'marketplace purchases'),
+        adminDb.collection('marketplace_listings').doc(listingId).get(),
+      ]);
+      if (!buyerAgeGate.allowed) {
+        return NextResponse.json({ error: buyerAgeGate.error }, { status: 403 });
+      }
+      if (preListingSnap.exists && preListingSnap.data()?.status === 'active') {
+        const spendGuard = await assertSpendingSafeguardsForCoins(
+          adminDb,
+          uid,
+          Number(preListingSnap.data()?.priceCoins || 0)
+        );
+        if (!spendGuard.allowed) {
+          return NextResponse.json({ error: spendGuard.error, code: spendGuard.code }, { status: 403 });
+        }
+      }
+
       const listingRef = adminDb.collection('marketplace_listings').doc(listingId);
       const buyerRef = adminDb.collection('users').doc(uid);
       const orderRef = adminDb.collection('marketplace_orders').doc();
       const txRef = adminDb.collection('transactions').doc();
 
       let remainingCoins = 0;
+      let spentCoins = 0;
       let unlockedDelivery = { deliveryUrl: '', deliveryInstructions: '', title: '' };
 
       await adminDb.runTransaction(async (tx) => {
@@ -411,7 +436,12 @@ export async function POST(req: NextRequest) {
           deliveryUrl: listing.deliveryUrl || '',
           deliveryInstructions: listing.deliveryInstructions || '',
         };
+        spentCoins = split.totalCoins;
       });
+
+      if (spentCoins > 0) {
+        void recordDailyCoinSpend(adminDb, uid, spentCoins);
+      }
 
       return NextResponse.json({
         success: true,

@@ -242,8 +242,20 @@ export function TransparentWebGLVideo({
     return () => {
       cancelAnimationFrame(rafId);
       streamCleanup?.destroy();
-      video.pause();
-      video.src = '';
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch (_) {}
+      try {
+        if (texture) gl.deleteTexture(texture);
+        if (quadBuffer) gl.deleteBuffer(quadBuffer);
+        gl.deleteProgram(program);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        const loseCtx = gl.getExtension('WEBGL_lose_context');
+        loseCtx?.loseContext();
+      } catch (_) {}
     };
   }, [src, webmSrc, threshold, softness, boost]);
 
@@ -301,41 +313,9 @@ export default function GiftTakeoverEngine({ event, onComplete }: GiftTakeoverEn
   // Real Recorded Acoustic Audio + Sub-Bass Cinema Synthesizer (Supercar V12 / Yacht Horn & Fireworks / Dragon Roar / Rocket Launch / Lion Roar)
   useEffect(() => {
     if (typeof window === 'undefined' || !soundEnabled) return;
+    // Self-contained Web Audio Cinema Synth (no external MP3 asset fetches)
     const activeClips: HTMLAudioElement[] = [];
     const timeouts: number[] = [];
-
-    const scheduleRealClip = (src: string, delayMs: number, volume = 0.9) => {
-      const tid = window.setTimeout(() => {
-        try {
-          const clip = new Audio(src);
-          clip.volume = Math.min(1, Math.max(0, volume));
-          clip.play().catch(() => {});
-          activeClips.push(clip);
-        } catch (_) {}
-      }, delayMs);
-      timeouts.push(tid);
-    };
-
-    if (normalizedType === 'neon_supercar') {
-      scheduleRealClip('/gifts/audio/supercar-start.mp3', 0, 0.92);
-      scheduleRealClip('/gifts/audio/supercar-pass.mp3', 2400, 0.95);
-      scheduleRealClip('/gifts/audio/supercar-pass.mp3', 5100, 0.85);
-    } else if (normalizedType === 'luxury_yacht') {
-      scheduleRealClip('/gifts/audio/yacht-horn.mp3', 100, 0.9);
-      scheduleRealClip('/gifts/audio/yacht-fireworks.mp3', 1400, 0.92);
-    } else if (normalizedType === 'dragon') {
-      scheduleRealClip('/gifts/audio/dragon-growl.mp3', 80, 0.92);
-      scheduleRealClip('/gifts/audio/dragon-roar.mp3', 1100, 1.0);
-    } else if (normalizedType === 'rocket') {
-      scheduleRealClip('/gifts/audio/rocket-ignition.mp3', 0, 0.92);
-      scheduleRealClip('/gifts/audio/rocket-launch.mp3', 1500, 0.96);
-    } else if (normalizedType === 'majestic_lion') {
-      scheduleRealClip('/gifts/audio/lion-growl.mp3', 120, 0.9);
-      scheduleRealClip('/gifts/audio/lion-roar.mp3', 1600, 1.0);
-      scheduleRealClip('/gifts/audio/lion-long-roar.mp3', 3800, 0.96);
-    } else {
-      scheduleRealClip('/gifts/audio/yacht-fireworks.mp3', 150, 0.85);
-    }
 
     try {
       const AC =
@@ -620,11 +600,16 @@ export default function GiftTakeoverEngine({ event, onComplete }: GiftTakeoverEn
     };
 
     let lastFireworkTime = 0;
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+    const onResize = () => {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    };
+    window.addEventListener('resize', onResize);
 
     const render = (now: number) => {
       const elapsed = (now - startTime) / 1000;
-      const w = (canvas.width = window.innerWidth);
-      const h = (canvas.height = window.innerHeight);
       const cx = w / 2;
       const cy = h / 2;
 
@@ -634,12 +619,6 @@ export default function GiftTakeoverEngine({ event, onComplete }: GiftTakeoverEn
       // 1. GLOWING NEON SUPERCAR FULLSCREEN TAKEOVER
       // =======================================================================
       if (normalizedType === 'neon_supercar') {
-        // Update Speedometer & RPM HUD
-        const targetSpeed = Math.min(248, Math.round(elapsed * 68));
-        const targetRpm = Math.min(9400, Math.round(2200 + ((elapsed * 2600) % 7200)));
-        setSpeedMph(targetSpeed);
-        setRpm(targetRpm);
-
         const horizonY = h * 0.48;
 
         // Perspective Neon Cyber-Grid Highway on lower half of screen (transparent sky)
@@ -1241,7 +1220,10 @@ export default function GiftTakeoverEngine({ event, onComplete }: GiftTakeoverEn
     };
 
     rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
   }, [normalizedType, event.giftId]);
 
   // Select active Lottie animation JSON if provided

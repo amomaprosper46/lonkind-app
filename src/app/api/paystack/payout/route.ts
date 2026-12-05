@@ -141,9 +141,26 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { diamondAmount, amountNaira, bankCode, accountNumber, accountName, currency = 'NGN' } = body;
-    const cleanCurrency = currency.toUpperCase();
+    const {
+      diamondAmount,
+      amountNaira,
+      bankCode,
+      bankName: rawBankName,
+      accountNumber: rawAccountNumberInput,
+      accountName: rawAccountNameInput,
+      currency = 'NGN',
+    } = body;
+    const cleanCurrency = String(currency || 'NGN').toUpperCase();
+    if (cleanCurrency !== 'NGN') {
+      return NextResponse.json(
+        { error: 'Paystack payouts are only supported for Nigerian NGN bank accounts. Please select Flutterwave for other currencies.' },
+        { status: 400 }
+      );
+    }
     const rate = DIAMOND_PAYOUT_RATE[cleanCurrency] || DIAMOND_PAYOUT_RATE['NGN'];
+    const accountNumber = String(rawAccountNumberInput || '').trim();
+    const accountName = String(rawAccountNameInput || '').trim();
+    const bankName = String(rawBankName || bankCode || '').trim();
 
     if ((!diamondAmount && !amountNaira) || !bankCode || !accountNumber || !accountName) {
       return NextResponse.json({ error: 'Missing required payout fields.' }, { status: 400 });
@@ -265,9 +282,12 @@ export async function POST(req: NextRequest) {
       .digest('hex');
 
     const payoutRef       = db.collection('payoutRequests').doc(reference);
+    const mirrorRef       = db.collection('payout_requests').doc(reference);
+    const bankVaultRef    = db.collection('payout_bank_vault').doc(reference);
     const idempotencyRef  = db.collection('payoutIdempotency').doc(idempotencyKey);
     const auditRef        = db.collection('wallet_audit_logs').doc();
     const clientIp        = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    const maskedAccount   = accountNumber.replace(/.(?=.{4})/g, '*');
 
     // ── Atomic Transaction: verify → double-entry journal → deduct exact balance → record ──
     try {
@@ -321,6 +341,8 @@ export async function POST(req: NextRequest) {
             payoutMethod: 'paystack',
             amount: amountPaid,
             currency: cleanCurrency,
+            country: 'NG',
+            corridorMode: 'automated',
             ip: clientIp,
           },
         });
@@ -333,29 +355,49 @@ export async function POST(req: NextRequest) {
           createdAt: FieldValue.serverTimestamp(),
         });
 
-        // Write payout record
-        tx.set(payoutRef, {
+        // Store raw bank account number only in server-only vault
+        tx.set(bankVaultRef, {
+          reference,
+          userId,
+          country: 'NG',
+          currency: cleanCurrency,
+          bankCode,
+          bankName,
+          rawAccountNumber: accountNumber,
+          accountName,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        // Write sanitized payout record (NO rawAccountNumber)
+        const payoutDocData = {
           id: reference,
           journalId,
           userId,
           amount: amountPaid,
           grossAmount,
           platformFee,
+          platformFeeRate: feeRate,
           amountNaira: equivalentNaira,
           currency: cleanCurrency,
+          country: 'NG',
+          corridorMode: 'automated',
           diamondAmount: requiredDiamonds,
           diamondsBefore: currentDiamonds,
           diamondsAfter,
           bankCode,
-          accountNumber: accountNumber.replace(/\d(?=\d{4})/g, '*'),
-          rawAccountNumber: accountNumber,
+          bankName,
+          accountNumber: maskedAccount,
           accountName,
           reference,
           payoutMethod: 'paystack',
+          gateway: 'paystack',
           status: payoutStatus,
           createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
           ip: clientIp,
-        });
+        };
+        tx.set(payoutRef, payoutDocData);
+        tx.set(mirrorRef, payoutDocData);
 
         // Write exact computed diamond balance (never blind decrement)
         tx.update(userRef, {
@@ -372,10 +414,10 @@ export async function POST(req: NextRequest) {
       throw txError;
     }
 
-    // ── Auto-Dispatch Payouts Under ₦5,000,000 Directly to Bank ──────────────
+    // ── Auto-Dispatch Verified NGN Payouts Directly to Bank ──────────────────
     if (!needsManualReview) {
       try {
-        // 1. Create transfer recipient on Paystack
+        // 1. Create transfer recipient on Paystack (NGN NUBAN only)
         const recipientRes = await fetch('https://api.paystack.co/transferrecipient', {
           method: 'POST',
           headers: {
@@ -383,11 +425,11 @@ export async function POST(req: NextRequest) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            type: cleanCurrency === 'NGN' ? 'nuban' : 'basa',
+            type: 'nuban',
             name: accountName,
             account_number: accountNumber,
             bank_code: bankCode,
-            currency: cleanCurrency,
+            currency: 'NGN',
           }),
         });
         const recipientData = await recipientRes.json();
@@ -411,18 +453,17 @@ export async function POST(req: NextRequest) {
           const transferData = await transferRes.json();
 
           if (transferData.status && transferData.data) {
-            await payoutRef.update({
-              status: 'completed',
-              autoExecutedAt: FieldValue.serverTimestamp(),
+            // Keep status `processing` until Paystack transfer.success webhook confirms settlement
+            const dispatchPatch = {
+              status: 'processing',
+              dispatchedAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
               paystackTransferCode: transferData.data.transfer_code,
-            });
-            await userRef.collection('notifications').doc().set({
-              type: 'payout_approved',
-              amount: amountPaid,
-              currency: cleanCurrency,
-              timestamp: FieldValue.serverTimestamp(),
-              read: false,
-            });
+            };
+            await Promise.all([
+              payoutRef.update(dispatchPatch),
+              mirrorRef.update(dispatchPatch).catch(() => {}),
+            ]);
             await auditRef.set({
               userId,
               type: 'payout_auto_dispatched',
@@ -437,35 +478,50 @@ export async function POST(req: NextRequest) {
 
             return NextResponse.json({
               success: true,
-              status: 'completed',
-              message: `Your payout of ${cleanCurrency} ${amountPaid.toLocaleString()} has been approved and sent to your bank account!`,
+              status: 'processing',
+              reference,
+              message: `Your payout of ${cleanCurrency} ${amountPaid.toLocaleString()} has been dispatched to your bank and is currently processing.`,
             });
           } else {
-            await payoutRef.update({
+            const reviewPatch = {
               status: 'pending_review',
               lastError: transferData.message || 'Paystack transfer queued for review',
-            });
+              updatedAt: FieldValue.serverTimestamp(),
+            };
+            await Promise.all([
+              payoutRef.update(reviewPatch),
+              mirrorRef.update(reviewPatch).catch(() => {}),
+            ]);
           }
         } else {
-          await payoutRef.update({
+          const reviewPatch = {
             status: 'pending_review',
             lastError: recipientData.message || 'Recipient creation queued for review',
-          });
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          await Promise.all([
+            payoutRef.update(reviewPatch),
+            mirrorRef.update(reviewPatch).catch(() => {}),
+          ]);
         }
       } catch (autoErr: any) {
-        await payoutRef.update({
+        const fallbackPatch = {
           status: 'pending_review',
           lastError: autoErr.message || 'Auto-dispatch network fallback',
-        }).catch(() => {});
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        await Promise.all([
+          payoutRef.update(fallbackPatch).catch(() => {}),
+          mirrorRef.update(fallbackPatch).catch(() => {}),
+        ]);
       }
     }
 
     return NextResponse.json({
       success: true,
       status: 'pending_review',
-      message: needsManualReview
-        ? `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} (≥ ₦5,000,000 threshold) is queued for high-value security verification.`
-        : `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} has been submitted and is being processed.`,
+      reference,
+      message: `Your payout request of ${cleanCurrency} ${amountPaid.toLocaleString()} has been submitted for standard security and settlement verification.`,
     });
 
   } catch (error: any) {

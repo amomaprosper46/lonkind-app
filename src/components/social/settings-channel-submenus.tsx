@@ -26,6 +26,11 @@ import {
   Check,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import {
+  writeStoredGiftPreferences,
+  type GiftAnimationsMode,
+  type GiftQualityPreference,
+} from '@/lib/gift-quality-profile';
 import { SettingsNavRow } from './settings-privacy-submenus';
 import type { SettingsRouteId, UserSettings } from '@/lib/settings-schema';
 
@@ -401,10 +406,96 @@ export function AppearanceDisplayMenu({ settings, updateSettings }: Omit<Channel
           <div className="rounded-xl border border-border/50 divide-y divide-border/50 bg-secondary/15">
             <div className="p-3.5 flex items-center justify-between gap-4">
               <div>
-                <Label className="font-semibold text-sm">Reduce Motion & Animations</Label>
+                <Label className="font-semibold text-sm">Reduce Motion &amp; Animations</Label>
                 <p className="text-xs text-muted-foreground">Minimize UI transition animations for accessibility and battery savings.</p>
               </div>
-              <Switch checked={app.reduceMotion} onCheckedChange={(v) => setAppearance({ reduceMotion: v })} />
+              <Switch
+                checked={app.reduceMotion}
+                onCheckedChange={(v) => {
+                  setAppearance({
+                    reduceMotion: v,
+                    ...(v && app.giftAnimationsMode === 'full'
+                      ? { giftAnimationsMode: 'reduced' as GiftAnimationsMode }
+                      : {}),
+                  });
+                  if (v) writeStoredGiftPreferences({ animationsMode: 'reduced' });
+                }}
+              />
+            </div>
+
+            <div className="p-3.5 space-y-2.5">
+              <div>
+                <Label className="font-semibold text-sm">Gift Animations</Label>
+                <p className="text-xs text-muted-foreground">
+                  Choose full cinema effects, accessible reduced-motion banners, or disable fullscreen gift animations completely.
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'full', label: 'Full Cinema' },
+                    { id: 'reduced', label: 'Reduced Motion' },
+                    { id: 'disabled', label: 'Disabled' },
+                  ] as Array<{ id: GiftAnimationsMode; label: string }>
+                ).map((opt) => {
+                  const active = (app.giftAnimationsMode || 'full') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setAppearance({ giftAnimationsMode: opt.id });
+                        writeStoredGiftPreferences({ animationsMode: opt.id });
+                      }}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-all ${
+                        active
+                          ? 'border-emerald-500 bg-emerald-500/15 text-foreground'
+                          : 'border-border/60 bg-background/60 text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3.5 space-y-2.5">
+              <div>
+                <Label className="font-semibold text-sm">Gift Animation Quality</Label>
+                <p className="text-xs text-muted-foreground">
+                  Auto adapts to your internet speed and device memory for smooth desktop and mobile playback.
+                </p>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'high', label: 'High' },
+                    { id: 'balanced', label: 'Balanced' },
+                    { id: 'lite', label: 'Lite' },
+                  ] as Array<{ id: GiftQualityPreference; label: string }>
+                ).map((opt) => {
+                  const active = (app.giftQualityPreference || 'auto') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setAppearance({ giftQualityPreference: opt.id });
+                        writeStoredGiftPreferences({ qualityPreference: opt.id });
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-all ${
+                        active
+                          ? 'border-sky-500 bg-sky-500/15 text-foreground'
+                          : 'border-border/60 bg-background/60 text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </CardContent>

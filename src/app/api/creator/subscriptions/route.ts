@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import {
   checkRateLimit,
@@ -163,6 +165,10 @@ export async function POST(req: NextRequest) {
     const action = String(body.action || '');
 
     if (action === 'configure_tier') {
+      const creatorAgeGate = await assertAdultUserForAction(uid, 'creator monetization');
+      if (!creatorAgeGate.allowed) {
+        return NextResponse.json({ error: creatorAgeGate.error }, { status: 403 });
+      }
       const enabled = body.enabled !== false;
       const monthlyCoins = Math.floor(Number(body.monthlyCoins || 0));
       if (monthlyCoins < CREATOR_SUB_MIN_COINS || monthlyCoins > CREATOR_SUB_MAX_COINS) {
@@ -217,6 +223,28 @@ export async function POST(req: NextRequest) {
       }
       if (creatorUid === uid) {
         return NextResponse.json({ error: 'You cannot subscribe to your own VIP Club.' }, { status: 400 });
+      }
+
+      const [fanAgeGate, creatorAgeGate, preTierSnap] = await Promise.all([
+        assertAdultUserForAction(uid, 'paid creator subscriptions'),
+        assertAdultUserForAction(creatorUid, 'creator monetization'),
+        adminDb.collection('creator_vip_tiers').doc(creatorUid).get(),
+      ]);
+      if (!fanAgeGate.allowed) {
+        return NextResponse.json({ error: fanAgeGate.error }, { status: 403 });
+      }
+      if (!creatorAgeGate.allowed) {
+        return NextResponse.json({ error: 'This creator account is not eligible for monetization.' }, { status: 403 });
+      }
+      if (preTierSnap.exists && preTierSnap.data()?.enabled === true) {
+        const spendGuard = await assertSpendingSafeguardsForCoins(
+          adminDb,
+          uid,
+          Number(preTierSnap.data()?.monthlyCoins || 0)
+        );
+        if (!spendGuard.allowed) {
+          return NextResponse.json({ error: spendGuard.error, code: spendGuard.code }, { status: 403 });
+        }
       }
 
       const tierRef = adminDb.collection('creator_vip_tiers').doc(creatorUid);
@@ -396,6 +424,10 @@ export async function POST(req: NextRequest) {
           createdAt: FieldValue.serverTimestamp(),
         });
       });
+
+      if (splitSummary.totalCoins > 0) {
+        void recordDailyCoinSpend(adminDb, uid, splitSummary.totalCoins);
+      }
 
       return NextResponse.json({
         success: true,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
+import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
@@ -81,6 +82,19 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // Cross-check paid amount against expected currency rate floor (prevents amount tampering)
+    const cleanCurrency = String(currency || 'NGN').toUpperCase();
+    const unitRate = CURRENCY_RATE_PER_COIN[cleanCurrency] || CURRENCY_RATE_PER_COIN.NGN;
+    const expectedMinAmount = Number((numCoins * unitRate * 0.55).toFixed(2));
+    if (amountPaid + 0.01 < expectedMinAmount) {
+      console.error(
+        `[Flutterwave Callback Amount Mismatch] Paid ${cleanCurrency} ${amountPaid}, min expected ${expectedMinAmount} for ${numCoins} coins`
+      );
+      return NextResponse.redirect(
+        `${origin}/settings/wallet?payment=failed&reason=amount_mismatch`
+      );
+    }
+
     const settled = await settleCoinPurchaseWithFirstTimeBonus(adminDb, {
       gateway: 'flutterwave',
       providerTransactionId: String(txData.id || transactionId || referenceId),
@@ -88,7 +102,7 @@ export async function GET(req: NextRequest) {
       userId,
       baseCoins: numCoins,
       amountPaid,
-      currency,
+      currency: cleanCurrency,
       purpose: meta.purpose || 'coin_purchase',
       source: 'flutterwave_callback',
     });

@@ -3,7 +3,13 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import {
+  buildIdempotencyKey,
+  commitDoubleEntryJournalInTx,
+  DoubleEntryLeg,
+} from '@/lib/ledger';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -20,16 +26,17 @@ const SendStreamGiftSchema = z.object({
   giftEmoji: z.string().min(1).max(12),
   price: z.number().int().positive(),
   comboCount: z.number().int().min(1).max(999).default(1),
+  idempotencyKey: z.string().trim().optional(),
 });
 
 /**
  * POST /api/streams/send-gift
- * Executes an atomic Firestore Transaction (`adminDb.runTransaction`) that:
- *  1. Validates sender Wallet balance (`coins >= price`)
- *  2. Deducts `price` from sender's Wallet (`users/{senderUid}.coins`)
- *  3. Credits `price` to stream host's Wallet earnings (`users/{hostUid}.diamonds`)
- *  4. Logs the gift event in `streams/{streamId}/gifts`
- *  5. Advances `streams/{streamId}.streamGoal.currentAmount` when goal type === 'COINS'
+ * Executes an idempotent, ACID Double-Entry Ledger Firestore Transaction that:
+ *  1. Validates 18+ age compliance and user spending safeguards
+ *  2. Verifies sender Coin balance (`coins >= price`) inside the transaction
+ *  3. Deducts exact `price` from sender and credits exact `price` Diamonds to host
+ *  4. Commits balanced double-entry ledger legs + unified `gifts` record (`revenueSource: 'live_gift'`)
+ *  5. Logs `streams/{streamId}/gifts`, advances `streamGoal`, and updates `live_streams/{streamId}/contributors`
  */
 export async function POST(req: NextRequest) {
   const appCheck = await verifyAppCheckRequest(req, 'streams/send-gift');
@@ -63,7 +70,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { streamId, hostUid, giftId, giftEmoji, comboCount } = parsed.data;
+    const { streamId, hostUid, giftId, giftEmoji, comboCount, idempotencyKey: clientKey } = parsed.data;
     const price = parseStrictPositiveInt(parsed.data.price, 10_000_000);
     if (price === null) {
       return NextResponse.json(
@@ -74,43 +81,78 @@ export async function POST(req: NextRequest) {
     const giftName = sanitizePlainText(parsed.data.giftName, 60) || 'Gift';
     const cleanHostUid = hostUid.replace(/^live_/, '');
 
-    if (senderUid === cleanHostUid) {
+    if (senderUid === cleanHostUid || streamId === `live_${senderUid}`) {
       return NextResponse.json(
-        { error: 'Hosts cannot send paid gifts to themselves.' },
+        { error: 'Live stream hosts cannot send gifts or tip themselves.' },
         { status: 400 }
       );
     }
 
-    // Enforce 18+ age gate on both sender and gift recipient
-    const [senderAgeGate, hostAgeGate] = await Promise.all([
+    // Enforce 18+ age gate on both sender and recipient + user spending safeguards
+    const [senderAgeGate, hostAgeGate, spendGuard] = await Promise.all([
       assertAdultUserForAction(senderUid, 'sending virtual gifts'),
       assertAdultUserForAction(cleanHostUid, 'receiving virtual gifts'),
+      assertSpendingSafeguardsForCoins(adminDb, senderUid, price),
     ]);
     if (!senderAgeGate.allowed) {
       return NextResponse.json({ error: senderAgeGate.error }, { status: 403 });
     }
     if (!hostAgeGate.allowed) {
-      return NextResponse.json({ error: 'This creator account is not eligible to receive paid gifts.' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'This creator account is not eligible to receive paid gifts.' },
+        { status: 403 }
+      );
+    }
+    if (!spendGuard.allowed) {
+      return NextResponse.json({ error: spendGuard.error, code: spendGuard.code }, { status: 403 });
     }
 
+    const dedupBucket = Math.floor(Date.now() / 2000);
+    const effectiveIdempotencyKey = clientKey
+      ? buildIdempotencyKey('stream_gift', senderUid, clientKey)
+      : buildIdempotencyKey('stream_gift_window', senderUid, cleanHostUid, streamId, giftId, price, comboCount, dedupBucket);
+
+    const idempotencyRef = adminDb.collection('ledger_idempotency').doc(effectiveIdempotencyKey);
     const senderRef = adminDb.collection('users').doc(senderUid);
     const hostRef = adminDb.collection('users').doc(cleanHostUid);
     const streamRef = adminDb.collection('streams').doc(streamId);
     const liveStreamRef = adminDb.collection('live_streams').doc(streamId);
     const giftEventRef = streamRef.collection('gifts').doc();
+    const unifiedGiftRef = adminDb.collection('gifts').doc(giftEventRef.id);
 
     const txResult = await adminDb.runTransaction(async (tx) => {
-      const [senderSnap, hostSnap, streamSnap] = await Promise.all([
+      const [idemSnap, senderSnap, hostSnap, streamSnap] = await Promise.all([
+        tx.get(idempotencyRef),
         tx.get(senderRef),
         tx.get(hostRef),
         tx.get(streamRef),
       ]);
+
+      if (idemSnap.exists) {
+        return {
+          alreadyProcessed: true,
+          giftEventId: idemSnap.data()?.reference || giftEventRef.id,
+          remainingCoins: Number(senderSnap.data()?.coins || 0),
+          senderHandle: String(senderSnap.data()?.handle || 'supporter'),
+          senderName: String(senderSnap.data()?.name || 'Supporter'),
+        };
+      }
+
+      const streamDocData = streamSnap.exists ? streamSnap.data() || {} : {};
+      const actualStreamHostUid = String(streamDocData.hostUid || streamDocData.hostId || '').replace(/^live_/, '');
+      if (actualStreamHostUid && actualStreamHostUid === senderUid) {
+        throw {
+          code: 'HOST_SELF_GIFT_FORBIDDEN',
+          message: 'Live stream hosts cannot send gifts or tip themselves.',
+        };
+      }
 
       if (!senderSnap.exists) {
         throw { code: 'USER_NOT_FOUND', message: 'Sender wallet profile not found.' };
       }
 
       const senderData = senderSnap.data() || {};
+      const hostData = hostSnap.exists ? hostSnap.data() || {} : {};
       const currentCoins = Number(senderData.coins || 0);
 
       if (currentCoins < price) {
@@ -127,23 +169,85 @@ export async function POST(req: NextRequest) {
       const senderAvatar = senderData.avatarUrl || '';
       const remainingCoins = currentCoins - price;
 
-      // 1. Deduct from sender Wallet
-      tx.update(senderRef, {
-        coins: remainingCoins,
-        lifetimeTipsGiven: FieldValue.increment(price),
+      const hostDiamondsBefore = Number(hostData.diamonds || 0);
+      const hostDiamondsAfter = hostDiamondsBefore + price;
+
+      const legs: DoubleEntryLeg[] = [
+        {
+          accountId: senderUid,
+          accountKind: 'USER',
+          asset: 'COINS',
+          direction: 'DEBIT',
+          amount: price,
+          balanceBefore: currentCoins,
+          balanceAfter: remainingCoins,
+        },
+        {
+          accountId: 'LONKIND_TREASURY_COINS',
+          accountKind: 'SYSTEM_TREASURY',
+          asset: 'COINS',
+          direction: 'CREDIT',
+          amount: price,
+          balanceBefore: 0,
+          balanceAfter: price,
+        },
+        {
+          accountId: 'LONKIND_TREASURY_DIAMONDS',
+          accountKind: 'SYSTEM_TREASURY',
+          asset: 'DIAMONDS',
+          direction: 'DEBIT',
+          amount: price,
+          balanceBefore: price,
+          balanceAfter: 0,
+        },
+        {
+          accountId: cleanHostUid,
+          accountKind: 'USER',
+          asset: 'DIAMONDS',
+          direction: 'CREDIT',
+          amount: price,
+          balanceBefore: hostDiamondsBefore,
+          balanceAfter: hostDiamondsAfter,
+        },
+      ];
+
+      const { journalId } = commitDoubleEntryJournalInTx(adminDb, tx, {
+        journalType: 'GIFT_TRANSFER',
+        idempotencyKey: effectiveIdempotencyKey,
+        reference: giftEventRef.id,
+        actorUid: senderUid,
+        description: `Live stream gift ${giftName} (${price} L) in ${streamId} to ${cleanHostUid}`,
+        legs,
+        metadata: {
+          streamId,
+          hostUid: cleanHostUid,
+          giftId,
+          giftName,
+          comboCount,
+          revenueSource: 'live_gift',
+        },
       });
 
-      // 2. Credit stream host's Wallet earnings
+      // 1. Deduct exact balance from sender Wallet
+      tx.update(senderRef, {
+        coins: remainingCoins,
+        lifetimeTipsGiven: Number(senderData.lifetimeTipsGiven || 0) + price,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      // 2. Credit exact balance to stream host's Wallet earnings
       if (hostSnap.exists) {
         tx.update(hostRef, {
-          diamonds: FieldValue.increment(price),
-          lifetimeTipsReceived: FieldValue.increment(price),
+          diamonds: hostDiamondsAfter,
+          lifetimeTipsReceived: Number(hostData.lifetimeTipsReceived || 0) + price,
+          updatedAt: FieldValue.serverTimestamp(),
         });
       }
 
-      // 3. Log gift event in `streams/{streamId}/gifts`
+      // 3. Log gift event in `streams/{streamId}/gifts` (for live stream overlay)
       tx.set(giftEventRef, {
         id: giftEventRef.id,
+        journalId,
         streamId,
         senderUid,
         senderName,
@@ -160,7 +264,26 @@ export async function POST(req: NextRequest) {
         createdAtMs: Date.now(),
       });
 
-      // 4. Advance `streams/{streamId}.streamGoal.currentAmount` if goal type is COINS
+      // 4. Write canonical earnings record to `gifts` so live stream gifts appear in Creator Dashboard & Statements
+      tx.set(unifiedGiftRef, {
+        id: giftEventRef.id,
+        journalId,
+        fromUserId: senderUid,
+        fromUserName: senderName,
+        toUserId: cleanHostUid,
+        toUserName: hostData.name || 'Creator',
+        coins: price,
+        diamonds: price,
+        revenueSource: 'live_gift',
+        streamId,
+        giftId,
+        giftName,
+        giftEmoji,
+        comboCount,
+        time: FieldValue.serverTimestamp(),
+      });
+
+      // 5. Advance `streams/{streamId}.streamGoal.currentAmount` if goal type is COINS
       const streamData = streamSnap.exists ? streamSnap.data() || {} : {};
       const currentGoal = streamData.streamGoal;
       if (currentGoal && currentGoal.type === 'COINS') {
@@ -180,7 +303,7 @@ export async function POST(req: NextRequest) {
         tx.set(streamRef, { updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
 
-      // 5. Mirror live contributor leaderboard on `live_streams/{streamId}`
+      // 6. Mirror live contributor leaderboard on `live_streams/{streamId}`
       tx.set(
         liveStreamRef.collection('contributors').doc(senderUid),
         {
@@ -194,18 +317,27 @@ export async function POST(req: NextRequest) {
       );
 
       return {
+        alreadyProcessed: false,
         giftEventId: giftEventRef.id,
+        journalId,
         remainingCoins,
         senderHandle,
         senderName,
       };
     });
 
+    if (!txResult.alreadyProcessed) {
+      void recordDailyCoinSpend(adminDb, senderUid, price);
+    }
+
     return NextResponse.json({
       success: true,
       ...txResult,
     });
   } catch (err: any) {
+    if (err?.code === 'HOST_SELF_GIFT_FORBIDDEN') {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
     if (err?.code === 'INSUFFICIENT_FUNDS') {
       return NextResponse.json(
         {

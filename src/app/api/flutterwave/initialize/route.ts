@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { adminDb } from '@/lib/firebase-admin';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { assertEmailVerifiedForAction } from '@/lib/email-verification-gate';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -25,19 +26,9 @@ function resolveCanonicalOrigin(req: NextRequest): string {
   return APP_URL.replace(/\/$/, '');
 }
 
-const CURRENCY_RATE_PER_COIN: Record<string, number> = {
-  NGN: 10,
-  USD: 0.01,
-  GHS: 0.15,
-  KES: 1.5,
-  GBP: 0.008,
-  EUR: 0.009,
-  ZAR: 0.18,
-};
-
 /**
  * POST /api/flutterwave/initialize
- * Initializes a Flutterwave v3 Standard Checkout session for purchasing Lonkind Coins.
+ * Initializes an authenticated Flutterwave v3 Standard Checkout session for purchasing Lonkind Coins.
  */
 export async function POST(req: NextRequest) {
   const appCheck = await verifyAppCheckRequest(req, 'flutterwave/initialize');
@@ -50,10 +41,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Strictly authenticate caller via Firebase ID token (never trust body.userId)
+    const authHeader = req.headers.get('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ error: 'Authentication required to start checkout.' }, { status: 401 });
+    }
+    let decodedToken: any;
+    try {
+      decodedToken = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+    } catch {
+      return NextResponse.json({ error: 'Session expired. Please sign in again.' }, { status: 401 });
+    }
+    const userId = decodedToken.uid;
+
     const body = await req.json();
     const {
       email,
-      userId,
       amount,
       coins,
       coinsToCredit: rawCoinsToCredit,
@@ -62,11 +65,11 @@ export async function POST(req: NextRequest) {
 
     const coinsToCredit = parseStrictPositiveInt(Number(rawCoinsToCredit || coins), 10_000_000);
     const numericAmount = Number(amount || 0);
-    const customerEmail = String(email || '').trim() || 'member@lonkind.com';
+    const customerEmail = String(decodedToken.email || email || '').trim() || 'member@lonkind.com';
 
-    if (!userId || !Number.isFinite(numericAmount) || numericAmount <= 0 || coinsToCredit === null) {
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || coinsToCredit === null) {
       return NextResponse.json(
-        { error: 'Invalid checkout fields: userId, positive amount, and positive integer coins are required.' },
+        { error: 'Invalid checkout fields: positive amount and positive integer coins are required.' },
         { status: 400 }
       );
     }

@@ -635,6 +635,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Strictly server-only raw bank & routing vault (never readable or writable from clients)
+    match /payout_bank_vault/{payoutId} {
+      allow read, write: if false;
+    }
+
     match /webhookLogs/{logId} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
@@ -659,8 +664,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Gift & earnings receipts: restrict to sender, recipient, or Super-Admin (protects private balance snapshots)
     match /gifts/{giftId} {
-      allow read: if true;
+      allow read: if isAdmin() || (isSignedIn() && (
+        resource.data.fromUserId == request.auth.uid ||
+        resource.data.toUserId == request.auth.uid
+      ));
       allow create, update, delete: if false;
     }
 
@@ -852,18 +861,8 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Zero client-side writes on dedicated wallet, coin transaction, and payout collections
-    match /wallets/{walletId} {
-      allow read: if isSuperAdmin() || (isSignedIn() && (walletId == request.auth.uid || resource.data.userId == request.auth.uid));
-      allow create, update, delete: if false;
-    }
-
+    // Zero client-side writes on dedicated coin transaction collection
     match /coin_transactions/{txId} {
-      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create, update, delete: if false;
-    }
-
-    match /payout_requests/{reqId} {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create, update, delete: if false;
     }

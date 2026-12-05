@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { adminDb } from '@/lib/firebase-admin';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { assertEmailVerifiedForAction } from '@/lib/email-verification-gate';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
 import {
   checkRateLimit,
   parseStrictPositiveInt,
@@ -12,6 +14,7 @@ import {
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
+const PAYSTACK_ALLOWED_PAYIN_CURRENCIES = new Set(['NGN', 'USD', 'GHS', 'KES', 'ZAR']);
 
 function resolveCanonicalOrigin(req: NextRequest): string {
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || '';
@@ -22,23 +25,11 @@ function resolveCanonicalOrigin(req: NextRequest): string {
 }
 
 /**
- * Supported Global Currency Rates (Price per coin in local currency)
- * 1 Coin = ~₦20 NGN | ~$0.02 USD | ~0.30 GHS | ~3.00 KES | ~£0.016 GBP | ~€0.018 EUR
- */
-const CURRENCY_RATE_PER_COIN: Record<string, number> = {
-  'NGN': 10,
-  'USD': 0.01,
-  'GHS': 0.15,
-  'KES': 1.50,
-  'GBP': 0.008,
-  'EUR': 0.009,
-  'ZAR': 0.18,
-};
-
-/**
- * POST: Secure Global Initialization Checkout Engine for Paystack
+ * POST: Authenticated Global Initialization Checkout Engine for Paystack
  */
 export async function POST(req: NextRequest) {
+  const appCheck = await verifyAppCheckRequest(req, 'paystack/initialize');
+  if (!appCheck.ok) return appCheck.response;
   try {
     if (!PAYSTACK_SECRET_KEY || PAYSTACK_SECRET_KEY.includes('xxxxxxx')) {
       return NextResponse.json(
@@ -47,14 +38,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Strictly authenticate caller via Firebase ID token (never trust body.userId)
+    const authHeader = req.headers.get('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ error: 'Authentication required to start checkout.' }, { status: 401 });
+    }
+    let decodedToken: any;
+    try {
+      decodedToken = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+    } catch {
+      return NextResponse.json({ error: 'Session expired. Please sign in again.' }, { status: 401 });
+    }
+    const userId = decodedToken.uid;
+
     const body = await req.json();
-    const { email, userId, amount, amountNaira, coins, coinsToCredit: rawCoins, currency = 'NGN' } = body;
+    const { email, amount, amountNaira, coins, coinsToCredit: rawCoins, currency = 'NGN' } = body;
     const finalAmount = Number(amount || amountNaira || 0);
     const coinsToCredit = parseStrictPositiveInt(Number(rawCoins || coins), 10_000_000);
+    const customerEmail = String(decodedToken.email || email || '').trim();
 
     // Validate incoming parameters
-    if (!email || !userId || !Number.isFinite(finalAmount) || finalAmount <= 0 || coinsToCredit === null) {
-      return NextResponse.json({ error: 'Invalid checkout fields: email, userId, positive amount, and positive integer coins required.' }, { status: 400 });
+    if (!customerEmail || !Number.isFinite(finalAmount) || finalAmount <= 0 || coinsToCredit === null) {
+      return NextResponse.json({ error: 'Invalid checkout fields: email, positive amount, and positive integer coins required.' }, { status: 400 });
+    }
+
+    const cleanCurrency = String(currency || 'NGN').toUpperCase();
+    if (!PAYSTACK_ALLOWED_PAYIN_CURRENCIES.has(cleanCurrency)) {
+      return NextResponse.json(
+        { error: `${cleanCurrency} payments are processed via Flutterwave. Please switch to Flutterwave checkout.` },
+        { status: 400 }
+      );
     }
 
     const rl = checkRateLimit({
@@ -78,7 +91,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: ageGate.error }, { status: 403 });
     }
 
-    const cleanCurrency = currency.toUpperCase();
     const rate = CURRENCY_RATE_PER_COIN[cleanCurrency] || CURRENCY_RATE_PER_COIN['NGN'];
     
     // Allow bundle discount (up to 28%) + 20% first-time buyer bonus (floor = 0.55)
@@ -94,7 +106,7 @@ export async function POST(req: NextRequest) {
      * 2. Construct the Paystack Transaction Invoice
      */
     const paystackPayload = {
-      email,
+      email: customerEmail,
       amount: Math.round(finalAmount * 100), // Convert authenticated currency to sub-units (kobo/cents)
       currency: cleanCurrency,
       metadata: {

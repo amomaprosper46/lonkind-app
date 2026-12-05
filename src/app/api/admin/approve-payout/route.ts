@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb as db } from '@/lib/firebase-admin';
 import { verifySuperAdminRequest } from '@/lib/admin-auth';
 import {
@@ -19,41 +19,53 @@ import {
   DoubleEntryLeg,
 } from '@/lib/ledger';
 
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
-const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY!;
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
+const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
+const REVIEWABLE_STATUSES = ['pending_review', 'flagged_velocity'];
 
-/**
- * Authenticates the requesting user via Firebase ID token and strictly
- * requires `role === 'super_admin'`.
- */
 async function authenticateAdmin(req: NextRequest): Promise<string | null> {
   const result = await verifySuperAdminRequest(req);
   return result.authorized ? result.uid : null;
 }
 
 /**
- * Execute a Paystack transfer for a payout request.
- * Uses the stored rawAccountNumber internally.
+ * Resolves raw bank details from server-only `payout_bank_vault` (or legacy payout field).
  */
-async function executePaystackTransfer(payoutData: any, reference: string): Promise<{ success: boolean; transferCode?: string; error?: string }> {
+async function resolveRawBankDetails(payoutId: string, payoutData: any) {
+  const vaultSnap = await db.collection('payout_bank_vault').doc(payoutId).get();
+  const vaultData = vaultSnap.exists ? vaultSnap.data() || {} : {};
+  return {
+    accountNumber: String(vaultData.rawAccountNumber || payoutData.rawAccountNumber || payoutData.accountNumber || ''),
+    accountName: String(vaultData.accountName || payoutData.accountName || ''),
+    bankCode: String(vaultData.bankCode || payoutData.bankCode || ''),
+    currency: String(vaultData.currency || payoutData.currency || 'NGN').toUpperCase(),
+    routingCode: vaultData.routingCode ? String(vaultData.routingCode) : null,
+  };
+}
+
+async function executePaystackTransfer(
+  payoutData: any,
+  bankDetails: Awaited<ReturnType<typeof resolveRawBankDetails>>,
+  reference: string
+): Promise<{ success: boolean; transferCode?: string; error?: string }> {
   try {
-    // 1. Create recipient
+    if (bankDetails.currency !== 'NGN') {
+      return { success: false, error: 'Paystack automated transfers only support NGN NUBAN accounts.' };
+    }
     const recipientRes = await fetch('https://api.paystack.co/transferrecipient', {
       method: 'POST',
       headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        type: payoutData.currency === 'NGN' ? 'nuban' : 'basa',
-        name: payoutData.accountName,
-        account_number: payoutData.rawAccountNumber || payoutData.accountNumber,
-        bank_code: payoutData.bankCode,
-        currency: payoutData.currency || 'NGN',
+        type: 'nuban',
+        name: bankDetails.accountName,
+        account_number: bankDetails.accountNumber,
+        bank_code: bankDetails.bankCode,
+        currency: 'NGN',
       }),
     });
     const recipientData = await recipientRes.json();
     if (!recipientData.status) throw new Error(recipientData.message || 'Failed to create transfer recipient');
-    const recipientCode = recipientData.data.recipient_code;
 
-    // 2. Initiate transfer
     const transferRes = await fetch('https://api.paystack.co/transfer', {
       method: 'POST',
       headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json' },
@@ -61,7 +73,7 @@ async function executePaystackTransfer(payoutData: any, reference: string): Prom
         source: 'balance',
         amount: Math.round(payoutData.amount * 100),
         reference: `${reference}_exec`,
-        recipient: recipientCode,
+        recipient: recipientData.data.recipient_code,
         reason: 'Lonkind Creator Payout',
       }),
     });
@@ -73,22 +85,29 @@ async function executePaystackTransfer(payoutData: any, reference: string): Prom
   }
 }
 
-/**
- * Execute a Flutterwave transfer for a payout request.
- */
-async function executeFlutterwaveTransfer(payoutData: any, reference: string): Promise<{ success: boolean; transferId?: number; error?: string }> {
+async function executeFlutterwaveTransfer(
+  payoutData: any,
+  bankDetails: Awaited<ReturnType<typeof resolveRawBankDetails>>,
+  reference: string
+): Promise<{ success: boolean; transferId?: number; error?: string }> {
   try {
+    if (bankDetails.currency !== 'NGN') {
+      return {
+        success: false,
+        error: `Automated Flutterwave dispatch is currently verified for NGN only. For ${bankDetails.currency}, settle manually and use action="mark_settled".`,
+      };
+    }
     const transferRes = await fetch('https://api.flutterwave.com/v3/transfers', {
       method: 'POST',
       headers: { Authorization: `Bearer ${FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        account_bank: payoutData.bankCode,
-        account_number: payoutData.rawAccountNumber || payoutData.accountNumber,
+        account_bank: bankDetails.bankCode,
+        account_number: bankDetails.accountNumber,
         amount: payoutData.amount,
         narration: 'Lonkind Creator Payout',
-        currency: payoutData.currency || 'NGN',
+        currency: bankDetails.currency,
         reference: `${reference}_exec`,
-        beneficiary_name: payoutData.accountName,
+        beneficiary_name: bankDetails.accountName,
       }),
     });
     const transferData = await transferRes.json();
@@ -102,8 +121,8 @@ async function executeFlutterwaveTransfer(payoutData: any, reference: string): P
 }
 
 /**
- * POST: Securely Processes Admin Payout Decisions (Approve / Reject)
- * Also processes any pending_review payouts older than 26 hours automatically.
+ * POST: Securely Processes Admin Payout Decisions (`approve` | `reject` | `mark_settled`)
+ * Requires Super-Admin auth + active 2FA step-up session.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -135,7 +154,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { payoutId, action, rejectReason } = body;
+    const { payoutId, action, rejectReason, externalReference } = body;
 
     await writeSecurityAuditLog({
       action: 'admin_payout_decision',
@@ -145,38 +164,47 @@ export async function POST(req: NextRequest) {
       details: { payoutId, decision: action },
     });
 
-    if (!payoutId || !action || !['approve', 'reject'].includes(action)) {
+    if (!payoutId || !action || !['approve', 'reject', 'mark_settled'].includes(action)) {
       return NextResponse.json({ error: 'Invalid request parameters.' }, { status: 400 });
     }
 
     const payoutRef = db.collection('payoutRequests').doc(payoutId);
+    const mirrorRef = db.collection('payout_requests').doc(payoutId);
     const payoutDoc = await payoutRef.get();
     if (!payoutDoc.exists) {
       return NextResponse.json({ error: 'Payout request not found.' }, { status: 404 });
     }
 
     const payoutData = payoutDoc.data()!;
-    if (payoutData.status !== 'pending_review') {
-      return NextResponse.json({ error: `Cannot process. Current status: ${payoutData.status}` }, { status: 400 });
+    const allowedForAction =
+      action === 'mark_settled'
+        ? [...REVIEWABLE_STATUSES, 'processing']
+        : REVIEWABLE_STATUSES;
+    if (!allowedForAction.includes(payoutData.status)) {
+      return NextResponse.json(
+        { error: `Cannot process. Current status: ${payoutData.status}` },
+        { status: 400 }
+      );
     }
 
     const userRef = db.collection('users').doc(payoutData.userId);
 
+    // ── REJECT: Refund Diamonds atomically via Double-Entry Ledger ───────────
     if (action === 'reject') {
-      // Refund the diamonds back via ACID Double-Entry Ledger
       const idempotencyKey = buildIdempotencyKey('payout_refund_admin', payoutId);
       const idempotencyRef = db.collection('ledger_idempotency').doc(idempotencyKey);
 
       await db.runTransaction(async (tx) => {
-        const [idemSnap, freshPayoutSnap, freshUserSnap] = await Promise.all([
+        const [idemSnap, freshPayoutSnap, mirrorSnap, freshUserSnap] = await Promise.all([
           tx.get(idempotencyRef),
           tx.get(payoutRef),
+          tx.get(mirrorRef),
           tx.get(userRef),
         ]);
 
         if (idemSnap.exists) return;
         const freshPayout = freshPayoutSnap.data();
-        if (!freshPayout || freshPayout.status !== 'pending_review') {
+        if (!freshPayout || !REVIEWABLE_STATUSES.includes(freshPayout.status)) {
           throw new Error(`Cannot reject. Current status: ${freshPayout?.status}`);
         }
 
@@ -215,132 +243,176 @@ export async function POST(req: NextRequest) {
             legs,
             metadata: {
               rejectReason:
-                rejectReason || 'Your payout request did not meet our requirements.',
+                rejectReason || 'Your payout request could not be completed with the provided details.',
               reviewedBy: verifiedAdminUid,
             },
           });
         }
 
+        const rejectPatch = {
+          status: 'rejected',
+          rejectReason:
+            rejectReason || 'Your payout request could not be completed with the provided details.',
+          reviewedAt: FieldValue.serverTimestamp(),
+          reviewedBy: verifiedAdminUid,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
         tx.update(userRef, {
           diamonds: diamondsAfter,
           updatedAt: FieldValue.serverTimestamp(),
         });
-        tx.update(payoutRef, {
-          status: 'rejected',
-          rejectReason: rejectReason || 'Your payout request did not meet our requirements.',
-          reviewedAt: FieldValue.serverTimestamp(),
-          reviewedBy: verifiedAdminUid,
-        });
+        tx.update(payoutRef, rejectPatch);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorRef, rejectPatch);
+        }
         const notifRef = userRef.collection('notifications').doc();
         tx.set(notifRef, {
           type: 'payout_rejected',
           amount: payoutData.amount,
           currency: payoutData.currency || 'NGN',
-          reason: rejectReason || 'Your payout request did not meet our requirements.',
+          reason:
+            rejectReason || 'Your payout request could not be completed with the provided details.',
           timestamp: FieldValue.serverTimestamp(),
           read: false,
         });
       });
+
       return NextResponse.json({
         success: true,
         message: `Payout rejected. ${payoutData.diamondAmount} diamonds returned to creator.`,
       });
     }
 
-    // APPROVE: Atomically lock status to 'processing' first so concurrent clicks cannot double-execute
-    await db.runTransaction(async (tx) => {
-      const freshSnap = await tx.get(payoutRef);
-      if (!freshSnap.exists || freshSnap.data()?.status !== 'pending_review') {
-        throw new Error(`Cannot process. Current status: ${freshSnap.data()?.status}`);
-      }
-      tx.update(payoutRef, { status: 'processing' });
-    });
+    // ── MARK SETTLED (for verified manual international transfers or settled disbursements) ──
+    if (action === 'mark_settled') {
+      const settleIdempotencyKey = buildIdempotencyKey('payout_settled_admin', payoutId);
+      const settleIdempotencyRef = db.collection('ledger_idempotency').doc(settleIdempotencyKey);
+      const method = payoutData.payoutMethod || 'flutterwave';
 
-    const method = payoutData.payoutMethod || 'paystack';
-    let result: { success: boolean; error?: string };
+      await db.runTransaction(async (tx) => {
+        const [idemSnap, freshPayoutSnap, mirrorSnap] = await Promise.all([
+          tx.get(settleIdempotencyRef),
+          tx.get(payoutRef),
+          tx.get(mirrorRef),
+        ]);
+        if (!freshPayoutSnap.exists || freshPayoutSnap.data()?.status === 'completed') return;
 
-    if (method === 'flutterwave') {
-      result = await executeFlutterwaveTransfer(payoutData, payoutId);
-    } else {
-      result = await executePaystackTransfer(payoutData, payoutId);
+        if (!idemSnap.exists) {
+          const diamondAmount = Number(payoutData.diamondAmount || 0);
+          if (diamondAmount > 0) {
+            const legs: DoubleEntryLeg[] = [
+              {
+                accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
+                accountKind: 'SYSTEM_ESCROW',
+                asset: 'DIAMONDS',
+                direction: 'DEBIT',
+                amount: diamondAmount,
+                balanceBefore: diamondAmount,
+                balanceAfter: 0,
+              },
+              {
+                accountId:
+                  method === 'flutterwave'
+                    ? 'EXTERNAL_GATEWAY_FLUTTERWAVE'
+                    : 'EXTERNAL_GATEWAY_PAYSTACK',
+                accountKind: 'EXTERNAL_GATEWAY',
+                asset: 'DIAMONDS',
+                direction: 'CREDIT',
+                amount: diamondAmount,
+                balanceBefore: 0,
+                balanceAfter: diamondAmount,
+              },
+            ];
+
+            commitDoubleEntryJournalInTx(db, tx, {
+              journalType: 'PAYOUT_SETTLED',
+              idempotencyKey: settleIdempotencyKey,
+              reference: payoutId,
+              actorUid: verifiedAdminUid,
+              description: `Admin confirmed settlement for payout ${payoutId}`,
+              legs,
+              metadata: {
+                payoutMethod: method,
+                externalReference: externalReference || null,
+              },
+            });
+          }
+        }
+
+        const settledPatch = {
+          status: 'completed',
+          reviewedAt: FieldValue.serverTimestamp(),
+          reviewedBy: verifiedAdminUid,
+          updatedAt: FieldValue.serverTimestamp(),
+          ...(externalReference ? { externalSettlementRef: String(externalReference) } : {}),
+        };
+        tx.update(payoutRef, settledPatch);
+        if (mirrorSnap.exists) {
+          tx.update(mirrorRef, settledPatch);
+        }
+        const notifRef = userRef.collection('notifications').doc();
+        tx.set(notifRef, {
+          type: 'payout_approved',
+          amount: payoutData.amount,
+          currency: payoutData.currency || 'NGN',
+          timestamp: FieldValue.serverTimestamp(),
+          read: false,
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Payout of ${payoutData.currency} ${payoutData.amount.toLocaleString()} marked as settled.`,
+      });
     }
 
+    // ── APPROVE: Atomically lock status to 'processing' and dispatch verified NGN transfer ──
+    await db.runTransaction(async (tx) => {
+      const [freshSnap, mirrorSnap] = await Promise.all([tx.get(payoutRef), tx.get(mirrorRef)]);
+      if (!freshSnap.exists || !REVIEWABLE_STATUSES.includes(freshSnap.data()?.status)) {
+        throw new Error(`Cannot process. Current status: ${freshSnap.data()?.status}`);
+      }
+      tx.update(payoutRef, { status: 'processing', updatedAt: FieldValue.serverTimestamp() });
+      if (mirrorSnap.exists) {
+        tx.update(mirrorRef, { status: 'processing', updatedAt: FieldValue.serverTimestamp() });
+      }
+    });
+
+    const bankDetails = await resolveRawBankDetails(payoutId, payoutData);
+    const method = payoutData.payoutMethod || 'flutterwave';
+    const result =
+      method === 'flutterwave'
+        ? await executeFlutterwaveTransfer(payoutData, bankDetails, payoutId)
+        : await executePaystackTransfer(payoutData, bankDetails, payoutId);
+
     if (!result.success) {
-      await payoutRef.update({ status: 'pending_review', lastError: result.error });
+      const revertPatch = {
+        status: 'pending_review',
+        lastError: result.error,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      await Promise.all([
+        payoutRef.update(revertPatch),
+        mirrorRef.update(revertPatch).catch(() => {}),
+      ]);
       return NextResponse.json({ error: `Transfer failed: ${result.error}` }, { status: 400 });
     }
 
-    const settleIdempotencyKey = buildIdempotencyKey('payout_settled_admin', payoutId);
-    const settleIdempotencyRef = db.collection('ledger_idempotency').doc(settleIdempotencyKey);
-
-    await db.runTransaction(async (tx) => {
-      const idemSnap = await tx.get(settleIdempotencyRef);
-      if (!idemSnap.exists) {
-        const diamondAmount = Number(payoutData.diamondAmount || 0);
-        if (diamondAmount > 0) {
-          const legs: DoubleEntryLeg[] = [
-            {
-              accountId: 'LONKIND_PAYOUT_ESCROW_DIAMONDS',
-              accountKind: 'SYSTEM_ESCROW',
-              asset: 'DIAMONDS',
-              direction: 'DEBIT',
-              amount: diamondAmount,
-              balanceBefore: diamondAmount,
-              balanceAfter: 0,
-            },
-            {
-              accountId:
-                method === 'flutterwave'
-                  ? 'EXTERNAL_GATEWAY_FLUTTERWAVE'
-                  : 'EXTERNAL_GATEWAY_PAYSTACK',
-              accountKind: 'EXTERNAL_GATEWAY',
-              asset: 'DIAMONDS',
-              direction: 'CREDIT',
-              amount: diamondAmount,
-              balanceBefore: 0,
-              balanceAfter: diamondAmount,
-            },
-          ];
-
-          commitDoubleEntryJournalInTx(db, tx, {
-            journalType: 'PAYOUT_SETTLED',
-            idempotencyKey: settleIdempotencyKey,
-            reference: payoutId,
-            actorUid: verifiedAdminUid,
-            description: `Admin approved & dispatched payout ${payoutId} via ${method}`,
-            legs,
-            metadata: {
-              payoutMethod: method,
-              gatewayRef:
-                (result as any).transferCode || String((result as any).transferId || ''),
-            },
-          });
-        }
-      }
-
-      tx.update(payoutRef, {
-        status: 'completed',
-        reviewedAt: FieldValue.serverTimestamp(),
-        reviewedBy: verifiedAdminUid,
-        ...((result as any).transferCode && {
-          paystackTransferCode: (result as any).transferCode,
-        }),
-        ...((result as any).transferId && {
-          flutterwaveTransferId: (result as any).transferId,
-        }),
-      });
-      const notifRef = userRef.collection('notifications').doc();
-      tx.set(notifRef, {
-        type: 'payout_approved',
-        amount: payoutData.amount,
-        currency: payoutData.currency || 'NGN',
-        timestamp: FieldValue.serverTimestamp(),
-        read: false,
-      });
-      const auditRef = db.collection('wallet_audit_logs').doc();
-      tx.set(auditRef, {
+    const dispatchedPatch = {
+      status: 'processing',
+      reviewedAt: FieldValue.serverTimestamp(),
+      reviewedBy: verifiedAdminUid,
+      dispatchedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      ...((result as any).transferCode ? { paystackTransferCode: (result as any).transferCode } : {}),
+      ...((result as any).transferId ? { flutterwaveTransferId: (result as any).transferId } : {}),
+    };
+    await Promise.all([
+      payoutRef.update(dispatchedPatch),
+      mirrorRef.update(dispatchedPatch).catch(() => {}),
+      db.collection('wallet_audit_logs').doc().set({
         userId: payoutData.userId,
-        type: 'payout_approved',
+        type: 'payout_admin_dispatched',
         delta: 0,
         currency: 'diamonds',
         reference: payoutId,
@@ -348,14 +420,14 @@ export async function POST(req: NextRequest) {
         payoutMethod: method,
         timestamp: FieldValue.serverTimestamp(),
         ip: `admin:${verifiedAdminUid}`,
-      });
-    });
+      }),
+    ]);
 
     return NextResponse.json({
       success: true,
-      message: `✅ Payout of ${payoutData.currency} ${payoutData.amount.toLocaleString()} approved and dispatched.`,
+      status: 'processing',
+      message: `Payout of ${payoutData.currency} ${payoutData.amount.toLocaleString()} dispatched to ${method}. Final completion will confirm via settlement webhook.`,
     });
-
   } catch (error: any) {
     console.error('Admin payout processing error:', error);
     return NextResponse.json({ error: error.message || 'Internal server error.' }, { status: 500 });
@@ -363,11 +435,8 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * GET: Fetch Pending Payout Requests + Auto-Execute those older than 26 hours.
- * 
- * This runs every time the admin opens the payout dashboard. Any request that has
- * been pending for more than 26 hours is automatically dispatched to Paystack/Flutterwave.
- * This entire process is invisible to the end user.
+ * GET: Strictly Read-Only Queue of Pending & Flagged Payout Requests.
+ * Never auto-disburses funds during a GET read (all disbursements require POST + Admin 2FA).
  */
 export async function GET(req: NextRequest) {
   try {
@@ -376,71 +445,30 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized. Admin access required.' }, { status: 403 });
     }
 
-    const snap = await db.collection('payoutRequests')
-      .where('status', '==', 'pending_review')
-      .orderBy('createdAt', 'asc')
-      .limit(100)
-      .get();
+    const [pendingSnap, flaggedSnap] = await Promise.all([
+      db
+        .collection('payoutRequests')
+        .where('status', '==', 'pending_review')
+        .orderBy('createdAt', 'asc')
+        .limit(100)
+        .get(),
+      db
+        .collection('payoutRequests')
+        .where('status', '==', 'flagged_velocity')
+        .orderBy('createdAt', 'asc')
+        .limit(50)
+        .get()
+        .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
+    ]);
 
-    const now = Date.now();
-    const TWENTY_SIX_HOURS_MS = 26 * 60 * 60 * 1000;
-    const autoExecuted: string[] = [];
+    const requests = [...pendingSnap.docs, ...flaggedSnap.docs].map((d) => ({
+      id: d.id,
+      ...d.data(),
+      rawAccountNumber: undefined,
+      createdAt: d.data().createdAt?.toDate?.().toISOString() || null,
+    }));
 
-    // Auto-execute any requests older than 26 hours in the background
-    for (const docSnap of snap.docs) {
-      const data = docSnap.data();
-      const createdAt = data.createdAt?.toDate?.()?.getTime?.() || 0;
-      if (createdAt > 0 && (now - createdAt) >= TWENTY_SIX_HOURS_MS) {
-        try {
-          await docSnap.ref.update({ status: 'processing' });
-          const method = data.payoutMethod || 'paystack';
-          let result: { success: boolean; error?: string };
-
-          if (method === 'flutterwave') {
-            result = await executeFlutterwaveTransfer(data, docSnap.id);
-          } else {
-            result = await executePaystackTransfer(data, docSnap.id);
-          }
-
-          if (result.success) {
-            await docSnap.ref.update({
-              status: 'completed',
-              autoExecutedAt: FieldValue.serverTimestamp(),
-              ...(result as any).transferCode && { paystackTransferCode: (result as any).transferCode },
-              ...(result as any).transferId && { flutterwaveTransferId: (result as any).transferId },
-            });
-            // Send notification to creator
-            const notifRef = db.collection('users').doc(data.userId).collection('notifications').doc();
-            await notifRef.set({
-              type: 'payout_approved',
-              amount: data.amount,
-              currency: data.currency || 'NGN',
-              timestamp: FieldValue.serverTimestamp(),
-              read: false,
-            });
-            autoExecuted.push(docSnap.id);
-          } else {
-            await docSnap.ref.update({ status: 'pending_review', lastError: result.error });
-          }
-        } catch (autoErr: any) {
-          console.error(`Auto-execute failed for payout ${docSnap.id}:`, autoErr);
-          await docSnap.ref.update({ status: 'pending_review', lastError: autoErr.message }).catch(() => {});
-        }
-      }
-    }
-
-    // Return remaining pending requests (excluding those just auto-executed)
-    const requests = snap.docs
-      .filter(d => !autoExecuted.includes(d.id))
-      .map(d => ({
-        id: d.id,
-        ...d.data(),
-        // Strip rawAccountNumber from the response for security
-        rawAccountNumber: undefined,
-        createdAt: d.data().createdAt?.toDate?.().toISOString() || null,
-      }));
-
-    return NextResponse.json({ requests, autoExecuted: autoExecuted.length });
+    return NextResponse.json({ requests });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || 'Internal server error.' }, { status: 500 });
   }

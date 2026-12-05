@@ -9,7 +9,7 @@
     "clean": "node -e \"try{require('fs').rmSync('.next',{recursive:true,force:true})}catch(e){}\"",
     "security-scan": "node scripts/security_scan.js",
     "typecheck": "tsc --noEmit",
-    "test:security": "node scripts/tests/test-email-otp.cjs && node scripts/tests/test-phone-otp.cjs && node scripts/tests/test-auth-policies.cjs && node scripts/tests/test-monetization-pillars.cjs",
+    "test:security": "node scripts/tests/test-email-otp.cjs && node scripts/tests/test-phone-otp.cjs && node scripts/tests/test-auth-policies.cjs && node scripts/tests/test-monetization-pillars.cjs && node scripts/tests/test-gift-animations.cjs",
     "ci": "npm run security-scan && npm run typecheck && npm run test:security",
     "dev": "next dev -p 9002",
     "build": "npm run clean && npm run security-scan && next build",

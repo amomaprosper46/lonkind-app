@@ -49,6 +49,8 @@ export const DEFAULT_USER_SETTINGS_SERVER = {
     layoutStyle: 'knowledge_work' as const,
     reduceMotion: false,
     compactSidebar: false,
+    giftAnimationsMode: 'full' as const,
+    giftQualityPreference: 'auto' as const,
   },
   dataStorage: {
     autoPlayVideos: 'always' as const,

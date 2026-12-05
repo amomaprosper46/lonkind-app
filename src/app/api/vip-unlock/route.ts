@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { adminDb, adminAuth } from '@/lib/firebase-admin';
+import { assertAdultUserForAction } from '@/lib/age-gate-server';
+import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
 import {
   buildIdempotencyKey,
   commitDoubleEntryJournalInTx,
@@ -52,10 +54,27 @@ export async function POST(req: NextRequest) {
 
     const { postId } = parsed.data;
 
+    // Enforce 18+ compliance before paid VIP unlocks
+    const senderAgeGate = await assertAdultUserForAction(verifiedSenderUid, 'unlocking paid VIP content');
+    if (!senderAgeGate.allowed) {
+      return NextResponse.json({ error: senderAgeGate.error }, { status: 403 });
+    }
+
     const postRef = db.collection('posts').doc(postId);
+    const prePostSnap = await postRef.get();
+    if (!prePostSnap.exists) {
+      return NextResponse.json({ error: 'Post not found.' }, { status: 404 });
+    }
+    const preUnlockCoins = Number(prePostSnap.data()?.unlockCoins || 50);
+    const spendGuard = await assertSpendingSafeguardsForCoins(db, verifiedSenderUid, preUnlockCoins);
+    if (!spendGuard.allowed) {
+      return NextResponse.json({ error: spendGuard.error, code: spendGuard.code }, { status: 403 });
+    }
+
     const senderRef = db.collection('users').doc(verifiedSenderUid);
     const idempotencyKey = buildIdempotencyKey('vip_unlock', verifiedSenderUid, postId);
     const idempotencyRef = db.collection('ledger_idempotency').doc(idempotencyKey);
+    let debitedCoins = 0;
 
     await db.runTransaction(async (transaction) => {
       // ── PHASE A: READS (All reads inside transaction before any writes) ──
@@ -182,6 +201,7 @@ export async function POST(req: NextRequest) {
         toUserName: authorData.name || 'Creator',
         coins: unlockCoins,
         diamonds: unlockCoins,
+        revenueSource: 'vip_unlock',
         senderCoinsBefore,
         senderCoinsAfter,
         receiverDiamondsBefore: authorDiamondsBefore,
@@ -191,7 +211,12 @@ export async function POST(req: NextRequest) {
         postId,
         time: FieldValue.serverTimestamp(),
       });
+      debitedCoins = unlockCoins;
     });
+
+    if (debitedCoins > 0) {
+      void recordDailyCoinSpend(db, verifiedSenderUid, debitedCoins);
+    }
 
     return NextResponse.json({
       success: true,

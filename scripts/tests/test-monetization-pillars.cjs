@@ -10,6 +10,8 @@ const adsSchema = loadTsModule('src/lib/ads-schema.ts');
 const proMembership = loadTsModule('src/lib/pro-membership.ts');
 const creatorMonetization = loadTsModule('src/lib/creator-monetization.ts');
 const shareUrl = loadTsModule('src/lib/share-url.ts');
+const monetizationRegions = loadTsModule('src/lib/monetization-regions.ts');
+const spendingSafeguards = loadTsModule('src/lib/spending-safeguards.ts');
 
 const results = [];
 async function runTest(name, fn) {
@@ -156,6 +158,131 @@ async function main() {
     assert.strictEqual(appFavicon.readUInt16LE(0), 0);
     assert.strictEqual(appFavicon.readUInt16LE(2), 1);
     assert.strictEqual(Buffer.compare(appFavicon, pubFavicon), 0);
+  });
+
+  await runTest('9. Regions & Rates: preserves existing rates/packages/minimums & truthful payout corridors', async () => {
+    assert.strictEqual(monetizationRegions.MINIMUM_PAYOUT_DIAMONDS, 1000);
+    assert.strictEqual(monetizationRegions.CURRENCY_RATE_PER_COIN.NGN, 10);
+    assert.strictEqual(monetizationRegions.CURRENCY_RATE_PER_COIN.USD, 0.01);
+    assert.strictEqual(monetizationRegions.DIAMOND_PAYOUT_RATE.NGN, 15);
+    assert.strictEqual(monetizationRegions.DIAMOND_PAYOUT_RATE.USD, 0.015);
+    assert.strictEqual(monetizationRegions.COIN_PACKAGES.length, 5);
+
+    const ng = monetizationRegions.getRegionByCountry('NG');
+    assert.strictEqual(ng.payoutMode, 'automated');
+    assert.ok(ng.payoutGateways.includes('flutterwave') && ng.payoutGateways.includes('paystack'));
+
+    for (const c of ['US', 'GB', 'EU', 'GH', 'KE', 'ZA']) {
+      const reg = monetizationRegions.getRegionByCountry(c);
+      assert.strictEqual(reg.payoutMode, 'manual_review', `${c} must remain manual_review until verified`);
+      assert.strictEqual(reg.payoutGateways.includes('paystack'), false, `${c} must not offer Paystack payouts`);
+    }
+    assert.strictEqual(monetizationRegions.getRegionByCountry('US').requiresRoutingCode, true);
+  });
+
+  await runTest('10. Payout Status Normalization: distinguishes 5+ states without exposing internal fraud thresholds', async () => {
+    assert.strictEqual(monetizationRegions.describePayoutStatus('completed').normalized, 'completed');
+    assert.strictEqual(monetizationRegions.describePayoutStatus('processing').normalized, 'processing');
+    assert.strictEqual(monetizationRegions.describePayoutStatus('reversed').normalized, 'reversed');
+    assert.strictEqual(monetizationRegions.describePayoutStatus('failed').normalized, 'failed');
+    assert.strictEqual(monetizationRegions.describePayoutStatus('rejected').normalized, 'rejected');
+
+    const flagged = monetizationRegions.describePayoutStatus('flagged_velocity');
+    assert.strictEqual(flagged.normalized, 'pending_review');
+    assert.strictEqual(/velocity|threshold|5,000,000|167,000/i.test(flagged.description), false);
+  });
+
+  await runTest('11. Spending Safeguards: enforces spending pause & daily Coin caps accurately', async () => {
+    const paused = spendingSafeguards.evaluateSpendingSafeguard({
+      config: { dailyCoinLimit: 5000, confirmAboveCoins: 1000, spendingLocked: true },
+      spentTodayCoins: 0,
+      requestedCoins: 10,
+    });
+    assert.strictEqual(paused.allowed, false);
+    assert.strictEqual(paused.code, 'SPENDING_LOCKED');
+
+    const overCap = spendingSafeguards.evaluateSpendingSafeguard({
+      config: { dailyCoinLimit: 1000, confirmAboveCoins: 500, spendingLocked: false },
+      spentTodayCoins: 800,
+      requestedCoins: 300,
+    });
+    assert.strictEqual(overCap.allowed, false);
+    assert.strictEqual(overCap.code, 'DAILY_SPEND_LIMIT_EXCEEDED');
+    assert.strictEqual(overCap.remainingToday, 200);
+
+    const withinCap = spendingSafeguards.evaluateSpendingSafeguard({
+      config: { dailyCoinLimit: 1000, confirmAboveCoins: 500, spendingLocked: false },
+      spentTodayCoins: 800,
+      requestedCoins: 200,
+    });
+    assert.strictEqual(withinCap.allowed, true);
+    assert.strictEqual(withinCap.remainingToday, 0);
+  });
+
+  await runTest('12. Security Hardening: auth on checkout init, fail-closed webhooks & age gate, no self-gifting', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+    const flwInit = read('src/app/api/flutterwave/initialize/route.ts');
+    const psInit = read('src/app/api/paystack/initialize/route.ts');
+    assert.ok(flwInit.includes('adminAuth.verifyIdToken'), 'Flutterwave init must verify Firebase ID token');
+    assert.ok(psInit.includes('adminAuth.verifyIdToken'), 'Paystack init must verify Firebase ID token');
+    assert.ok(psInit.includes('verifyAppCheckRequest'), 'Paystack init must verify App Check');
+
+    const flwWebhook = read('src/app/api/flutterwave/webhook/route.ts');
+    const psWebhook = read('src/app/api/paystack/webhook/route.ts');
+    assert.ok(flwWebhook.includes("status: 502"), 'Flutterwave webhook must fail closed when verify fails');
+    assert.ok(flwWebhook.includes('LONKIND_PRO_') && flwWebhook.includes('LONKIND_ADCRED_'), 'Flutterwave webhook must settle Pro & Ads Credits');
+    assert.ok(flwWebhook.includes("'reversed'"), 'Flutterwave webhook must distinguish reversed transfers');
+    assert.ok(psWebhook.includes('verifyWebhookSignatureTimingSafe'), 'Paystack webhook must use timing-safe HMAC');
+    assert.ok(psWebhook.includes("'reversed'"), 'Paystack webhook must distinguish reversed transfers');
+
+    const giftCoins = read('src/app/api/gift-coins/route.ts');
+    assert.ok(giftCoins.includes('verifiedSenderUid === targetUserId'), 'gift-coins must block self-gifting');
+    assert.ok(giftCoins.includes('assertAdultUserForAction'), 'gift-coins must enforce 18+ age gate');
+    assert.ok(giftCoins.includes('assertSpendingSafeguardsForCoins'), 'gift-coins must enforce spending safeguards');
+    assert.ok(giftCoins.includes('verifySuperAdminRequest'), 'GET /api/gift-coins must require admin auth');
+
+    const streamGift = read('src/app/api/streams/send-gift/route.ts');
+    assert.ok(streamGift.includes('commitDoubleEntryJournalInTx'), 'streams/send-gift must write double-entry ledger');
+    assert.ok(streamGift.includes("revenueSource: 'live_gift'"), 'streams/send-gift must log unified live_gift earnings');
+
+    const ageGate = read('src/lib/age-gate-server.ts');
+    const catchBlock = ageGate.slice(ageGate.indexOf('catch (err)'));
+    assert.strictEqual(catchBlock.includes('allowed: true'), false, 'age-gate-server must fail closed on DB error');
+    assert.ok(catchBlock.includes('allowed: false'), 'age-gate-server catch must return allowed: false');
+  });
+
+  await runTest('13. Payout Privacy & Vaulting: raw account numbers vaulted server-side & no threshold leaks', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const flwPayout = read('src/app/api/flutterwave/payout/route.ts');
+    const psPayout = read('src/app/api/paystack/payout/route.ts');
+    const adminPayout = read('src/app/api/admin/approve-payout/route.ts');
+    const rules = read('firestore.rules');
+
+    assert.ok(flwPayout.includes('payout_bank_vault'), 'Flutterwave payout must store raw account in server-only vault');
+    assert.ok(psPayout.includes('payout_bank_vault'), 'Paystack payout must store raw account in server-only vault');
+    assert.strictEqual(flwPayout.includes('5,000,000 threshold'), false, 'Flutterwave payout must not leak review threshold');
+    assert.strictEqual(psPayout.includes('5,000,000 threshold'), false, 'Paystack payout must not leak review threshold');
+    assert.ok(adminPayout.includes('flagged_velocity'), 'Admin payout queue must surface flagged_velocity requests');
+    assert.ok(rules.includes('match /payout_bank_vault/'), 'Firestore rules must lock payout_bank_vault');
+    assert.strictEqual(rules.includes('match /gifts/{giftId} {\n      allow read: if true;'), false, 'gifts must not allow public unauthenticated reads');
+  });
+
+  await runTest('14. Live Host Self-Gifting Restriction: blocked across UI and server endpoints', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const streamGiftApi = read('src/app/api/streams/send-gift/route.ts');
+    const giftCoinsApi = read('src/app/api/gift-coins/route.ts');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const comboDrawer = read('src/components/social/live-monetization-overlays.tsx');
+    const tipDialog = read('src/components/social/tip-dialog.tsx');
+
+    assert.ok(streamGiftApi.includes('HOST_SELF_GIFT_FORBIDDEN'), 'send-gift API must verify actual stream hostUid in transaction');
+    assert.ok(streamGiftApi.includes('live_${senderUid}'), 'send-gift API must block gifting own live_ room');
+    assert.ok(giftCoinsApi.includes('HOST_SELF_GIFT_FORBIDDEN'), 'gift-coins API must block live space host self-tipping');
+    assert.ok(liveView.includes('if (isSelfHost)'), 'LiveStreamView handleSendGift must block host self-gifting');
+    assert.ok(liveView.includes('{!isSelfHost &&'), 'LiveStreamView must hide gift buttons for host');
+    assert.ok(comboDrawer.includes('if (isSelfHost)'), 'ComboGiftDrawer must block host self-gifting');
+    assert.ok(tipDialog.includes('if (isSelfTip)'), 'TipDialog must block creator/host self-tipping');
   });
 
   const passed = results.filter((r) => r.passed).length;

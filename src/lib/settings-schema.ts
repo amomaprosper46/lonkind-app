@@ -279,6 +279,8 @@ export const UserSettingsSchema = z.object({
     layoutStyle: z.enum(['knowledge_work', 'software_engineering']).default('knowledge_work'),
     reduceMotion: z.boolean().default(false),
     compactSidebar: z.boolean().default(false),
+    giftAnimationsMode: z.enum(['full', 'reduced', 'disabled']).default('full'),
+    giftQualityPreference: z.enum(['auto', 'high', 'balanced', 'lite']).default('auto'),
   }),
   dataStorage: z.object({
     autoPlayVideos: z.enum(['always', 'wifi_only', 'never']).default('always'),
@@ -357,6 +359,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     layoutStyle: 'knowledge_work',
     reduceMotion: false,
     compactSidebar: false,
+    giftAnimationsMode: 'full',
+    giftQualityPreference: 'auto',
   },
   dataStorage: {
     autoPlayVideos: 'always',

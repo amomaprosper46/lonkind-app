@@ -36,6 +36,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { useGiftPlaybackPreferences } from '@/lib/gift-quality-profile';
 
 export interface StreamGoalDoc {
   title: string;
@@ -92,6 +93,11 @@ export function ComboGiftBannerOverlay({
   const mountedAtRef = useRef<number>(Date.now());
   const highValueCbRef = useRef(onHighValueGiftReceived);
   highValueCbRef.current = onHighValueGiftReceived;
+  const { effectiveMode, qualityProfile } = useGiftPlaybackPreferences();
+  const effectiveModeRef = useRef(effectiveMode);
+  effectiveModeRef.current = effectiveMode;
+  const qualityTierRef = useRef(qualityProfile.tier);
+  qualityTierRef.current = qualityProfile.tier;
 
   useEffect(() => {
     if (!streamId) return;
@@ -133,17 +139,24 @@ export function ComboGiftBannerOverlay({
             return [eventObj, ...prev].slice(0, 3);
           });
 
-          // Celebratory burst for high-value gifts
+          // Celebratory burst for high-value gifts (strictly respects Reduced Motion, Disabled mode, and Lite tier)
           if (eventObj.isHighValue || eventObj.price >= 1000) {
-            try {
-              confetti({
-                particleCount: eventObj.price >= 5000 ? 75 : 35,
-                spread: 70,
-                origin: { y: 0.65 },
-                colors: ['#fbbf24', '#f43f5e', '#a855f7', '#38bdf8'],
-              });
-            } catch {
-              // Ignore confetti errors
+            if (effectiveModeRef.current === 'full' && qualityTierRef.current !== 'lite') {
+              try {
+                confetti({
+                  particleCount:
+                    qualityTierRef.current === 'balanced'
+                      ? 24
+                      : eventObj.price >= 5000
+                      ? 55
+                      : 30,
+                  spread: 65,
+                  origin: { y: 0.65 },
+                  colors: ['#F5C451', '#10E8B5', '#38BDF8', '#A855F7'],
+                });
+              } catch {
+                // Ignore confetti errors
+              }
             }
             highValueCbRef.current?.(eventObj);
           }
@@ -246,10 +259,22 @@ export function ComboGiftDrawer({
 
   if (!isOpen) return null;
 
+  const cleanHostUid = String(hostUid || '').replace(/^live_/, '');
+  const isSelfHost = Boolean(auth?.currentUser?.uid && auth.currentUser.uid === cleanHostUid);
+
   const handleTapGift = async (gift: StreamGiftCatalogItem) => {
     if (isGuest || !auth?.currentUser) {
       toast({ title: 'Sign In to Send Gifts', description: 'Create your Lonkind account to send gifts!' });
       onRequireAuth?.();
+      return;
+    }
+
+    if (isSelfHost) {
+      toast({
+        variant: 'destructive',
+        title: 'Self-Gifting Restricted',
+        description: 'Live stream hosts are not allowed to send gifts or tip themselves.',
+      });
       return;
     }
 
