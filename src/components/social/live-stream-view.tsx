@@ -1194,9 +1194,14 @@ function LiveStreamViewInner({
     }
   ) => {
     try {
+      const idToken = await auth?.currentUser?.getIdToken().catch(() => '');
+      if (!idToken) return null;
       const res = await fetch('/api/stream-leaderboard', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           roomId,
           member: memberName,
@@ -2066,7 +2071,7 @@ function LiveStreamViewInner({
     if (isFreeEventGift) {
       const nextCount = freeEventGiftSentCount + 1;
       setFreeEventGiftSentCount(nextCount);
-      triggerGiftingMoment(gift, validUserName, userAvatar, 1, false);
+      triggerGiftingMoment(gift, validUserName, userAvatar, 1, true);
       toast({
         title: `🎉 Free Event Gift Sent!`,
         description: `Sent ${gift.name} ${gift.icon} for FREE (${(activePlatformEvent?.freeGiftDailyLimit || 3) - nextCount} free left in ${activePlatformEvent?.eventTitle})!`,

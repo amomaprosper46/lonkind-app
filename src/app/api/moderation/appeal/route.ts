@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitExceededResponse,
+  sanitizePlainText,
+} from '@/lib/security-shield';
 import { z } from 'genkit';
 
 const AppealSchema = z.object({
-  userId: z.string().min(1),
+  userId: z.string().optional(),
   userName: z.string().default('Unknown User'),
   userHandle: z.string().default('unknown'),
   targetId: z.string().min(1),
@@ -15,6 +21,40 @@ const AppealSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    // Enforce verified Firebase ID token — never trust body.userId
+    const authHeader = req.headers.get('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required to submit an appeal.' },
+        { status: 401 }
+      );
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      return NextResponse.json({ error: 'Missing authentication token.' }, { status: 401 });
+    }
+
+    let decodedToken: any;
+    try {
+      decodedToken = await adminAuth.verifyIdToken(idToken);
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid or expired authentication token.' },
+        { status: 401 }
+      );
+    }
+    const verifiedUid = decodedToken.uid as string;
+
+    const rl = checkRateLimit({
+      namespace: 'moderation_appeal',
+      key: `${verifiedUid}:${getClientIp(req)}`,
+      maxRequests: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const body = await req.json();
     const parseRes = AppealSchema.safeParse(body);
 
@@ -25,7 +65,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = parseRes.data;
+    const data = {
+      ...parseRes.data,
+      userId: verifiedUid,
+      userName: sanitizePlainText(parseRes.data.userName, 120) || 'Community Member',
+      userHandle: sanitizePlainText(parseRes.data.userHandle, 64) || 'member',
+      appealReason: sanitizePlainText(parseRes.data.appealReason, 1000),
+    };
 
     // Check if there is already a pending appeal for this item/user
     const existingAppeal = await adminDb

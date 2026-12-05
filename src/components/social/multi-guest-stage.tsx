@@ -14,7 +14,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -383,6 +383,28 @@ export function useMultiGuestSystem({
     };
   }, [streamId, currentUserId, hostUid, isHost, isMeActiveOnStage, myGuestStream]);
 
+  // Cached Firebase ID token for synchronous `navigator.sendBeacon` on tab unload
+  const cachedIdTokenRef = useRef<string>('');
+
+  useEffect(() => {
+    if (isHost || !isMeActiveOnStage || !currentUserId) return;
+    let active = true;
+    const refreshToken = () => {
+      auth?.currentUser
+        ?.getIdToken()
+        .then((tok) => {
+          if (active && tok) cachedIdTokenRef.current = tok;
+        })
+        .catch(() => {});
+    };
+    refreshToken();
+    const timer = setInterval(refreshToken, 40 * 60 * 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isHost, isMeActiveOnStage, currentUserId]);
+
   // 1F. Clean Disconnect / Tab-Close Removal (`beforeunload` + `pagehide` + unmount)
   const leaveStageCleanly = useCallback(async () => {
     stopLocalGuestMedia();
@@ -408,8 +430,15 @@ export function useMultiGuestSystem({
         tx.delete(doc(db, 'streams', streamId, 'guest_requests', currentUserId));
       });
     } catch {
+      const idToken =
+        (await auth?.currentUser?.getIdToken().catch(() => '')) || cachedIdTokenRef.current;
+      if (!idToken) return;
       fetch('/api/streams/guest-leave', {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({ streamId, userId: currentUserId }),
       }).catch(() => {});
     }
@@ -419,10 +448,19 @@ export function useMultiGuestSystem({
     if (isHost || !isMeActiveOnStage || !streamId || !currentUserId) return;
 
     const handleTabUnload = () => {
-      if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-        const blob = new Blob([JSON.stringify({ streamId, userId: currentUserId })], {
-          type: 'application/json',
-        });
+      if (typeof navigator !== 'undefined' && navigator.sendBeacon && cachedIdTokenRef.current) {
+        const blob = new Blob(
+          [
+            JSON.stringify({
+              streamId,
+              userId: currentUserId,
+              idToken: cachedIdTokenRef.current,
+            }),
+          ],
+          {
+            type: 'application/json',
+          }
+        );
         navigator.sendBeacon('/api/streams/guest-leave', blob);
       }
     };

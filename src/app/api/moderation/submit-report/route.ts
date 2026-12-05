@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { lonkindModeratorAiFlow } from '@/ai/flows/lonkind-moderator-ai';
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitExceededResponse,
+  sanitizePlainText,
+} from '@/lib/security-shield';
 import { z } from 'genkit';
 
 const SubmitReportSchema = z.object({
-  reporterUid: z.string().min(1),
+  reporterUid: z.string().optional(),
   reporterName: z.string().default('Anonymous Community Member'),
   reporterHandle: z.string().default('anonymous'),
   targetType: z.enum(['post', 'comment', 'message', 'user', 'livestream']),
@@ -19,6 +25,40 @@ const SubmitReportSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    // 0. Enforce verified Firebase ID token — never trust body.reporterUid
+    const authHeader = req.headers.get('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required to submit a report.' },
+        { status: 401 }
+      );
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      return NextResponse.json({ error: 'Missing authentication token.' }, { status: 401 });
+    }
+
+    let decodedToken: any;
+    try {
+      decodedToken = await adminAuth.verifyIdToken(idToken);
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid or expired authentication token.' },
+        { status: 401 }
+      );
+    }
+    const verifiedReporterUid = decodedToken.uid as string;
+
+    const rl = checkRateLimit({
+      namespace: 'moderation_submit_report',
+      key: `${verifiedReporterUid}:${getClientIp(req)}`,
+      maxRequests: 15,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const body = await req.json();
     const parseRes = SubmitReportSchema.safeParse(body);
 
@@ -29,7 +69,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = parseRes.data;
+    const data = {
+      ...parseRes.data,
+      reporterUid: verifiedReporterUid,
+      reporterName: sanitizePlainText(parseRes.data.reporterName, 120) || 'Community Member',
+      reporterHandle: sanitizePlainText(parseRes.data.reporterHandle, 64) || 'member',
+      reportReason: sanitizePlainText(parseRes.data.reportReason, 120),
+      reportDescription: sanitizePlainText(parseRes.data.reportDescription || '', 1000),
+      targetContentSnippet: sanitizePlainText(parseRes.data.targetContentSnippet || '', 300),
+      targetAuthorHandle: sanitizePlainText(parseRes.data.targetAuthorHandle || '', 64),
+    };
 
     // 1. Never allow the same user to submit multiple reports for the exact same item
     const duplicateCheck = await adminDb

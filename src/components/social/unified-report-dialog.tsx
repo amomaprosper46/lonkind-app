@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/hooks/use-toast';
+import { auth } from '@/lib/firebase';
 import { Loader2, ShieldAlert, CheckCircle, AlertTriangle, Flag, Sparkles } from 'lucide-react';
 
 export type TargetType = 'post' | 'comment' | 'message' | 'user' | 'livestream';
@@ -60,9 +61,23 @@ export default function UnifiedReportDialog({
 
     setIsSubmitting(true);
     try {
+      const idToken = await auth?.currentUser?.getIdToken().catch(() => '');
+      if (!idToken) {
+        toast({
+          variant: 'destructive',
+          title: 'Sign In Required',
+          description: 'Please sign in to submit a safety report.',
+        });
+        setIsSubmitting(false);
+        return;
+      }
+
       const response = await fetch('/api/moderation/submit-report', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           reporterUid,
           reporterName,

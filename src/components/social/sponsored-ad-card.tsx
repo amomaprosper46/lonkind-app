@@ -178,15 +178,21 @@ export function SponsoredAdCard({
     setIsHidden(true);
     markAdHiddenLocally(campaign.id);
     onHidden?.(campaign.id);
-    fetch('/api/ads/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId: campaign.id,
-        userId: viewerUid || 'guest',
-        action: 'hide',
-      }),
-    }).catch(() => {});
+    (auth?.currentUser?.getIdToken().catch(() => '') || Promise.resolve(''))
+      .then((idToken) =>
+        fetch('/api/ads/feedback', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: JSON.stringify({
+            campaignId: campaign.id,
+            action: 'hide',
+          }),
+        })
+      )
+      .catch(() => {});
     toast({
       title: 'Ad Hidden',
       description: 'You will not see this sponsored card again.',
@@ -198,19 +204,28 @@ export function SponsoredAdCard({
     setIsHidden(true);
     markAdHiddenLocally(campaign.id);
     onHidden?.(campaign.id);
-    fetch('/api/ads/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId: campaign.id,
-        userId: viewerUid || 'guest',
-        action: 'report',
-        reason: 'Reported by user from feed/discovery menu',
-      }),
-    }).catch(() => {});
+    (auth?.currentUser?.getIdToken().catch(() => '') || Promise.resolve(''))
+      .then((idToken) => {
+        if (!idToken) return;
+        return fetch('/api/ads/feedback', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            campaignId: campaign.id,
+            action: 'report',
+            reason: 'Reported by user from feed/discovery menu',
+          }),
+        });
+      })
+      .catch(() => {});
     toast({
       title: 'Ad Reported',
-      description: 'Thank you. This ad has been hidden and sent to Lonkind Admin review.',
+      description: auth?.currentUser
+        ? 'Thank you. This ad has been hidden and sent to Lonkind Admin review.'
+        : 'This ad has been hidden locally. Sign in to submit a formal report to Lonkind Admin.',
     });
   };
 

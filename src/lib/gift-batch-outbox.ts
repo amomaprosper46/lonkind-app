@@ -269,42 +269,20 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
           onBatchCommitted?.(completedItem, data);
           return true;
         } else {
-          // Unauthenticated local dev guest fallback: still test Redis ZINCRBY endpoint with idempotencyKey
-          const res = await fetch('/api/stream-leaderboard', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              roomId: item.roomId,
-              member: item.senderName,
-              coins: item.totalCoins,
-              uid: item.senderId,
-              avatarUrl: item.senderAvatar,
-              giftName: `${item.giftName} x${item.comboCount}`,
-              giftIcon: item.giftEmoji,
-              idempotencyKey: item.idempotencyKey,
-            }),
-          });
-          const data = res.ok ? await res.json() : {};
-          const wasDuplicatePrevented = Boolean(data.alreadyProcessed);
-          if (wasDuplicatePrevented) {
-            setTelemetry((prev) => ({
-              ...prev,
-              totalDoubleChargesPrevented: prev.totalDoubleChargesPrevented + 1,
-            }));
-          }
-          const completedItem: GiftOutboxItem = {
-            ...item,
-            status: 'succeeded',
-            journalId: `dev_journal_${item.idempotencyKey.slice(-8)}`,
-            idempotentReplayConfirmed: wasDuplicatePrevented,
-          };
+          // Strict security: never allow unauthenticated clients to mutate the live room leaderboard
           outboxRef.current = outboxRef.current.map((entry) =>
-            entry.idempotencyKey === item.idempotencyKey ? completedItem : entry
+            entry.idempotencyKey === item.idempotencyKey
+              ? {
+                  ...entry,
+                  status: 'failed_permanent',
+                  lastError: 'Sign in required to send gifts.',
+                }
+              : entry
           );
           setOutboxItems([...outboxRef.current]);
           saveOutboxToStorage(outboxRef.current);
-          onBatchCommitted?.(completedItem, data);
-          return true;
+          onBatchError?.(item, 'Please sign in to send gifts.');
+          return false;
         }
       } catch (networkErr: any) {
         // Network disconnected mid-flight! Keep in outbox with the SAME idempotencyKey for retry.

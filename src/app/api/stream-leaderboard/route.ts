@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { redisStreamLeaderboard } from '@/lib/redis-leaderboard';
+import { verifySuperAdminRequest } from '@/lib/admin-auth';
+import {
+  checkRateLimit,
+  getClientIp,
+  RATE_LIMIT_PRESETS,
+  rateLimitExceededResponse,
+} from '@/lib/security-shield';
 
 const processedLeaderboardIdemKeys = new Set<string>();
 
@@ -62,9 +69,27 @@ export async function GET(req: NextRequest) {
  * POST /api/stream-leaderboard
  * Executes `ZINCRBY stream:leaderboard:<roomId> <coins> "<member>"`
  * Returns updated Top 3 Gifters (`ZREVRANGE ... 0 2 WITHSCORES`) and rank telemetry.
+ *
+ * Security:
+ * - Strictly restricted to verified Super-Admins. Legitimate live gifts update the
+ *   leaderboard atomically server-side inside `POST /api/gift-coins` after ledger debit.
  */
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await verifySuperAdminRequest(req);
+    if (!authCheck.authorized) {
+      return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
+    }
+
+    const rl = checkRateLimit({
+      namespace: 'stream_leaderboard_post',
+      key: `${authCheck.uid}:${getClientIp(req)}`,
+      ...RATE_LIMIT_PRESETS.ADMIN_SENSITIVE,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const body = await req.json();
     const parsed = ZincrbyPayloadSchema.safeParse(body);
 

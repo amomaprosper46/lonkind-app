@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { loadTsModule } = require('./helpers.cjs');
 
 const passwordPolicy = loadTsModule('src/lib/password-policy.ts');
@@ -106,6 +108,39 @@ async function main() {
     } finally {
       delete process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION;
     }
+  });
+
+  await runTest('7. Hardened mutation API routes enforce Firebase Auth and rate limiting', async () => {
+    const repoRoot = path.resolve(__dirname, '../..');
+    const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+
+    const submitReportSrc = readSrc('src/app/api/moderation/submit-report/route.ts');
+    assert(submitReportSrc.includes('adminAuth.verifyIdToken'), 'submit-report must verify Firebase ID token');
+    assert(submitReportSrc.includes('reporterUid: verifiedReporterUid'), 'submit-report must derive reporterUid from verified token');
+    assert(submitReportSrc.includes('checkRateLimit'), 'submit-report must enforce rate limiting');
+
+    const appealSrc = readSrc('src/app/api/moderation/appeal/route.ts');
+    assert(appealSrc.includes('adminAuth.verifyIdToken'), 'moderation/appeal must verify Firebase ID token');
+    assert(appealSrc.includes('userId: verifiedUid'), 'moderation/appeal must derive userId from verified token');
+    assert(appealSrc.includes('checkRateLimit'), 'moderation/appeal must enforce rate limiting');
+
+    const adsFeedbackSrc = readSrc('src/app/api/ads/feedback/route.ts');
+    assert(adsFeedbackSrc.includes('adminAuth.verifyIdToken'), 'ads/feedback must verify Firebase ID token');
+    assert(adsFeedbackSrc.includes("if (action === 'report')"), 'ads/feedback must require auth on report');
+    assert(adsFeedbackSrc.includes('checkRateLimit'), 'ads/feedback must enforce rate limiting');
+
+    const guestLeaveSrc = readSrc('src/app/api/streams/guest-leave/route.ts');
+    assert(guestLeaveSrc.includes('adminAuth.verifyIdToken'), 'streams/guest-leave must verify Firebase ID token');
+    assert(guestLeaveSrc.includes('isSelf && !isStreamHost') || guestLeaveSrc.includes('!isSelf && !isStreamHost'), 'streams/guest-leave must check self/host/super_admin');
+    assert(guestLeaveSrc.includes('status: 403'), 'streams/guest-leave must return 403 for unauthorized callers');
+    assert(guestLeaveSrc.includes('checkRateLimit'), 'streams/guest-leave must enforce rate limiting');
+
+    const leaderboardSrc = readSrc('src/app/api/stream-leaderboard/route.ts');
+    assert(leaderboardSrc.includes('verifySuperAdminRequest'), 'stream-leaderboard POST must require Super-Admin');
+    assert(leaderboardSrc.includes('checkRateLimit'), 'stream-leaderboard POST must enforce rate limiting');
+
+    const outboxSrc = readSrc('src/lib/gift-batch-outbox.ts');
+    assert(!outboxSrc.includes("fetch('/api/stream-leaderboard'"), 'gift-batch-outbox must not bypass auth via POST /api/stream-leaderboard');
   });
 
   const failed = results.filter((r) => !r.passed).length;
