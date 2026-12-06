@@ -429,6 +429,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>('unsupported');
   
   const [selectedPostForComments, setSelectedPostForComments] = useState<Post | null>(null);
   const [sentFriendRequests, setSentFriendRequests] = useState<Set<string>>(new Set());
@@ -674,9 +675,17 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         if (!currentUser?.uid) return;
         let cancelled = false;
 
-        // Defer Push Notification permission prompt so it never blocks first paint
+        // Sync push permission state without triggering an unsolicited browser prompt on page load.
+        // Only register FCM automatically if the user has already granted permission; otherwise wait
+        // for an explicit user action (e.g. "Enable Push Alerts" in Notifications or "Remind Me" on Live).
+        if (typeof window !== 'undefined' && 'Notification' in window) {
+            setPushPermission(Notification.permission);
+        } else {
+            setPushPermission('unsupported');
+        }
+
         const notifTimer = setTimeout(() => {
-            if (!cancelled) {
+            if (!cancelled && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
                 requestNotificationPermission(currentUser.uid);
                 setupForegroundMessageListener((title, body) => {
                     toast({ title, description: body });
@@ -1556,6 +1565,31 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                     <span className="font-semibold text-sm">Notifications</span>
                                     {unreadNotifications > 0 && <span className="text-xs text-indigo-400 font-medium">{unreadNotifications} new</span>}
                                 </div>
+                                {pushPermission === 'default' && currentUser?.uid && (
+                                    <div className="mx-1 mb-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between gap-2">
+                                        <span className="text-[11px] text-slate-300 leading-snug">
+                                            Get instant alerts for messages, replies &amp; live streams.
+                                        </span>
+                                        <Button
+                                            size="sm"
+                                            className="h-7 px-2.5 text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-md shrink-0"
+                                            onClick={async () => {
+                                                await requestNotificationPermission(currentUser.uid);
+                                                if (typeof window !== 'undefined' && 'Notification' in window) {
+                                                    setPushPermission(Notification.permission);
+                                                    if (Notification.permission === 'granted') {
+                                                        setupForegroundMessageListener((title, body) => {
+                                                            toast({ title, description: body });
+                                                        });
+                                                        toast({ title: 'Push alerts enabled', description: 'You will now receive Lonkind notifications.' });
+                                                    }
+                                                }
+                                            }}
+                                        >
+                                            Enable
+                                        </Button>
+                                    </div>
+                                )}
                                 <div className="max-h-[320px] overflow-y-auto space-y-1">
                                     {notifications.length === 0 ? (
                                         <div className="text-center py-8 text-sm text-slate-500">All quiet for now 🔕</div>

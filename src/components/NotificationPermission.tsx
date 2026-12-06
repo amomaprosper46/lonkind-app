@@ -1,42 +1,68 @@
 "use client";
 import { useEffect, useState } from 'react';
-import { getMessaging, getToken } from 'firebase/messaging';
 import { auth } from '@/lib/firebase';
+import { ensurePushTokenForUser } from '@/lib/fcm';
+
+const PUSH_BANNER_DISMISS_PREF = 'lonkind-push-dismissed';
 
 export const NotificationPermission = () => {
-  const [permission, setPermission] = useState<NotificationPermission | null>(null);
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported' | null>(null);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [dismissed, setDismissed] = useState(true);
 
   useEffect(() => {
-    if (!('Notification' in window)) {
-      console.warn('Browser does not support notifications');
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setPermission('unsupported');
       return;
     }
     setPermission(Notification.permission);
+    try {
+      setDismissed(window.localStorage.getItem(PUSH_BANNER_DISMISS_PREF) === '1');
+    } catch {
+      setDismissed(false);
+    }
+    const unsub = auth?.onAuthStateChanged?.((u) => {
+      setIsSignedIn(Boolean(u));
+    });
+    return () => unsub?.();
   }, []);
 
   const requestPermission = async () => {
-    try {
-      const result = await Notification.requestPermission();
-      setPermission(result);
-      if (result === 'granted') {
-        const messaging = getMessaging();
-        const token = await getToken(messaging, { vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY });
-        console.log('FCM token', token);
-        // Optionally store token in Firestore linked to auth.currentUser.uid
-      }
-    } catch (e) {
-      console.error('Permission request error', e);
-    }
+    const uid = auth?.currentUser?.uid;
+    if (!uid) return;
+    const result = await ensurePushTokenForUser(uid);
+    setPermission(result.permission);
   };
 
-  if (permission === 'granted') return null;
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(PUSH_BANNER_DISMISS_PREF, '1');
+    } catch {}
+  };
+
+  // Never show to logged-out visitors, or if already granted/denied/unsupported/dismissed
+  if (!isSignedIn || dismissed || permission !== 'default') return null;
 
   return (
-    <div className="p-2 bg-gray-100 border-b flex items-center justify-between">
-      <span className="text-sm">Enable push notifications to stay up‑to‑date.</span>
-      <button onClick={requestPermission} className="ml-2 px-3 py-1 bg-blue-600 text-white rounded">
-        Enable
-      </button>
+    <div className="px-3 py-2 bg-card border-b border-border/60 flex items-center justify-between gap-3 text-xs">
+      <span className="text-muted-foreground">Turn on push alerts for messages, comments, and live rooms.</span>
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={handleDismiss}
+          className="px-2 py-1 text-muted-foreground hover:text-foreground rounded-md"
+        >
+          Not now
+        </button>
+        <button
+          type="button"
+          onClick={requestPermission}
+          className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-md"
+        >
+          Enable
+        </button>
+      </div>
     </div>
   );
 };

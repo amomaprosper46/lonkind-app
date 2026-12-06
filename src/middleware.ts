@@ -28,6 +28,7 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   res.headers.set('X-Content-Type-Options', 'nosniff');
   res.headers.set('X-Frame-Options', 'DENY');
   res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   return res;
 }
 
@@ -48,21 +49,25 @@ export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const origin = req.headers.get('origin') || '';
 
-  // Canonicalize legacy Firebase Hosting browser visits to https://lonkind.com
+  // Canonicalize HTTP or www/legacy Firebase Hosting browser visits to https://lonkind.com (301 permanent)
   const rawHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
     .split(',')[0]
     .trim()
     .toLowerCase()
     .replace(/:\d+$/, '');
+  const forwardedProto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
 
   if (
-    LEGACY_FIREBASE_HOSTS.has(rawHost) &&
     (req.method === 'GET' || req.method === 'HEAD') &&
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/__/auth') &&
     !pathname.startsWith('/_next/')
   ) {
-    return NextResponse.redirect(`https://lonkind.com${pathname}${search}`, 301);
+    const isLegacyOrWwwHost = LEGACY_FIREBASE_HOSTS.has(rawHost) || rawHost === 'www.lonkind.com';
+    const isInsecureProdHttp = rawHost === 'lonkind.com' && forwardedProto === 'http';
+    if (isLegacyOrWwwHost || isInsecureProdHttp) {
+      return applySecurityHeaders(NextResponse.redirect(`https://lonkind.com${pathname}${search}`, 301));
+    }
   }
 
   if (pathname.startsWith('/api/')) {

@@ -110,5 +110,33 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
 }
 
 export default function HomePage() {
-  return <SocialHomePage />;
+  const siteUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
+  const structuredData = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        name: 'Lonkind Technologies',
+        url: siteUrl,
+        logo: `${siteUrl}/logo.png`,
+        description:
+          'Lonkind is a connected social networking and creator platform for feeds, communities, messaging, calls, live streaming, virtual gifts, and marketplace commerce.',
+      },
+      {
+        '@type': 'WebSite',
+        name: 'Lonkind',
+        url: siteUrl,
+      },
+    ],
+  };
+
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+      />
+      <SocialHomePage />
+    </>
+  );
 }

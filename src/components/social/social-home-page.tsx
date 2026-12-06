@@ -8,7 +8,7 @@ import {
 } from '@/components/social/sign-up-form';
 import { ForgotPasswordOtpDialog } from '@/components/social/forgot-password-otp-dialog';
 import { SignInForm } from '@/components/social/sign-in-form';
-import { Loader2, WifiOff, AlertTriangle } from 'lucide-react';
+import { Loader2, WifiOff, AlertTriangle, Radio, MessageSquare, Store, Users, ArrowRight } from 'lucide-react';
 import SocialDashboard from './social-dashboard';
 import { auth, db, isFirebaseConfigValid } from '@/lib/firebase';
 import { signOut, User, RecaptchaVerifier, updateProfile } from 'firebase/auth';
@@ -243,6 +243,15 @@ function SocialHomePageInner() {
   const [showTutorial, setShowTutorial] = React.useState(false);
   
   const [isResetDialogOpen, setIsResetDialogOpen] = React.useState(false);
+  const [hasStoredSession, setHasStoredSession] = React.useState(false);
+
+  React.useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(VERIFIED_SESSION_UID_KEY)) {
+        setHasStoredSession(true);
+      }
+    } catch {}
+  }, []);
 
   // Guest Live Stream Viewer State (for direct shared ?live=HOST_UID links)
   const [guestLiveHostUid, setGuestLiveHostUid] = React.useState<string | null>(null);
@@ -434,7 +443,9 @@ function SocialHomePageInner() {
     await signOut(auth);
   };
 
-  if (isLoading) {
+  // Show the authenticated boot skeleton ONLY when a returning verified session is hydrating.
+  // For crawlers, SSR, and first-time visitors, immediately render the semantic public landing & sign-in page.
+  if (isLoading && hasStoredSession) {
     return <AppShellBootSkeleton />;
   }
 
@@ -568,75 +579,177 @@ function SocialHomePageInner() {
             <div className="absolute bottom-0 right-1/4 w-[380px] h-[260px] rounded-full bg-sky-500/5 blur-[100px]" />
           </div>
 
-          {/* Direct Centered Sign In / Sign Up Entry View (Zero Splash Screen or Get Started Barrier) */}
-          <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10 sm:py-12">
-            <div className="w-full max-w-md space-y-6">
-              {/* Lonkind Brand Header */}
-              <div className="flex flex-col items-center text-center space-y-2.5">
-                <Link href="/" className="inline-flex flex-col items-center gap-2 group">
-                  <Image
-                    src="/logo.png"
-                    alt="Lonkind Logo"
-                    width={56}
-                    height={56}
-                    priority
-                    className="h-14 w-14 rounded-2xl object-cover border border-cyan-400/40 shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
-                  />
-                  <span className="text-2xl font-black tracking-tight text-foreground">
-                    Lonkind
-                  </span>
-                </Link>
-                <p className="text-sm text-muted-foreground">
-                  {authView === 'signIn'
-                    ? 'Sign in to connect, share, message, and explore Lonkind.'
-                    : 'Create your Lonkind account in under a minute.'}
-                </p>
-              </div>
+          {/* Public Top Navigation Header (Server-Rendered for Crawlers & First-Time Visitors) */}
+          <header className="relative z-10 w-full border-b border-border/60 bg-background/85 backdrop-blur-xl">
+            <div className="container max-w-6xl mx-auto h-16 px-4 flex items-center justify-between gap-4">
+              <Link href="/" className="inline-flex items-center gap-2.5 group">
+                <Image
+                  src="/logo.png"
+                  alt="Lonkind Logo"
+                  width={36}
+                  height={36}
+                  priority
+                  className="h-9 w-9 rounded-xl object-cover border border-cyan-400/40 shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
+                />
+                <span className="text-lg sm:text-xl font-black tracking-tight text-foreground">
+                  Lonkind
+                </span>
+              </Link>
 
-              {/* Centered Auth Card */}
-              <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
-                {authView === 'signIn' ? (
-                  <>
-                    <CardHeader className="pb-3 text-center">
-                      <CardTitle className="text-xl font-extrabold">Sign In</CardTitle>
-                      <CardDescription className="text-xs sm:text-sm">
-                        Sign in with your email or phone number to access Lonkind.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <SignInForm
-                        onSignIn={handleAuthSuccess}
-                        onForgotPassword={() => setIsResetDialogOpen(true)}
-                        onShowSignUp={() => router.push('/signup')}
-                      />
-                    </CardContent>
-                  </>
-                ) : (
-                  <>
-                    <CardHeader className="pb-3 text-center">
-                      <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
-                      <CardDescription className="text-xs sm:text-sm">
-                        Join Lonkind — your all-in-one global social media platform.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <SignUpForm
-                        onSignUp={handleAuthSuccess}
-                        onShowSignIn={() => setAuthView('signIn')}
-                      />
-                    </CardContent>
-                  </>
-                )}
-              </Card>
+              <nav aria-label="Public navigation" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm font-medium">
+                <Link
+                  href="/marketplace"
+                  className="px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors"
+                >
+                  Marketplace
+                </Link>
+                <Link
+                  href="/about"
+                  className="hidden sm:inline-block px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors"
+                >
+                  About
+                </Link>
+                <Link
+                  href="/contact"
+                  className="hidden md:inline-block px-2.5 py-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors"
+                >
+                  Support
+                </Link>
+                <Link href="/signup">
+                  <Button size="sm" className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold h-8 px-3">
+                    Create Account
+                  </Button>
+                </Link>
+              </nav>
+            </div>
+          </header>
+
+          {/* Server-Rendered Public Landing & Direct Sign-In Experience */}
+          <main className="relative z-10 flex-1 flex items-center py-8 sm:py-12 px-4">
+            <div className="container max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+              {/* Left Column: Semantic Brand Narrative & Platform Overview */}
+              <section aria-labelledby="lonkind-hero-heading" className="lg:col-span-7 space-y-6 text-center lg:text-left">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/25 text-indigo-400 text-xs font-semibold">
+                  <span>Connected Social &amp; Creator Ecosystem</span>
+                </div>
+
+                <div className="space-y-3">
+                  <h1
+                    id="lonkind-hero-heading"
+                    className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.1]"
+                  >
+                    Connect. Create. Earn. Belong.
+                  </h1>
+                  <p className="text-sm sm:text-base text-muted-foreground max-w-2xl mx-auto lg:mx-0 leading-relaxed">
+                    Lonkind brings social feeds, real-time messaging and calls, live streaming with interactive
+                    virtual gifts, and a hybrid community marketplace together in one fast platform.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                  <div className="rounded-2xl border border-border/60 bg-card/70 p-4 space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <Users className="h-4 w-4 text-indigo-400 shrink-0" />
+                      <span>Social Feeds &amp; Communities</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Share posts, photos, and videos, follow creators, and stay close with friends and groups.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-border/60 bg-card/70 p-4 space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <MessageSquare className="h-4 w-4 text-sky-400 shrink-0" />
+                      <span>Real-Time Chat &amp; Calls</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Direct messages, voice notes, and audio or video calls designed for everyday conversations.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-border/60 bg-card/70 p-4 space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <Radio className="h-4 w-4 text-rose-400 shrink-0" />
+                      <span>Live Streaming &amp; Virtual Gifts</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Host interactive broadcasts with co-hosts and let supporters send virtual gifts in real time.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-border/60 bg-card/70 p-4 space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <Store className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <span>Hybrid Marketplace</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Browse local community listings or unlock creator digital products and services directly.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
+                  <Link href="/signup">
+                    <Button className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold gap-1.5 shadow-md">
+                      Get Started Free <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </Link>
+                  <Link href="/marketplace">
+                    <Button variant="outline" className="rounded-xl font-semibold gap-1.5">
+                      <Store className="h-4 w-4 text-emerald-500" />
+                      Explore Marketplace
+                    </Button>
+                  </Link>
+                </div>
+              </section>
+
+              {/* Right Column: Direct Sign-In / Sign-Up Card */}
+              <div className="lg:col-span-5 w-full max-w-md mx-auto">
+                <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
+                  {authView === 'signIn' ? (
+                    <>
+                      <CardHeader className="pb-3 text-center">
+                        <CardTitle className="text-xl font-extrabold">Sign In to Lonkind</CardTitle>
+                        <CardDescription className="text-xs sm:text-sm">
+                          Sign in with your email or phone number to access your feed, chats, and live rooms.
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <SignInForm
+                          onSignIn={handleAuthSuccess}
+                          onForgotPassword={() => setIsResetDialogOpen(true)}
+                          onShowSignUp={() => router.push('/signup')}
+                        />
+                      </CardContent>
+                    </>
+                  ) : (
+                    <>
+                      <CardHeader className="pb-3 text-center">
+                        <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
+                        <CardDescription className="text-xs sm:text-sm">
+                          Join Lonkind — your connected social networking and creator platform.
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <SignUpForm
+                          onSignUp={handleAuthSuccess}
+                          onShowSignIn={() => setAuthView('signIn')}
+                        />
+                      </CardContent>
+                    </>
+                  )}
+                </Card>
+              </div>
             </div>
           </main>
 
           {/* Public Legal & SEO Footer (Accessible Without Login) */}
           <footer className="relative z-10 py-5 border-t border-border/60 bg-background/80 backdrop-blur-sm">
-            <div className="container max-w-4xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
+            <div className="container max-w-5xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
               <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
               <span className="hidden sm:inline opacity-50">•</span>
               <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/marketplace" className="hover:text-primary hover:underline transition-colors">Marketplace</Link>
+              <span className="hidden sm:inline opacity-50">•</span>
+              <Link href="/rules" className="hover:text-primary hover:underline transition-colors">Community Rules</Link>
               <span className="hidden sm:inline opacity-50">•</span>
               <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
               <span className="hidden sm:inline opacity-50">•</span>
