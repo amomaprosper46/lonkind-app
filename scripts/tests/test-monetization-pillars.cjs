@@ -320,6 +320,39 @@ async function main() {
     assert.strictEqual(popupHelper.sanitizeInternalReturnPath('//evil.com'), null);
   });
 
+  await runTest('16. Hybrid Marketplace: supports local physical + digital creator listings, DM chat, and safe images', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.strictEqual(creatorMonetization.sanitizeListingType('physical'), 'physical');
+    assert.strictEqual(creatorMonetization.sanitizeListingType('digital'), 'digital');
+    assert.strictEqual(creatorMonetization.sanitizeListingType('unknown'), 'digital');
+    assert.strictEqual(creatorMonetization.sanitizePhysicalMarketplaceCategory('Phones & Gadgets'), 'Phones & Gadgets');
+    assert.strictEqual(creatorMonetization.sanitizeItemCondition('Like New'), 'Like New');
+    assert.strictEqual(creatorMonetization.sanitizeMarketplaceCurrency('usd'), 'USD');
+    assert.strictEqual(creatorMonetization.sanitizeMarketplaceCurrency('FAKE'), 'NGN');
+
+    const safeImgs = creatorMonetization.sanitizeMarketplaceImages([
+      'https://lonkind.com/a.jpg',
+      'javascript:alert(1)',
+      'https://lonkind.com/b.jpg',
+      'https://lonkind.com/c.jpg',
+      'https://lonkind.com/d.jpg',
+      'https://lonkind.com/e.jpg',
+    ]);
+    assert.strictEqual(safeImgs.length, 4, 'Must cap gallery at 4 safe images');
+    assert.strictEqual(safeImgs.some((u) => u.startsWith('javascript:')), false, 'Must reject unsafe image schemes');
+
+    const apiSrc = read('src/app/api/marketplace/route.ts');
+    assert.ok(apiSrc.includes("action === 'update_listing'"), 'Marketplace API must support editing listings');
+    assert.ok(apiSrc.includes("action === 'delete_listing'"), 'Marketplace API must support deleting listings');
+    assert.ok(apiSrc.includes("action === 'contact_seller'"), 'Marketplace API must support DM contact_seller');
+    assert.ok(apiSrc.includes('PHYSICAL_USE_CHAT'), 'Marketplace API must prevent Coin debit on physical chat-to-buy items');
+
+    const hubSrc = read('src/components/social/creator-monetization-hub.tsx');
+    const profileSrc = read('src/components/social/profile-view.tsx');
+    assert.ok(hubSrc.includes('<HybridMarketplaceView'), 'Marketplace hub must render HybridMarketplaceView');
+    assert.ok(profileSrc.includes('<ProfileShopTab'), 'ProfileView must expose creator/seller Shop tab');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

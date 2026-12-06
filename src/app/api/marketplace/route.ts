@@ -20,7 +20,12 @@ import {
   isSafeDeliveryUrl,
   MARKETPLACE_MAX_COINS,
   MARKETPLACE_MIN_COINS,
+  sanitizeItemCondition,
+  sanitizeListingType,
   sanitizeMarketplaceCategory,
+  sanitizeMarketplaceCurrency,
+  sanitizeMarketplaceImages,
+  sanitizePhysicalMarketplaceCategory,
 } from '@/lib/creator-monetization';
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +40,11 @@ export async function GET(req: NextRequest) {
   try {
     const scope = req.nextUrl.searchParams.get('scope') || '';
     const category = req.nextUrl.searchParams.get('category') || '';
+    const listingTypeFilter = (req.nextUrl.searchParams.get('listingType') || 'all').toLowerCase();
     const creatorUidFilter = req.nextUrl.searchParams.get('creatorUid') || '';
+    const searchQuery = (req.nextUrl.searchParams.get('q') || '').trim().toLowerCase();
+    const locationFilter = (req.nextUrl.searchParams.get('location') || '').trim().toLowerCase();
+    const sortBy = (req.nextUrl.searchParams.get('sort') || 'newest').toLowerCase();
 
     let viewerUid = '';
     const authHeader = req.headers.get('Authorization') || '';
@@ -100,28 +109,71 @@ export async function GET(req: NextRequest) {
       queryRef = queryRef.where('creatorUid', '==', creatorUidFilter);
     }
 
-    const snap = await queryRef.limit(50).get();
-    const listings = snap.docs
+    const snap = await queryRef.limit(120).get();
+    let listings = snap.docs
       .map((d) => {
         const data = d.data();
+        const listingType = sanitizeListingType(data.listingType);
+        const images = sanitizeMarketplaceImages(data.images, data.coverImageUrl);
         return {
           id: d.id,
+          listingType,
           creatorUid: data.creatorUid,
           creatorName: data.creatorName || 'Creator',
           creatorHandle: data.creatorHandle || 'creator',
           creatorAvatar: data.creatorAvatar || '',
+          creatorVerified: Boolean(data.creatorVerified),
           title: data.title || '',
           description: data.description || '',
-          category: data.category || 'Digital Downloads',
-          coverImageUrl: data.coverImageUrl || '',
+          category: data.category || (listingType === 'physical' ? 'Other Items' : 'Digital Downloads'),
+          coverImageUrl: images[0] || data.coverImageUrl || '',
+          images,
           priceCoins: Number(data.priceCoins || 0),
+          fiatPrice: Number(data.fiatPrice || 0),
+          fiatCurrency: sanitizeMarketplaceCurrency(data.fiatCurrency || 'NGN'),
+          condition: listingType === 'physical' ? sanitizeItemCondition(data.condition) : null,
+          location: listingType === 'physical' ? String(data.location || '') : '',
           salesCount: Number(data.salesCount || 0),
+          inquiriesCount: Number(data.inquiriesCount || 0),
           status: data.status || 'active',
           createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
         };
       })
-      .filter((item) => (!category || category === 'All' ? true : item.category === category))
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      .filter((item) => {
+        if (listingTypeFilter === 'digital' || listingTypeFilter === 'physical') {
+          if (item.listingType !== listingTypeFilter) return false;
+        }
+        if (category && category !== 'All' && item.category !== category) return false;
+        if (locationFilter) {
+          const locHay = (item.location || '').toLowerCase();
+          if (!locHay.includes(locationFilter)) return false;
+        }
+        if (searchQuery) {
+          const hay = `${item.title} ${item.description} ${item.category} ${item.creatorName} ${item.creatorHandle} ${item.location}`.toLowerCase();
+          if (!hay.includes(searchQuery)) return false;
+        }
+        return true;
+      });
+
+    if (sortBy === 'popular') {
+      listings = listings.sort(
+        (a, b) => (b.salesCount + b.inquiriesCount) - (a.salesCount + a.inquiriesCount)
+      );
+    } else if (sortBy === 'price_low') {
+      listings = listings.sort((a, b) => {
+        const pa = a.listingType === 'physical' ? a.fiatPrice : a.priceCoins;
+        const pb = b.listingType === 'physical' ? b.fiatPrice : b.priceCoins;
+        return pa - pb;
+      });
+    } else if (sortBy === 'price_high') {
+      listings = listings.sort((a, b) => {
+        const pa = a.listingType === 'physical' ? a.fiatPrice : a.priceCoins;
+        const pb = b.listingType === 'physical' ? b.fiatPrice : b.priceCoins;
+        return pb - pa;
+      });
+    } else {
+      listings = listings.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    }
 
     return NextResponse.json({ listings });
   } catch (err: any) {
@@ -167,21 +219,83 @@ export async function POST(req: NextRequest) {
     const action = String(body.action || '');
 
     if (action === 'create_listing') {
-      const creatorAgeGate = await assertAdultUserForAction(uid, 'creator marketplace monetization');
+      const creatorAgeGate = await assertAdultUserForAction(uid, 'marketplace selling');
       if (!creatorAgeGate.allowed) {
         return NextResponse.json({ error: creatorAgeGate.error }, { status: 403 });
       }
+      const listingType = sanitizeListingType(body.listingType);
       const title = sanitizePlainText(body.title, 90);
-      const description = sanitizePlainText(body.description, 400);
-      const category = sanitizeMarketplaceCategory(body.category);
-      const priceCoins = Math.floor(Number(body.priceCoins || 0));
-      const coverImageUrl = String(body.coverImageUrl || '').trim();
-      const deliveryUrl = String(body.deliveryUrl || '').trim();
-      const deliveryInstructions = sanitizePlainText(body.deliveryInstructions, 400);
+      const description = sanitizePlainText(body.description, 800);
+      const images = sanitizeMarketplaceImages(body.images, body.coverImageUrl);
+      const coverImageUrl = images[0] || '';
 
       if (!title || title.length < 3) {
-        return NextResponse.json({ error: 'Product or service title must be at least 3 characters.' }, { status: 400 });
+        return NextResponse.json({ error: 'Listing title must be at least 3 characters.' }, { status: 400 });
       }
+
+      const userSnap = await adminDb.collection('users').doc(uid).get();
+      const userData = userSnap.exists ? userSnap.data()! : {};
+      const listingRef = adminDb.collection('marketplace_listings').doc();
+
+      if (listingType === 'physical') {
+        const category = sanitizePhysicalMarketplaceCategory(body.category);
+        const condition = sanitizeItemCondition(body.condition);
+        const fiatCurrency = sanitizeMarketplaceCurrency(body.fiatCurrency);
+        const fiatPrice = Number(Number(body.fiatPrice || 0).toFixed(2));
+        const location = sanitizePlainText(body.location, 80);
+
+        if (!Number.isFinite(fiatPrice) || fiatPrice <= 0 || fiatPrice > 500_000_000) {
+          return NextResponse.json(
+            { error: 'Please enter a valid price greater than 0.' },
+            { status: 400 }
+          );
+        }
+        if (!location || location.length < 2) {
+          return NextResponse.json(
+            { error: 'Please enter your city or location (e.g. Lagos, Nigeria).' },
+            { status: 400 }
+          );
+        }
+
+        await listingRef.set({
+          listingType: 'physical',
+          creatorUid: uid,
+          creatorName: userData.name || 'Member',
+          creatorHandle: userData.handle || userData.username || 'member',
+          creatorAvatar: userData.avatarUrl || '',
+          creatorVerified: Boolean(userData.isVerified || userData.isPro),
+          title,
+          description,
+          category,
+          condition,
+          location,
+          fiatPrice,
+          fiatCurrency,
+          priceCoins: 0,
+          coverImageUrl,
+          images,
+          deliveryUrl: '',
+          deliveryInstructions: '',
+          salesCount: 0,
+          inquiriesCount: 0,
+          status: 'active',
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return NextResponse.json({
+          success: true,
+          listingId: listingRef.id,
+          message: `"${title}" is now live in the Lonkind Community Market! Buyers can message you directly.`,
+        });
+      }
+
+      // Digital Creator Product / Service (preserves existing 90% creator / 10% platform Coin split)
+      const category = sanitizeMarketplaceCategory(body.category);
+      const priceCoins = Math.floor(Number(body.priceCoins || 0));
+      const deliveryUrl = String(body.deliveryUrl || '').trim();
+      const deliveryInstructions = sanitizePlainText(body.deliveryInstructions, 500);
+
       if (priceCoins < MARKETPLACE_MIN_COINS || priceCoins > MARKETPLACE_MAX_COINS) {
         return NextResponse.json(
           {
@@ -203,23 +317,25 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const userSnap = await adminDb.collection('users').doc(uid).get();
-      const userData = userSnap.exists ? userSnap.data()! : {};
-      const listingRef = adminDb.collection('marketplace_listings').doc();
-
       await listingRef.set({
+        listingType: 'digital',
         creatorUid: uid,
         creatorName: userData.name || 'Creator',
         creatorHandle: userData.handle || userData.username || 'creator',
         creatorAvatar: userData.avatarUrl || '',
+        creatorVerified: Boolean(userData.isVerified || userData.isPro),
         title,
         description,
         category,
-        coverImageUrl: coverImageUrl.startsWith('https://') || coverImageUrl.startsWith('/') ? coverImageUrl : '',
+        coverImageUrl,
+        images,
         priceCoins,
+        fiatPrice: 0,
+        fiatCurrency: 'NGN',
         deliveryUrl,
         deliveryInstructions,
         salesCount: 0,
+        inquiriesCount: 0,
         status: 'active',
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
@@ -228,13 +344,96 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         listingId: listingRef.id,
-        message: `"${title}" is now live in the Lonkind Creator Marketplace (you keep 90% of every sale!).`,
+        message: `"${title}" is now live in the Lonkind Creator Shop (you keep 90% of every sale!).`,
       });
+    }
+
+    if (action === 'update_listing') {
+      const listingId = String(body.listingId || '').trim();
+      if (!listingId) return NextResponse.json({ error: 'Listing ID required.' }, { status: 400 });
+
+      const ref = adminDb.collection('marketplace_listings').doc(listingId);
+      const snap = await ref.get();
+      if (!snap.exists || snap.data()?.creatorUid !== uid) {
+        return NextResponse.json({ error: 'Listing not found or unauthorized.' }, { status: 404 });
+      }
+
+      const existing = snap.data()!;
+      const listingType = sanitizeListingType(existing.listingType);
+      const title = sanitizePlainText(body.title ?? existing.title, 90);
+      const description = sanitizePlainText(body.description ?? existing.description, 800);
+      const images =
+        body.images !== undefined
+          ? sanitizeMarketplaceImages(body.images, body.coverImageUrl)
+          : sanitizeMarketplaceImages(existing.images, existing.coverImageUrl);
+
+      if (!title || title.length < 3) {
+        return NextResponse.json({ error: 'Title must be at least 3 characters.' }, { status: 400 });
+      }
+
+      const patch: Record<string, any> = {
+        title,
+        description,
+        images,
+        coverImageUrl: images[0] || '',
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      if (listingType === 'physical') {
+        const fiatPrice = Number(Number(body.fiatPrice ?? existing.fiatPrice ?? 0).toFixed(2));
+        const location = sanitizePlainText(body.location ?? existing.location, 80);
+        if (!Number.isFinite(fiatPrice) || fiatPrice <= 0 || fiatPrice > 500_000_000) {
+          return NextResponse.json({ error: 'Please enter a valid price greater than 0.' }, { status: 400 });
+        }
+        if (!location || location.length < 2) {
+          return NextResponse.json({ error: 'Location is required.' }, { status: 400 });
+        }
+        patch.category = sanitizePhysicalMarketplaceCategory(body.category ?? existing.category);
+        patch.condition = sanitizeItemCondition(body.condition ?? existing.condition);
+        patch.fiatPrice = fiatPrice;
+        patch.fiatCurrency = sanitizeMarketplaceCurrency(body.fiatCurrency ?? existing.fiatCurrency);
+        patch.location = location;
+      } else {
+        const priceCoins = Math.floor(Number(body.priceCoins ?? existing.priceCoins ?? 0));
+        const deliveryUrl = String(body.deliveryUrl ?? existing.deliveryUrl ?? '').trim();
+        const deliveryInstructions = sanitizePlainText(
+          body.deliveryInstructions ?? existing.deliveryInstructions ?? '',
+          500
+        );
+        if (priceCoins < MARKETPLACE_MIN_COINS || priceCoins > MARKETPLACE_MAX_COINS) {
+          return NextResponse.json(
+            {
+              error: `Price must be between ${MARKETPLACE_MIN_COINS.toLocaleString()} and ${MARKETPLACE_MAX_COINS.toLocaleString()} Coins.`,
+            },
+            { status: 400 }
+          );
+        }
+        if (deliveryUrl && !isSafeDeliveryUrl(deliveryUrl)) {
+          return NextResponse.json(
+            { error: 'Delivery URL must be a safe https:// link.' },
+            { status: 400 }
+          );
+        }
+        if (!deliveryUrl && !deliveryInstructions) {
+          return NextResponse.json(
+            { error: 'Provide either a safe download link or fulfillment instructions.' },
+            { status: 400 }
+          );
+        }
+        patch.category = sanitizeMarketplaceCategory(body.category ?? existing.category);
+        patch.priceCoins = priceCoins;
+        patch.deliveryUrl = deliveryUrl;
+        patch.deliveryInstructions = deliveryInstructions;
+      }
+
+      await ref.update(patch);
+      return NextResponse.json({ success: true, listingId, message: 'Listing updated successfully.' });
     }
 
     if (action === 'toggle_listing') {
       const listingId = String(body.listingId || '').trim();
-      const nextStatus = body.status === 'paused' ? 'paused' : 'active';
+      const rawStatus = String(body.status || 'active');
+      const nextStatus = rawStatus === 'paused' ? 'paused' : rawStatus === 'sold' ? 'sold' : 'active';
       if (!listingId) return NextResponse.json({ error: 'Listing ID required.' }, { status: 400 });
 
       const ref = adminDb.collection('marketplace_listings').doc(listingId);
@@ -244,6 +443,121 @@ export async function POST(req: NextRequest) {
       }
       await ref.update({ status: nextStatus, updatedAt: FieldValue.serverTimestamp() });
       return NextResponse.json({ success: true, listingId, status: nextStatus });
+    }
+
+    if (action === 'delete_listing') {
+      const listingId = String(body.listingId || '').trim();
+      if (!listingId) return NextResponse.json({ error: 'Listing ID required.' }, { status: 400 });
+
+      const ref = adminDb.collection('marketplace_listings').doc(listingId);
+      const [snap, callerSnap] = await Promise.all([
+        ref.get(),
+        adminDb.collection('users').doc(uid).get(),
+      ]);
+      const isSuperAdmin = callerSnap.exists && callerSnap.data()?.role === 'super_admin';
+      if (!snap.exists || (snap.data()?.creatorUid !== uid && !isSuperAdmin)) {
+        return NextResponse.json({ error: 'Listing not found or unauthorized.' }, { status: 404 });
+      }
+      await ref.delete();
+      return NextResponse.json({ success: true, listingId, message: 'Listing deleted.' });
+    }
+
+    if (action === 'contact_seller') {
+      const listingId = String(body.listingId || '').trim();
+      const customNote = sanitizePlainText(body.message || '', 300);
+      if (!listingId) return NextResponse.json({ error: 'Listing ID required.' }, { status: 400 });
+
+      const listingRef = adminDb.collection('marketplace_listings').doc(listingId);
+      const [listingSnap, buyerSnap] = await Promise.all([
+        listingRef.get(),
+        adminDb.collection('users').doc(uid).get(),
+      ]);
+      if (!listingSnap.exists) {
+        return NextResponse.json({ error: 'Listing not found.' }, { status: 404 });
+      }
+
+      const listing = listingSnap.data()!;
+      const sellerUid = String(listing.creatorUid || '');
+      if (!sellerUid || sellerUid === uid) {
+        return NextResponse.json({ error: 'You cannot message yourself about your own listing.' }, { status: 400 });
+      }
+
+      const sellerSnap = await adminDb.collection('users').doc(sellerUid).get();
+      const buyerData = buyerSnap.exists ? buyerSnap.data()! : {};
+      const sellerData = sellerSnap.exists ? sellerSnap.data()! : {};
+
+      // Find or create existing 1-on-1 DM conversation between buyer and seller
+      const existingConvosSnap = await adminDb
+        .collection('conversations')
+        .where('participantUids', 'array-contains', uid)
+        .limit(50)
+        .get();
+
+      let conversationId = '';
+      for (const docSnap of existingConvosSnap.docs) {
+        const uids: string[] = Array.isArray(docSnap.data()?.participantUids)
+          ? docSnap.data()!.participantUids
+          : [];
+        if (uids.length === 2 && uids.includes(sellerUid)) {
+          conversationId = docSnap.id;
+          break;
+        }
+      }
+
+      if (!conversationId) {
+        const newConvoRef = await adminDb.collection('conversations').add({
+          participantUids: [uid, sellerUid],
+          participants: [
+            { uid, name: buyerData.name || 'Buyer', avatarUrl: buyerData.avatarUrl || '' },
+            { uid: sellerUid, name: listing.creatorName || sellerData.name || 'Seller', avatarUrl: listing.creatorAvatar || sellerData.avatarUrl || '' },
+          ],
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        conversationId = newConvoRef.id;
+      }
+
+      const priceDisplay =
+        sanitizeListingType(listing.listingType) === 'physical'
+          ? `${sanitizeMarketplaceCurrency(listing.fiatCurrency)} ${Number(listing.fiatPrice || 0).toLocaleString()}`
+          : `${Number(listing.priceCoins || 0).toLocaleString()} Coins`;
+
+      const inquiryText =
+        customNote ||
+        `Hi! I'm interested in "${listing.title}" (${priceDisplay}) on Lonkind Marketplace. Is it still available?`;
+
+      await Promise.all([
+        adminDb.collection('conversations').doc(conversationId).collection('messages').add({
+          senderId: uid,
+          text: `${inquiryText}\n\nItem: https://lonkind.com/marketplace?item=${listingId}`,
+          type: 'text',
+          marketplaceListingId: listingId,
+          timestamp: FieldValue.serverTimestamp(),
+        }),
+        adminDb.collection('conversations').doc(conversationId).set(
+          {
+            lastMessage: inquiryText,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        listingRef.update({ inquiriesCount: FieldValue.increment(1) }).catch(() => {}),
+        adminDb.collection('users').doc(sellerUid).collection('notifications').add({
+          type: 'marketplace_inquiry',
+          senderId: uid,
+          senderName: buyerData.name || 'A buyer',
+          message: `inquired about "${listing.title}" on Marketplace`,
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        }),
+      ]);
+
+      return NextResponse.json({
+        success: true,
+        conversationId,
+        sellerHandle: listing.creatorHandle || sellerData.handle || '',
+        message: 'Inquiry sent to seller! Opening your Lonkind Messages.',
+      });
     }
 
     if (action === 'purchase') {
@@ -288,6 +602,9 @@ export async function POST(req: NextRequest) {
         if (!buyerSnap.exists) throw new Error('BUYER_NOT_FOUND');
 
         const listing = listingSnap.data()!;
+        if (sanitizeListingType(listing.listingType) === 'physical') {
+          throw new Error('PHYSICAL_USE_CHAT');
+        }
         const creatorUid = String(listing.creatorUid || '');
         if (!creatorUid || creatorUid === uid) {
           throw new Error('CANNOT_BUY_OWN_LISTING');
@@ -461,6 +778,12 @@ export async function POST(req: NextRequest) {
           code: 'INSUFFICIENT_COINS',
         },
         { status: 402 }
+      );
+    }
+    if (err?.message === 'PHYSICAL_USE_CHAT') {
+      return NextResponse.json(
+        { error: 'Local physical items use direct Message Seller chat rather than Coin checkout.' },
+        { status: 400 }
       );
     }
     if (err?.message === 'CANNOT_BUY_OWN_LISTING') {

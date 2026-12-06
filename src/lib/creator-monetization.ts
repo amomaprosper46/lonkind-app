@@ -23,7 +23,41 @@ export const MARKETPLACE_CATEGORIES = [
   'Shoutouts & Services',
 ] as const;
 
+export const PHYSICAL_MARKETPLACE_CATEGORIES = [
+  'Phones & Gadgets',
+  'Fashion & Beauty',
+  'Electronics',
+  'Home & Living',
+  'Vehicles & Parts',
+  'Local Services',
+  'Art & Collectibles',
+  'Other Items',
+] as const;
+
+export const MARKETPLACE_ITEM_CONDITIONS = [
+  'New',
+  'Like New',
+  'Used',
+  'Refurbished',
+  'Service',
+] as const;
+
+export const MARKETPLACE_FIAT_CURRENCIES = [
+  'NGN',
+  'USD',
+  'GBP',
+  'EUR',
+  'GHS',
+  'KES',
+  'ZAR',
+] as const;
+
+export type MarketplaceListingType = 'digital' | 'physical';
 export type MarketplaceCategory = (typeof MARKETPLACE_CATEGORIES)[number];
+export type PhysicalMarketplaceCategory = (typeof PHYSICAL_MARKETPLACE_CATEGORIES)[number];
+export type AnyMarketplaceCategory = MarketplaceCategory | PhysicalMarketplaceCategory;
+export type MarketplaceItemCondition = (typeof MARKETPLACE_ITEM_CONDITIONS)[number];
+export type MarketplaceFiatCurrency = (typeof MARKETPLACE_FIAT_CURRENCIES)[number];
 
 export interface RevenueSplit {
   totalCoins: number;
@@ -89,10 +123,55 @@ export function isSafeDeliveryUrl(raw: string): boolean {
   }
 }
 
+export function sanitizeListingType(raw: unknown): MarketplaceListingType {
+  return String(raw || '').trim().toLowerCase() === 'physical' ? 'physical' : 'digital';
+}
+
 export function sanitizeMarketplaceCategory(raw: unknown): MarketplaceCategory {
   const str = String(raw || '').trim().toLowerCase();
   const match = MARKETPLACE_CATEGORIES.find((c) => c.toLowerCase() === str);
   return match || 'Digital Downloads';
+}
+
+export function sanitizePhysicalMarketplaceCategory(raw: unknown): PhysicalMarketplaceCategory {
+  const str = String(raw || '').trim().toLowerCase();
+  const match = PHYSICAL_MARKETPLACE_CATEGORIES.find((c) => c.toLowerCase() === str);
+  return match || 'Other Items';
+}
+
+export function sanitizeItemCondition(raw: unknown): MarketplaceItemCondition {
+  const str = String(raw || '').trim().toLowerCase();
+  const match = MARKETPLACE_ITEM_CONDITIONS.find((c) => c.toLowerCase() === str);
+  return match || 'New';
+}
+
+export function sanitizeMarketplaceCurrency(raw: unknown): MarketplaceFiatCurrency {
+  const upper = String(raw || 'NGN').trim().toUpperCase();
+  const match = MARKETPLACE_FIAT_CURRENCIES.find((c) => c === upper);
+  return match || 'NGN';
+}
+
+export function sanitizeMarketplaceImages(raw: unknown, fallbackCover?: string): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const cleaned: string[] = [];
+  for (const item of list) {
+    const url = String(item || '').trim();
+    if (url.length <= 2048 && (url.startsWith('https://') || url.startsWith('/')) && !/[\s<>'"`]/.test(url)) {
+      if (!cleaned.includes(url)) cleaned.push(url);
+    }
+    if (cleaned.length >= 4) break;
+  }
+  const cover = String(fallbackCover || '').trim();
+  if (
+    cleaned.length === 0 &&
+    cover &&
+    cover.length <= 2048 &&
+    (cover.startsWith('https://') || cover.startsWith('/')) &&
+    !/[\s<>'"`]/.test(cover)
+  ) {
+    cleaned.push(cover);
+  }
+  return cleaned;
 }
 
 export function sanitizePerksList(raw: unknown): string[] {

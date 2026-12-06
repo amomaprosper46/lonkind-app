@@ -45,6 +45,7 @@ import {
   type MarketplaceCategory,
 } from '@/lib/creator-monetization';
 import { ProMembershipView } from './pro-membership-view';
+import { HybridMarketplaceView } from './hybrid-marketplace-view';
 
 interface MarketplaceListing {
   id: string;
@@ -345,22 +346,22 @@ export function CreatorMonetizationHub() {
       {/* Top Ecosystem Header */}
       <div className="rounded-2xl border border-primary/30 bg-gradient-to-r from-indigo-500/15 via-emerald-500/10 to-card p-5 space-y-2">
         <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5" /> Lonkind Creator Economy Co-System
+          <Sparkles className="h-3.5 w-3.5" /> Lonkind Hybrid Marketplace &amp; Creator Hub
         </p>
         <h1 className="text-2xl font-black tracking-tight">
           Marketplace, Creator VIP Clubs &amp; Lonkind Pro
         </h1>
         <p className="text-xs sm:text-sm text-muted-foreground">
-          Sell digital products &amp; services (keep <strong>90%</strong>), launch monthly Creator
-          VIP Clubs (keep <strong>80%</strong>), or upgrade to <strong>Lonkind Pro</strong> for
-          lower payout fees &amp; 10x Lonki AI.
+          Buy &amp; sell <strong>local physical items &amp; services</strong> via direct DM chat, sell{' '}
+          <strong>digital products</strong> instantly (keep <strong>90%</strong>), launch monthly Creator
+          VIP Clubs (keep <strong>80%</strong>), or upgrade to <strong>Lonkind Pro</strong>.
         </p>
       </div>
 
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="space-y-5">
         <TabsList className="grid grid-cols-3 rounded-xl h-11">
           <TabsTrigger value="marketplace" className="rounded-lg font-bold text-xs gap-1.5">
-            <ShoppingBag className="h-3.5 w-3.5" /> Marketplace (90%)
+            <ShoppingBag className="h-3.5 w-3.5" /> Marketplace
           </TabsTrigger>
           <TabsTrigger value="vip" className="rounded-lg font-bold text-xs gap-1.5">
             <Users className="h-3.5 w-3.5" /> Creator VIP (80%)
@@ -370,155 +371,9 @@ export function CreatorMonetizationHub() {
           </TabsTrigger>
         </TabsList>
 
-        {/* TAB 1: PILLAR 4 — DIGITAL MARKETPLACE & SERVICES */}
+        {/* TAB 1: HYBRID MARKETPLACE (LOCAL COMMUNITY MARKET + CREATOR DIGITAL SHOP) */}
         <TabsContent value="marketplace" className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
-              {['All', ...MARKETPLACE_CATEGORIES].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-                    categoryFilter === cat
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-card text-muted-foreground border-border/70 hover:text-foreground'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={fetchMarketplace}
-                className="rounded-xl h-9"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingMarket ? 'animate-spin' : ''}`} />
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setIsCreateListingOpen(true)}
-                className="rounded-xl h-9 font-bold gap-1.5"
-              >
-                <Plus className="h-4 w-4" /> Sell Digital Product / Service
-              </Button>
-            </div>
-          </div>
-
-          {loadingMarket ? (
-            <div className="py-12 flex justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            </div>
-          ) : visibleListings.length === 0 ? (
-            <Card className="rounded-2xl border-dashed">
-              <CardContent className="p-8 text-center space-y-2">
-                <Store className="h-8 w-8 mx-auto text-muted-foreground" />
-                <p className="font-bold text-sm">No Marketplace Listings Yet</p>
-                <p className="text-xs text-muted-foreground">
-                  Be the first creator to list a beat pack, preset, guide, coaching session, or
-                  shoutout — you keep 90% as withdrawable Diamonds!
-                </p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {visibleListings.map((item) => {
-                const isMine = item.creatorUid === currentUid;
-                return (
-                  <Card key={item.id} className="rounded-2xl border-border/70 flex flex-col">
-                    <CardContent className="p-4 flex-1 flex flex-col justify-between gap-3">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge variant="secondary" className="text-[10px]">
-                            {item.category}
-                          </Badge>
-                          <span className="text-[11px] text-muted-foreground">
-                            {item.salesCount} sold
-                          </span>
-                        </div>
-                        <h3 className="font-extrabold text-base">{item.title}</h3>
-                        <p className="text-xs text-muted-foreground line-clamp-3">
-                          {item.description || 'Instant digital delivery upon purchase.'}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">
-                          By <strong className="text-foreground">{item.creatorName}</strong> (@
-                          {item.creatorHandle})
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-                        <span className="text-sm font-black text-amber-500 flex items-center gap-1">
-                          <Coins className="h-4 w-4" />
-                          {item.priceCoins.toLocaleString()} Coins
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={isMine || busyListingId === item.id}
-                          onClick={() => handlePurchaseListing(item)}
-                          className="rounded-xl font-bold h-8"
-                        >
-                          {busyListingId === item.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : isMine ? (
-                            'Your Listing'
-                          ) : (
-                            'Buy & Unlock'
-                          )}
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Unlocked Purchases Vault */}
-          {purchases.length > 0 && (
-            <Card className="rounded-2xl border-emerald-500/35 bg-emerald-500/5">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base font-extrabold flex items-center gap-2">
-                  <Package className="h-4 w-4 text-emerald-500" /> Your Unlocked Purchases
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                {purchases.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="rounded-xl border border-border/70 bg-background/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-bold">{ord.title}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        From @{ord.creatorHandle} • {ord.priceCoins.toLocaleString()} Coins
-                      </p>
-                      {ord.deliveryInstructions && (
-                        <p className="text-xs text-foreground mt-1">{ord.deliveryInstructions}</p>
-                      )}
-                    </div>
-                    {ord.deliveryUrl && (
-                      <a
-                        href={ord.deliveryUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0"
-                      >
-                        <Button size="sm" variant="outline" className="rounded-xl gap-1.5 font-bold">
-                          <ExternalLink className="h-3.5 w-3.5" /> Open Download
-                        </Button>
-                      </a>
-                    )}
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
+          <HybridMarketplaceView />
         </TabsContent>
 
         {/* TAB 2: PILLAR 3 — CREATOR VIP SUBSCRIPTIONS */}

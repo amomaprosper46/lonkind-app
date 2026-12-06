@@ -30,6 +30,7 @@ import {
   Search,
   Loader2,
   Scissors,
+  Store,
 } from 'lucide-react';
 import type { Post, ReactionType } from './post-card';
 import PostCard from './post-card';
@@ -43,6 +44,7 @@ import {
 import EditProfileDialog, { type ProfileData } from './edit-profile-dialog';
 import ProfileRoast from './profile-roast';
 import AvatarGenerator from './avatar-generator';
+import { ProfileShopTab } from './profile-shop-tab';
 import Link from 'next/link';
 import LikesView from './likes-view';
 import type { CurrentUser } from './social-dashboard';
@@ -629,7 +631,7 @@ const ProfileView = ({
 
       {/* Profile Content Tabs */}
       <Tabs value={activeProfileTab} onValueChange={setActiveProfileTab} className="w-full space-y-5">
-        <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6 h-auto p-1.5 gap-1 bg-slate-900/90 border border-border/60 rounded-2xl">
+        <TabsList className="grid w-full grid-cols-4 sm:grid-cols-7 h-auto p-1.5 gap-1 bg-slate-900/90 border border-border/60 rounded-2xl">
           <TabsTrigger
             value="posts"
             className="rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
@@ -668,6 +670,14 @@ const ProfileView = ({
           >
             <Heart className="h-3.5 w-3.5 hidden sm:inline" />
             <span>Likes</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="shop"
+            className="rounded-xl py-2.5 text-xs font-bold text-emerald-400 flex items-center justify-center gap-1 data-[state=active]:bg-emerald-600 data-[state=active]:text-white"
+          >
+            <Store className="h-3.5 w-3.5" />
+            <span>Shop</span>
           </TabsTrigger>
 
           <TabsTrigger
@@ -822,6 +832,15 @@ const ProfileView = ({
             onDeletePost={onDeletePost}
             userReactions={userReactions}
             savedPostIds={savedPostIds}
+          />
+        </TabsContent>
+
+        {/* TAB: CREATOR & SELLER SHOP */}
+        <TabsContent value="shop" className="mt-0 space-y-4 focus-visible:outline-none">
+          <ProfileShopTab
+            creatorUid={user.uid}
+            creatorHandle={user.handle}
+            isCurrentUser={isCurrentUser}
           />
         </TabsContent>
 
