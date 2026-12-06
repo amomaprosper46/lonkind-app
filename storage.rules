@@ -67,10 +67,16 @@ service firebase.storage {
     }
 
     /* ====================================================================== */
-    /* AVATARS (`avatars/{userId}/...`) — image/* ONLY, max 5 MB, owner-only  */
+    /* AVATARS & PROFILE COVERS — image/* ONLY, max 5 MB, owner-only          */
     /* ====================================================================== */
 
     match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(userId) && isImageUnder5MB(fileName);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /covers/{userId}/{fileName} {
       allow read: if true;
       allow write: if isOwner(userId) && isImageUnder5MB(fileName);
       allow delete: if isOwner(userId) || isAdmin();

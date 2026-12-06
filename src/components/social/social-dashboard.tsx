@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check } from 'lucide-react';
+import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store } from 'lucide-react';
 import type { Post, ReactionType } from './post-card';
 import { Input } from '@/components/ui/input';
 import { db, storage, auth } from '@/lib/firebase';
@@ -94,7 +94,7 @@ const MobileNavItem = ({
                 <Icon className={cn("h-5 w-5 transition-transform duration-150", active ? "scale-110" : "scale-100")} />
                 {badge}
             </div>
-            <span className={cn("text-[10px] leading-none tracking-tight", active ? "font-bold text-indigo-400" : "font-medium")}>
+            <span className={cn("text-[10px] leading-none tracking-tight truncate max-w-full px-0.5", active ? "font-bold text-indigo-400" : "font-medium")}>
                 {label}
             </span>
         </div>
@@ -248,6 +248,7 @@ export interface Notification {
 export interface CurrentUser {
     name: string;
     avatarUrl: string;
+    coverUrl?: string;
     handle: string;
     uid: string;
     email: string;
@@ -329,11 +330,20 @@ function DropdownMenuWrapper({ currentUser, onSignOut, changeView }: { currentUs
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-slate-800/60" />
                 <DropdownMenuItem onClick={() => changeView('profile')} className="gap-2 px-2.5 py-2 text-xs rounded-lg cursor-pointer text-slate-300 focus:bg-slate-800 focus:text-white transition-colors">
-                    <User className="h-3.5 w-3.5 text-indigo-400" /> View My Profile
+                    <User className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                        <span className="font-medium">View My Profile</span>
+                        <span className="text-[10px] text-slate-400 truncate">Posts, photo, cover &amp; bio</span>
+                    </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild className="gap-2 px-2.5 py-2 text-xs rounded-lg cursor-pointer text-slate-300 focus:bg-slate-800 focus:text-white transition-colors">
+                    <Link href="/marketplace">
+                        <Store className="h-3.5 w-3.5 text-emerald-400 shrink-0" /> Marketplace &amp; VIP
+                    </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild className="gap-2 px-2.5 py-2 text-xs rounded-lg cursor-pointer text-slate-300 focus:bg-slate-800 focus:text-white transition-colors">
                     <Link href="/settings">
-                        <Cog className="h-3.5 w-3.5" /> Settings, Wallet &amp; Saved
+                        <Cog className="h-3.5 w-3.5 shrink-0" /> Settings, Wallet &amp; Saved
                     </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator className="bg-slate-800/60" />
@@ -1683,7 +1693,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 variant="ghost"
                                 className="w-full justify-start gap-3.5 h-10 px-3 rounded-xl font-semibold text-sm text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/25 transition-all group"
                             >
-                                <DollarSign className="h-4 w-4 text-emerald-500 shrink-0" />
+                                <Store className="h-4 w-4 text-emerald-500 shrink-0" />
                                 <span className="truncate">Marketplace &amp; VIP</span>
                             </Button>
                         </Link>
@@ -2090,11 +2100,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                             onClick={() => changeView('messages')}
                         />
                         <MobileNavItem
-                            icon={User}
-                            label="Profile"
-                            active={currentView === 'profile'}
-                            onPreload={() => preloadViewChunk('profile')}
-                            onClick={() => changeView('profile')}
+                            icon={Store}
+                            label="Marketplace"
+                            active={false}
+                            href="/marketplace"
                         />
                         <MobileNavItem
                             icon={Cog}

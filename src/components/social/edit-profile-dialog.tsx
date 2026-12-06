@@ -80,6 +80,7 @@ export default function EditProfileDialog({ isOpen, onOpenChange, currentUser, o
                 handle: currentUser.handle,
                 bio: currentUser.bio || '',
                 businessUrl: currentUser.businessUrl || '',
+                followerPrivacy: (currentUser as any).followerPrivacy || 'public',
             });
             setAvatarFile(null);
             setAvatarPreview(null);
@@ -120,7 +121,7 @@ export default function EditProfileDialog({ isOpen, onOpenChange, currentUser, o
 
     return (
         <Dialog open={isOpen} onOpenChange={onOpenChange}>
-            <DialogContent>
+            <DialogContent className="max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Edit Profile</DialogTitle>
                     <DialogDescription>

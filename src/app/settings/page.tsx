@@ -126,10 +126,11 @@ export default function SettingsHomePage() {
           {
             id: 'profile-identity',
             title: currentUser.name || 'Your Profile',
-            subtitle: `@${currentUser.handle || 'member'} • Real-Name verified account`,
+            subtitle: `@${currentUser.handle || 'member'} • View posts, change photo, cover & bio`,
             icon: <User className="h-4 w-4 text-indigo-500" />,
             href: `/profile/${currentUser.handle || currentUser.uid}`,
-            keywords: 'account identity profile real name handle bio avatar',
+            badge: 'View Profile',
+            keywords: 'account identity profile real name handle bio avatar cover photo posts edit',
           },
           {
             id: 'gmail-status',
@@ -420,21 +421,24 @@ export default function SettingsHomePage() {
     <div className="space-y-5">
       {/* Compact Account Summary Header */}
       <div className="rounded-2xl border border-border/70 bg-card p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <Avatar className="h-12 w-12 border border-border/60 shrink-0">
+        <Link
+          href={`/profile/${currentUser.handle || currentUser.uid}`}
+          className="flex items-center gap-3 min-w-0 flex-1 group"
+        >
+          <Avatar className="h-12 w-12 border border-border/60 shrink-0 group-hover:ring-2 group-hover:ring-indigo-500/60 transition-all">
             <AvatarImage src={currentUser.avatarUrl} alt={currentUser.name} />
             <AvatarFallback>{currentUser.name?.charAt(0) || 'L'}</AvatarFallback>
           </Avatar>
           <div className="min-w-0">
-            <p className="font-extrabold text-sm sm:text-base truncate flex items-center gap-1.5">
+            <p className="font-extrabold text-sm sm:text-base truncate flex items-center gap-1.5 group-hover:text-indigo-400 transition-colors">
               {currentUser.name}
               <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
             </p>
             <p className="text-xs text-muted-foreground truncate">
-              @{currentUser.handle} • {(currentUser.coins || 0).toLocaleString()} Coins
+              @{currentUser.handle} • View Profile
             </p>
           </div>
-        </div>
+        </Link>
         <Link href="/settings/promotions">
           <Button
             size="sm"
