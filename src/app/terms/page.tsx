@@ -40,7 +40,7 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.5';
+const POLICY_VERSION = 'v3.6';
 const LAST_UPDATED = 'December 7, 2026';
 
 export default function TermsPage() {
@@ -305,19 +305,29 @@ export default function TermsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Gavel className="h-5 w-5 text-primary" />
-              7. Dispute Resolution &amp; Corporate Contact
+              7. Governing Law (Nigeria), Dispute Resolution &amp; Corporate Contact
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
             <p>
-              Before initiating any formal claim, you agree to contact Lonkind Technologies so we
-              can work to resolve your concern within 30 days. Mandatory consumer protection rights
-              in your country of residence remain unaffected.
+              <strong className="text-foreground">Governing Law &amp; Jurisdiction:</strong> These
+              Terms of Service and any dispute or claim arising out of or relating to Lonkind are
+              governed by and construed in accordance with the{' '}
+              <strong className="text-foreground">laws of the Federal Republic of Nigeria</strong>,
+              without regard to conflict-of-law principles. Subject to mandatory consumer protection
+              rights in your country of residence, the courts of competent jurisdiction in the{' '}
+              <strong className="text-foreground">Federal Republic of Nigeria</strong> shall have
+              jurisdiction over formal disputes.
+            </p>
+            <p>
+              <strong className="text-foreground">Informal Resolution First:</strong> Before
+              initiating any formal claim, you agree to contact Lonkind Technologies so we can work
+              to resolve your concern within 30 days.
             </p>
             <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-1 text-xs sm:text-sm">
               <p className="font-bold text-foreground flex items-center gap-1.5">
                 <Mail className="h-4 w-4 text-primary" />
-                Lonkind Technologies (Registered with CAC, Nigeria)
+                Lonkind Technologies (Registered with CAC, Federal Republic of Nigeria)
               </p>
               <p>
                 Legal:{' '}

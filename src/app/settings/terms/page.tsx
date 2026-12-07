@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     'Official Lonkind (lonkind.com) Terms of Service governing user accounts, live-streaming guidelines, Creator Wallet virtual currency, and community standards.',
 };
 
-const LAST_UPDATED = 'November 30, 2026';
+const LAST_UPDATED = 'December 7, 2026';
 
 export default function SettingsTermsOfServicePage() {
   return (
@@ -83,6 +83,14 @@ export default function SettingsTermsOfServicePage() {
               <strong className="text-foreground">permanent account suspension</strong>.
             </p>
             <p>
+              <strong className="text-foreground">Live Streaming &amp; Hybrid Marketplace:</strong>{' '}
+              Broadcast hosts and active co-hosts are prohibited from self-gifting or inflating live
+              viewer counts. In the Lonkind Hybrid Marketplace, Creator Digital Shop unlocks use
+              Coins (90% creator / 10% platform), while Community Local &amp; Physical listings
+              connect buyers and sellers directly via DM—users are responsible for inspecting
+              physical items in person and meeting in safe public places.
+            </p>
+            <p>
               Our moderation team reserves the right to terminate live broadcasts immediately, remove offending posts,
               and suspend or permanently ban accounts that violate these guidelines.
             </p>
@@ -150,13 +158,22 @@ export default function SettingsTermsOfServicePage() {
             </p>
           </section>
 
-          {/* 6. Contact Information */}
+          {/* 6. Governing Law & Contact Information */}
           <section className="space-y-3 pt-6 border-t border-border/50">
             <h2 className="text-lg font-extrabold text-foreground flex items-center gap-2">
-              <Mail className="h-4 w-4 text-sky-400" />
-              6. Legal &amp; Support Contact
+              <Gavel className="h-4 w-4 text-amber-400" />
+              6. Governing Law (Nigeria) &amp; Legal Contact
             </h2>
+            <p>
+              These Terms of Service are governed by and construed in accordance with the{' '}
+              <strong className="text-foreground">laws of the Federal Republic of Nigeria</strong>,
+              under which <strong className="text-foreground">Lonkind Technologies</strong> is duly
+              registered with the Corporate Affairs Commission (CAC). Before initiating any formal
+              claim, you agree to contact us under our 30-day informal resolution window. Mandatory
+              consumer protection rights in your country of residence remain unaffected.
+            </p>
             <div className="p-4 rounded-2xl bg-secondary/35 border border-border/60 space-y-1 text-xs sm:text-sm">
+              <p><strong className="text-foreground">Operator:</strong> Lonkind Technologies (Registered with CAC, Federal Republic of Nigeria)</p>
               <p><strong className="text-foreground">Platform:</strong> Lonkind (https://lonkind.com)</p>
               <p><strong className="text-foreground">Founder &amp; Lead Developer:</strong> Prosper Amoma</p>
               <p>

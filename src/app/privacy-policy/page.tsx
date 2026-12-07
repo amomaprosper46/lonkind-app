@@ -39,7 +39,7 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.5';
+const POLICY_VERSION = 'v3.6';
 const LAST_UPDATED = 'December 7, 2026';
 
 export default function PrivacyPolicyContent() {
@@ -201,7 +201,7 @@ export default function PrivacyPolicyContent() {
           <CardHeader className="pb-2">
             <CardTitle className="text-base sm:text-lg font-extrabold flex items-center gap-2">
               <Globe className="h-5 w-5 text-primary" />
-              5. 18+ Policy &amp; Global Privacy Rights (GDPR / CCPA)
+              5. 18+ Policy, Nigeria Data Protection Act (NDPA) &amp; Global Privacy Rights
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-3 leading-relaxed">
@@ -215,10 +215,13 @@ export default function PrivacyPolicyContent() {
               for prompt removal.
             </p>
             <p>
-              Users worldwide—including under <strong className="text-foreground">GDPR</strong> and{' '}
-              <strong className="text-foreground">CCPA/CPRA</strong>—have the right to request
-              access, correction, export, or permanent deletion of their personal data via Settings
-              or by emailing{' '}
+              Lonkind Technologies operates in compliance with the{' '}
+              <strong className="text-foreground">Nigeria Data Protection Act (NDPA 2023)</strong>{' '}
+              and also honors applicable international privacy frameworks (including{' '}
+              <strong className="text-foreground">GDPR</strong> and{' '}
+              <strong className="text-foreground">CCPA/CPRA</strong>) for global users. You have
+              the right to request access, correction, export, or permanent deletion of your
+              personal data via Settings or by emailing{' '}
               <a href="mailto:privacy@lonkind.com" className="text-primary underline font-semibold">
                 privacy@lonkind.com
               </a>

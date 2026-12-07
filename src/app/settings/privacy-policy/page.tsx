@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     'Official Lonkind (lonkind.com) Privacy Policy covering Firebase Authentication, Cloud Firestore data handling, live streaming, virtual wallet records, and user privacy rights.',
 };
 
-const LAST_UPDATED = 'November 30, 2026';
+const LAST_UPDATED = 'December 7, 2026';
 
 export default function SettingsPrivacyPolicyPage() {
   return (
@@ -142,7 +142,8 @@ export default function SettingsPrivacyPolicyPage() {
               5. Your Privacy Rights &amp; Permanent Account Deletion
             </h2>
             <p>
-              Depending on your jurisdiction (including GDPR, CCPA/CPRA, and NDPR), you have the right to access,
+              In accordance with the <strong className="text-foreground">Nigeria Data Protection Act (NDPA 2023)</strong>{' '}
+              and applicable international privacy laws (including GDPR and CCPA/CPRA), you have the right to access,
               correct, export, or permanently delete your personal data:
             </p>
             <ul className="list-disc pl-5 space-y-2">
@@ -159,9 +160,9 @@ export default function SettingsPrivacyPolicyPage() {
                 or email <a href="mailto:privacy@lonkind.com" className="text-emerald-400 hover:underline font-semibold">privacy@lonkind.com</a>.
               </li>
               <li>
-                <strong className="text-foreground">Children&apos;s Privacy:</strong> Lonkind is not directed to
-                children under 13 (or the minimum digital consent age in your country). Users must be at least 18 to use
-                Creator Wallet payouts or purchase virtual coins.
+                <strong className="text-foreground">18+ Platform Policy:</strong> Lonkind is strictly an{' '}
+                <strong className="text-foreground">18+ platform</strong>. We do not knowingly collect personal data
+                from anyone under 18 years of age.
               </li>
             </ul>
           </section>
@@ -177,6 +178,7 @@ export default function SettingsPrivacyPolicyPage() {
               please contact us:
             </p>
             <div className="p-4 rounded-2xl bg-secondary/35 border border-border/60 space-y-1 text-xs sm:text-sm">
+              <p><strong className="text-foreground">Data Controller:</strong> Lonkind Technologies (Registered with CAC, Federal Republic of Nigeria)</p>
               <p><strong className="text-foreground">Platform:</strong> Lonkind (https://lonkind.com)</p>
               <p><strong className="text-foreground">Founder &amp; Lead Developer:</strong> Prosper Amoma</p>
               <p>

@@ -69,15 +69,6 @@ const nextConfig = {
       },
     ];
   },
-
-  async rewrites() {
-    return [
-      {
-        source: '/privacy',
-        destination: '/privacy-policy',
-      },
-    ];
-  },
 };
 
 export default nextConfig;

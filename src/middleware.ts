@@ -68,6 +68,12 @@ export function middleware(req: NextRequest) {
     if (isLegacyOrWwwHost || isInsecureProdHttp) {
       return applySecurityHeaders(NextResponse.redirect(`https://lonkind.com${pathname}${search}`, 301));
     }
+    // Canonicalize /privacy alias to /privacy-policy so links to /privacy never 404
+    if (pathname === '/privacy' || pathname === '/privacy/') {
+      const targetUrl = req.nextUrl.clone();
+      targetUrl.pathname = '/privacy-policy';
+      return applySecurityHeaders(NextResponse.redirect(targetUrl, 301));
+    }
   }
 
   if (pathname.startsWith('/api/')) {
