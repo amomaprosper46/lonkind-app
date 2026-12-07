@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useTheme } from 'next-themes';
 import {
   Search,
@@ -31,6 +32,12 @@ import {
   LogOut,
   X,
   BrainCircuit,
+  Camera,
+  Eye,
+  Store,
+  Trash2,
+  Gem,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -38,12 +45,41 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { SettingsRowSkeleton } from '@/components/ui/skeletons';
 import { useSettingsContext } from './settings-context';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
+import {
+  loadNetworkSettingsSafe,
+  saveNetworkSettingsSafe,
+} from '@/lib/network-settings';
+import { ensurePushTokenForUser } from '@/lib/fcm';
+import type { ProfileData } from '@/components/social/edit-profile-dialog';
+
+const EditProfileDialog = dynamic(
+  () => import('@/components/social/edit-profile-dialog'),
+  { ssr: false }
+);
+
+type SettingsCategoryId =
+  | 'all'
+  | 'account'
+  | 'money'
+  | 'privacy'
+  | 'experience'
+  | 'legal';
 
 interface SettingsRowItem {
   id: string;
@@ -54,14 +90,24 @@ interface SettingsRowItem {
   onClick?: () => void;
   badge?: string;
   rightSlot?: React.ReactNode;
+  danger?: boolean;
   keywords: string;
 }
 
 interface SettingsGroupSection {
-  id: string;
+  id: Exclude<SettingsCategoryId, 'all'>;
   title: string;
   items: SettingsRowItem[];
 }
+
+const CATEGORY_TABS: Array<{ id: SettingsCategoryId; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'account', label: 'Account & Security' },
+  { id: 'money', label: 'Wallet & Creator' },
+  { id: 'privacy', label: 'Privacy & Safety' },
+  { id: 'experience', label: 'App & Media' },
+  { id: 'legal', label: 'Legal & Support' },
+];
 
 export default function SettingsHomePage() {
   const { theme, setTheme } = useTheme();
@@ -70,20 +116,43 @@ export default function SettingsHomePage() {
     savedPostIds,
     pendingRequestsCount,
     blockedUsers,
+    onUpdateProfile,
     onSignOut,
     onPasswordReset,
     onOpenPhoneVerification,
+    onDeleteAccount,
   } = useSettingsContext();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('all');
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+
   const [privateAccount, setPrivateAccount] = useState<boolean>(
     Boolean((currentUser as any)?.privateAccount)
   );
+  const [lastSeenVisible, setLastSeenVisible] = useState<boolean>(
+    (currentUser as any)?.lastSeenVisible !== false
+  );
   const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [dataSaverEnabled, setDataSaverEnabled] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
+    'unsupported'
+  );
+  const [enablingPush, setEnablingPush] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setPrivateAccount(Boolean((currentUser as any)?.privateAccount));
+    setLastSeenVisible((currentUser as any)?.lastSeenVisible !== false);
   }, [currentUser]);
+
+  useEffect(() => {
+    const net = loadNetworkSettingsSafe();
+    setDataSaverEnabled(Boolean(net.dataSaverMode));
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushPermission(Notification.permission);
+    }
+  }, []);
 
   const handleTogglePrivate = async (checked: boolean) => {
     if (!currentUser) return;
@@ -112,6 +181,78 @@ export default function SettingsHomePage() {
     }
   };
 
+  const handleToggleLastSeen = async (checked: boolean) => {
+    if (!currentUser) return;
+    setLastSeenVisible(checked);
+    setSavingPrivacy(true);
+    try {
+      await setDoc(
+        doc(db, 'users', currentUser.uid),
+        {
+          lastSeenVisible: checked,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      toast({
+        title: checked ? 'Activity Status Visible' : 'Activity Status Hidden',
+        description: checked
+          ? 'Friends can see when you were last active.'
+          : 'Your online and last-seen status is now hidden.',
+      });
+    } catch {
+      setLastSeenVisible(!checked);
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
+
+  const handleToggleDataSaver = (checked: boolean) => {
+    setDataSaverEnabled(checked);
+    const current = loadNetworkSettingsSafe();
+    saveNetworkSettingsSafe({
+      ...current,
+      dataSaverMode: checked,
+      mediaDownloadQuality: checked ? 'data_saver' : 'standard',
+      autoPlayVideos: checked ? 'never' : 'wifi_only',
+    });
+    toast({
+      title: checked ? 'Data Saver Enabled' : 'Data Saver Disabled',
+      description: checked
+        ? 'Videos will not auto-play and media loads in low-bandwidth mode.'
+        : 'Standard media quality and Wi-Fi auto-play restored.',
+    });
+  };
+
+  const handleEnablePush = async () => {
+    if (!currentUser?.uid) return;
+    setEnablingPush(true);
+    try {
+      const result = await ensurePushTokenForUser(currentUser.uid);
+      setPushPermission(result.permission);
+      if (result.permission === 'granted') {
+        toast({
+          title: 'Push Alerts Enabled',
+          description: 'You will receive alerts for messages, replies, and live streams.',
+        });
+      } else if (result.permission === 'denied') {
+        toast({
+          variant: 'destructive',
+          title: 'Browser Notifications Blocked',
+          description: 'Allow notifications for lonkind.com in your browser site settings.',
+        });
+      }
+    } finally {
+      setEnablingPush(false);
+    }
+  };
+
+  const handleSaveProfileFromSettings = async (data: ProfileData) => {
+    const ok = await onUpdateProfile(data);
+    if (ok) setIsEditProfileOpen(false);
+    return ok;
+  };
+
   const isSuperAdmin =
     (currentUser as any)?.role === 'super_admin' || (currentUser as any)?.isAdmin === true;
   const isDark = theme === 'dark';
@@ -121,16 +262,58 @@ export default function SettingsHomePage() {
     return [
       {
         id: 'account',
-        title: '1. Account & Identity',
+        title: '1. Account, Profile & Security',
         items: [
           {
             id: 'profile-identity',
-            title: currentUser.name || 'Your Profile',
-            subtitle: `@${currentUser.handle || 'member'} • View posts, change photo, cover & bio`,
+            title: 'View My Profile',
+            subtitle: `@${currentUser.handle || 'member'} • Posts, Shop tab, cover & bio`,
             icon: <User className="h-4 w-4 text-indigo-500" />,
             href: `/profile/${currentUser.handle || currentUser.uid}`,
-            badge: 'View Profile',
-            keywords: 'account identity profile real name handle bio avatar cover photo posts edit',
+            badge: 'Profile',
+            keywords: 'account identity profile posts shop handle view',
+          },
+          {
+            id: 'edit-profile-inline',
+            title: 'Edit Profile, Photo, Cover & Bio',
+            subtitle: 'Update display name, @handle, profile picture, cover banner & website link',
+            icon: <Camera className="h-4 w-4 text-cyan-500" />,
+            onClick: () => setIsEditProfileOpen(true),
+            badge: 'Edit',
+            keywords: 'edit profile picture avatar cover photo banner bio name handle business url',
+          },
+          {
+            id: 'password-2fa',
+            title: 'Password, Email & 2FA Security',
+            subtitle: 'Change password, update Gmail, or verify 2FA with 6-digit email codes',
+            icon: <KeyRound className="h-4 w-4 text-amber-500" />,
+            onClick: () => {
+              onPasswordReset();
+            },
+            keywords: 'security password email change otp 2fa two factor login',
+          },
+          {
+            id: 'phone-verification',
+            title: 'Phone Number & Payout Verification',
+            subtitle: isPhoneVerificationLocked()
+              ? 'Temporarily locked — your verified Gmail covers account security & payouts'
+              : (currentUser as any)?.phoneVerified && (currentUser as any)?.phoneNumber
+              ? `Verified: ${(currentUser as any).phoneNumber}`
+              : 'Add & verify a mobile number for payout security',
+            icon: isPhoneVerificationLocked() ? (
+              <Lock className="h-4 w-4 text-amber-500" />
+            ) : (
+              <Phone className="h-4 w-4 text-emerald-500" />
+            ),
+            badge: isPhoneVerificationLocked()
+              ? 'Locked'
+              : (currentUser as any)?.phoneVerified
+              ? 'Verified'
+              : undefined,
+            onClick: () => {
+              onOpenPhoneVerification();
+            },
+            keywords: 'phone number mobile sms otp payout withdrawal verification link',
           },
           {
             id: 'gmail-status',
@@ -148,58 +331,38 @@ export default function SettingsHomePage() {
             href: '/settings/saved',
             keywords: 'saved posts bookmarks favorites',
           },
-        ],
-      },
-      {
-        id: 'privacy',
-        title: '2. Privacy & Followers',
-        items: [
           {
-            id: 'private-toggle',
-            title: 'Private Account',
-            subtitle: 'Require approval before new users can follow you',
-            icon: <Lock className="h-4 w-4 text-emerald-500" />,
-            rightSlot: (
-              <Switch
-                checked={privateAccount}
-                disabled={savingPrivacy}
-                onCheckedChange={handleTogglePrivate}
-                aria-label="Toggle Private Account"
-              />
-            ),
-            keywords: 'private account public lock followers visibility',
-          },
-          {
-            id: 'follow-requests',
-            title: 'Follow Requests',
-            subtitle: 'Approve or decline pending follower requests',
-            icon: <UserPlus className="h-4 w-4 text-cyan-500" />,
-            href: '/settings/privacy/followers',
-            badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
-            keywords: 'follow requests pending followers approve',
-          },
-          {
-            id: 'blocked-users',
-            title: 'Blocked & Restricted Users',
-            subtitle: `${blockedUsers.length} blocked ${blockedUsers.length === 1 ? 'account' : 'accounts'} & interaction filters`,
-            icon: <Ban className="h-4 w-4 text-rose-500" />,
-            href: '/settings/privacy',
-            keywords: 'blocked restricted muted users privacy interactions messages tags',
+            id: 'delete-account',
+            title: 'Delete Account Permanently',
+            subtitle: 'Permanently remove your Lonkind profile and account data',
+            icon: <Trash2 className="h-4 w-4 text-rose-500" />,
+            danger: true,
+            onClick: () => setIsDeleteConfirmOpen(true),
+            keywords: 'delete close remove account permanently deactivate',
           },
         ],
       },
       {
-        id: 'creator',
-        title: '3. Creator Tools & Promotions',
+        id: 'money',
+        title: '2. Wallet, Money & Creator Tools',
         items: [
           {
-            id: 'lonkind-ai',
-            title: 'Lonkind AI Assistant',
-            subtitle: 'Private saved AI chats & two-way voice conversation',
-            icon: <BrainCircuit className="h-4 w-4 text-indigo-500" />,
-            href: '/?view=personal-ai',
-            badge: 'Voice',
-            keywords: 'lonkind ai assistant voice chat history creator helper',
+            id: 'wallet-payouts',
+            title: 'Creator Wallet, Payouts & Spending Limits',
+            subtitle: `${(currentUser.coins || 0).toLocaleString()} Coins • ${(currentUser.diamonds || 0).toLocaleString()} Diamonds • Bank payouts & safeguards`,
+            icon: <Wallet className="h-4 w-4 text-emerald-500" />,
+            href: '/settings/wallet',
+            badge: 'Money',
+            keywords: 'wallet coins diamonds top up payouts withdraw bank safeguards spending limit flutterwave paystack',
+          },
+          {
+            id: 'creator-marketplace',
+            title: 'Hybrid Marketplace & VIP Clubs',
+            subtitle: 'Community local market, creator digital shop (keep 90%) & VIP clubs (keep 80%)',
+            icon: <Store className="h-4 w-4 text-emerald-500" />,
+            href: '/marketplace',
+            badge: 'Shop',
+            keywords: 'marketplace shop sell physical digital products services vip club earn',
           },
           {
             id: 'lonkind-pro',
@@ -211,15 +374,6 @@ export default function SettingsHomePage() {
             keywords: 'pro membership verified badge payout fee ai quota subscription',
           },
           {
-            id: 'creator-marketplace',
-            title: 'Creator Marketplace & VIP Clubs',
-            subtitle: 'Sell digital products/services (keep 90%) & monthly VIP clubs (keep 80%)',
-            icon: <Coins className="h-4 w-4 text-emerald-500" />,
-            href: '/marketplace',
-            badge: 'Earn',
-            keywords: 'marketplace digital products services vip club creator subscriptions earn',
-          },
-          {
             id: 'ads-promotions',
             title: 'Photo & Video Ads Manager',
             subtitle: 'Boost photo & video posts and track views, clicks, CTR & status',
@@ -229,20 +383,13 @@ export default function SettingsHomePage() {
             keywords: 'ads promotions promote boost photo video campaign sponsored impressions clicks ctr',
           },
           {
-            id: 'wallet-payouts',
-            title: 'Creator Wallet & Payouts',
-            subtitle: `${(currentUser.coins || 0).toLocaleString()} Coins • ${(currentUser.diamonds || 0).toLocaleString()} Diamonds`,
-            icon: <Wallet className="h-4 w-4 text-emerald-500" />,
-            href: '/settings/wallet',
-            keywords: 'wallet coins diamonds top up payouts withdraw flutterwave',
-          },
-          {
-            id: 'live-permissions',
-            title: 'Live Stream & App Permissions',
-            subtitle: 'Manage camera, microphone, and contextual device permissions',
-            icon: <Radio className="h-4 w-4 text-rose-500" />,
-            href: '/settings/permissions',
-            keywords: 'live stream camera microphone permissions studio preferences',
+            id: 'lonkind-ai',
+            title: 'Lonkind AI Assistant',
+            subtitle: 'Private saved AI chats & two-way voice conversation',
+            icon: <BrainCircuit className="h-4 w-4 text-indigo-500" />,
+            href: '/?view=personal-ai',
+            badge: 'Voice',
+            keywords: 'lonkind ai assistant voice chat history creator helper',
           },
           ...(isSuperAdmin
             ? [
@@ -260,24 +407,107 @@ export default function SettingsHomePage() {
         ],
       },
       {
-        id: 'network',
-        title: '4. Network & App Experience',
+        id: 'privacy',
+        title: '3. Privacy & Safety',
         items: [
           {
-            id: 'network-data-saver',
-            title: 'Data Saver Mode & Auto-Play Videos',
-            subtitle: 'Control video quality, data usage, and feed auto-play',
-            icon: <Wifi className="h-4 w-4 text-sky-500" />,
-            href: '/settings/network',
-            keywords: 'network data saver auto play videos quality bandwidth',
+            id: 'private-toggle',
+            title: 'Private Account',
+            subtitle: 'Require approval before new users can follow you',
+            icon: <Lock className="h-4 w-4 text-emerald-500" />,
+            rightSlot: (
+              <Switch
+                checked={privateAccount}
+                disabled={savingPrivacy}
+                onCheckedChange={handleTogglePrivate}
+                aria-label="Toggle Private Account"
+              />
+            ),
+            keywords: 'private account public lock followers visibility',
           },
           {
-            id: 'notifications',
-            title: 'Notifications & Alerts',
-            subtitle: 'Manage push notifications, live alerts, and gift activity',
+            id: 'last-seen-toggle',
+            title: 'Show Activity & Last Seen Status',
+            subtitle: lastSeenVisible
+              ? 'Friends can see when you are online'
+              : 'Your online status is hidden',
+            icon: <Eye className="h-4 w-4 text-sky-500" />,
+            rightSlot: (
+              <Switch
+                checked={lastSeenVisible}
+                disabled={savingPrivacy}
+                onCheckedChange={handleToggleLastSeen}
+                aria-label="Toggle Activity Status"
+              />
+            ),
+            keywords: 'online activity status last seen ghost mode privacy',
+          },
+          {
+            id: 'follow-requests',
+            title: 'Follow Requests',
+            subtitle: 'Approve or decline pending follower requests',
+            icon: <UserPlus className="h-4 w-4 text-cyan-500" />,
+            href: '/settings/privacy/followers',
+            badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
+            keywords: 'follow requests pending followers approve',
+          },
+          {
+            id: 'blocked-users',
+            title: 'Blocked Users, Interactions & Safety',
+            subtitle: `${blockedUsers.length} blocked ${blockedUsers.length === 1 ? 'account' : 'accounts'} • Messages, tags & AI telemetry controls`,
+            icon: <Ban className="h-4 w-4 text-rose-500" />,
+            href: '/settings/privacy',
+            keywords: 'blocked restricted muted users privacy interactions messages tags telemetry',
+          },
+        ],
+      },
+      {
+        id: 'experience',
+        title: '4. App, Notifications & Data Saver',
+        items: [
+          {
+            id: 'push-notifications-inline',
+            title: 'Push Notifications',
+            subtitle:
+              pushPermission === 'granted'
+                ? 'Enabled — alerts active for messages, replies & live streams'
+                : pushPermission === 'denied'
+                ? 'Blocked in browser site settings'
+                : pushPermission === 'unsupported'
+                ? 'Not supported in this browser'
+                : 'Opt-in alerts for messages, replies & live rooms',
             icon: <Bell className="h-4 w-4 text-indigo-500" />,
-            href: '/settings/permissions',
-            keywords: 'notifications push alerts sound',
+            badge: pushPermission === 'granted' ? 'On' : undefined,
+            rightSlot:
+              pushPermission === 'default' ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={enablingPush}
+                  onClick={handleEnablePush}
+                  className="h-7 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  {enablingPush ? 'Enabling...' : 'Enable'}
+                </Button>
+              ) : undefined,
+            href: pushPermission !== 'default' ? '/settings/permissions' : undefined,
+            keywords: 'notifications push alerts sound live reminders',
+          },
+          {
+            id: 'data-saver-inline',
+            title: 'Data Saver Mode',
+            subtitle: dataSaverEnabled
+              ? 'Active — lowers mobile data usage & disables auto-play'
+              : 'Reduce mobile bandwidth on 3G/4G connections',
+            icon: <Wifi className="h-4 w-4 text-sky-500" />,
+            rightSlot: (
+              <Switch
+                checked={dataSaverEnabled}
+                onCheckedChange={handleToggleDataSaver}
+                aria-label="Toggle Data Saver Mode"
+              />
+            ),
+            keywords: 'network data saver auto play videos quality bandwidth mobile data',
           },
           {
             id: 'appearance',
@@ -297,77 +527,28 @@ export default function SettingsHomePage() {
             ),
             keywords: 'appearance theme dark light mode display',
           },
+          {
+            id: 'network-advanced',
+            title: 'Advanced Media, Cache & Speed Diagnostics',
+            subtitle: 'Connection speed test, video quality & cache cleanup',
+            icon: <SlidersHorizontal className="h-4 w-4 text-cyan-500" />,
+            href: '/settings/network',
+            keywords: 'network cache clear storage speed test video quality',
+          },
+          {
+            id: 'live-permissions',
+            title: 'Camera, Microphone & Live Permissions',
+            subtitle: 'Manage device permissions for live streams and calls',
+            icon: <Radio className="h-4 w-4 text-rose-500" />,
+            href: '/settings/permissions',
+            keywords: 'live stream camera microphone permissions studio preferences',
+          },
         ],
       },
       {
-        id: 'security-legal',
-        title: '5. Security, Legal & Support',
+        id: 'legal',
+        title: '5. Legal, Policies & Support',
         items: [
-          {
-            id: 'password-2fa',
-            title: 'Password, Email & 2FA Security',
-            subtitle: 'Change password, update Gmail, or verify 2FA with 6-digit email codes',
-            icon: <KeyRound className="h-4 w-4 text-amber-500" />,
-            onClick: () => {
-              onPasswordReset();
-            },
-            keywords: 'security password email change otp 2fa two factor active sessions',
-          },
-          {
-            id: 'phone-verification',
-            title: 'Phone Number & Payout Verification',
-            subtitle: isPhoneVerificationLocked()
-              ? 'Temporarily locked — your verified Gmail covers account security & payouts'
-              : (currentUser as any)?.phoneVerified && (currentUser as any)?.phoneNumber
-              ? `Verified: ${(currentUser as any).phoneNumber}`
-              : 'Add & verify a mobile number (required before requesting payouts)',
-            icon: isPhoneVerificationLocked() ? (
-              <Lock className="h-4 w-4 text-amber-500" />
-            ) : (
-              <Phone className="h-4 w-4 text-emerald-500" />
-            ),
-            badge: isPhoneVerificationLocked()
-              ? 'Locked'
-              : (currentUser as any)?.phoneVerified
-              ? 'Verified'
-              : undefined,
-            onClick: () => {
-              onOpenPhoneVerification();
-            },
-            keywords: 'phone number mobile sms otp payout withdrawal verification link',
-          },
-          {
-            id: 'about-lonkind',
-            title: 'About Lonkind Technologies',
-            subtitle: 'Global creator platform (CAC, Nigeria)',
-            icon: <Info className="h-4 w-4 text-primary" />,
-            href: '/about',
-            keywords: 'about lonkind technologies company cac nigeria global',
-          },
-          {
-            id: 'terms-link',
-            title: 'Terms of Service',
-            subtitle: '18+ rules, Real-Name, Coins & Sponsored Ads policy',
-            icon: <Scale className="h-4 w-4 text-muted-foreground" />,
-            href: '/terms',
-            keywords: 'terms of service legal rules',
-          },
-          {
-            id: 'privacy-link',
-            title: 'Privacy Policy',
-            subtitle: 'Firebase security, GDPR/CCPA rights & data deletion',
-            icon: <FileText className="h-4 w-4 text-muted-foreground" />,
-            href: '/privacy',
-            keywords: 'privacy policy gdpr ccpa data',
-          },
-          {
-            id: 'refund-link',
-            title: 'Virtual Coins, Gifts, Ads & Refund Policy',
-            subtitle: 'Flutterwave PCI-DSS security, 20% bonus, Diamonds, ads & refund rules',
-            icon: <Coins className="h-4 w-4 text-amber-500" />,
-            href: '/refund-policy',
-            keywords: 'virtual coins gifts ads refund policy bonus flutterwave payouts chargeback diamonds',
-          },
           {
             id: 'help-center',
             title: 'Help & Support Center',
@@ -375,6 +556,38 @@ export default function SettingsHomePage() {
             icon: <HelpCircle className="h-4 w-4 text-sky-500" />,
             href: '/contact',
             keywords: 'help support contact faq ticket',
+          },
+          {
+            id: 'terms-link',
+            title: 'Terms of Service (v3.6)',
+            subtitle: 'Nigerian Governing Law, 18+ rules, Marketplace & Virtual Coins',
+            icon: <Scale className="h-4 w-4 text-muted-foreground" />,
+            href: '/terms',
+            keywords: 'terms of service legal rules nigeria governing law',
+          },
+          {
+            id: 'privacy-link',
+            title: 'Privacy Policy (v3.6)',
+            subtitle: 'NDPA 2023, Firebase security, global rights & data deletion',
+            icon: <FileText className="h-4 w-4 text-muted-foreground" />,
+            href: '/privacy-policy',
+            keywords: 'privacy policy ndpa gdpr ccpa data',
+          },
+          {
+            id: 'refund-link',
+            title: 'Virtual Coins, Gifts, Ads & Refund Policy',
+            subtitle: 'PCI-DSS security, 20% bonus, Diamonds, ads & refund rules',
+            icon: <Coins className="h-4 w-4 text-amber-500" />,
+            href: '/refund-policy',
+            keywords: 'virtual coins gifts ads refund policy bonus flutterwave payouts chargeback diamonds',
+          },
+          {
+            id: 'about-lonkind',
+            title: 'About Lonkind Technologies',
+            subtitle: 'Global creator platform (CAC, Federal Republic of Nigeria)',
+            icon: <Info className="h-4 w-4 text-primary" />,
+            href: '/about',
+            keywords: 'about lonkind technologies company cac nigeria global',
           },
         ],
       },
@@ -385,7 +598,11 @@ export default function SettingsHomePage() {
     pendingRequestsCount,
     blockedUsers.length,
     privateAccount,
+    lastSeenVisible,
     savingPrivacy,
+    dataSaverEnabled,
+    pushPermission,
+    enablingPush,
     isSuperAdmin,
     isDark,
     setTheme,
@@ -403,7 +620,8 @@ export default function SettingsHomePage() {
   }
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredGroups = groups
+  const visibleGroups = groups
+    .filter((group) => normalizedQuery !== '' || activeCategory === 'all' || group.id === activeCategory)
     .map((group) => ({
       ...group,
       items: normalizedQuery
@@ -418,36 +636,68 @@ export default function SettingsHomePage() {
     .filter((group) => group.items.length > 0);
 
   return (
-    <div className="space-y-5">
-      {/* Compact Account Summary Header */}
-      <div className="rounded-2xl border border-border/70 bg-card p-4 flex items-center justify-between gap-3">
-        <Link
-          href={`/profile/${currentUser.handle || currentUser.uid}`}
-          className="flex items-center gap-3 min-w-0 flex-1 group"
-        >
-          <Avatar className="h-12 w-12 border border-border/60 shrink-0 group-hover:ring-2 group-hover:ring-indigo-500/60 transition-all">
-            <AvatarImage src={currentUser.avatarUrl} alt={currentUser.name} />
-            <AvatarFallback>{currentUser.name?.charAt(0) || 'L'}</AvatarFallback>
-          </Avatar>
-          <div className="min-w-0">
-            <p className="font-extrabold text-sm sm:text-base truncate flex items-center gap-1.5 group-hover:text-indigo-400 transition-colors">
-              {currentUser.name}
-              <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-            </p>
-            <p className="text-xs text-muted-foreground truncate">
-              @{currentUser.handle} • View Profile
-            </p>
-          </div>
-        </Link>
-        <Link href="/settings/promotions">
-          <Button
-            size="sm"
-            className="rounded-xl h-8 px-3 text-xs font-bold gap-1.5 bg-amber-500 hover:bg-amber-600 text-black shrink-0"
+    <div className="space-y-4">
+      {/* Unified Account, Profile & Wallet Summary Card */}
+      <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={`/profile/${currentUser.handle || currentUser.uid}`}
+            className="flex items-center gap-3 min-w-0 flex-1 group"
           >
-            <Megaphone className="h-3.5 w-3.5" />
-            Promote
+            <Avatar className="h-12 w-12 border border-border/60 shrink-0 group-hover:ring-2 group-hover:ring-indigo-500/60 transition-all">
+              <AvatarImage src={currentUser.avatarUrl} alt={currentUser.name} />
+              <AvatarFallback>{currentUser.name?.charAt(0) || 'L'}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="font-extrabold text-sm sm:text-base truncate flex items-center gap-1.5 group-hover:text-indigo-400 transition-colors">
+                {currentUser.name}
+                <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
+              </p>
+              <p className="text-xs text-muted-foreground truncate">
+                @{currentUser.handle} • View Profile
+              </p>
+            </div>
+          </Link>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setIsEditProfileOpen(true)}
+            className="rounded-xl h-8 px-3 text-xs font-bold gap-1.5 shrink-0"
+          >
+            <Camera className="h-3.5 w-3.5 text-indigo-400" />
+            Edit Profile
           </Button>
-        </Link>
+        </div>
+
+        {/* Instant Wallet Balance & Quick Actions Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-border/50">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="inline-flex items-center gap-1 font-bold text-amber-500">
+              <Coins className="h-3.5 w-3.5" />
+              {(currentUser.coins || 0).toLocaleString()} Coins
+            </span>
+            <span className="inline-flex items-center gap-1 font-bold text-cyan-400">
+              <Gem className="h-3.5 w-3.5" />
+              {(currentUser.diamonds || 0).toLocaleString()} Diamonds
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Link href="/settings/wallet">
+              <Button size="sm" variant="secondary" className="rounded-lg h-7 px-2.5 text-[11px] font-bold gap-1">
+                <Wallet className="h-3 w-3 text-emerald-500" />
+                Wallet
+              </Button>
+            </Link>
+            <Link href="/settings/promotions">
+              <Button size="sm" className="rounded-lg h-7 px-2.5 text-[11px] font-bold gap-1 bg-amber-500 hover:bg-amber-600 text-black">
+                <Megaphone className="h-3 w-3" />
+                Promote
+              </Button>
+            </Link>
+          </div>
+        </div>
       </div>
 
       {/* Live Instant Search Bar */}
@@ -456,7 +706,7 @@ export default function SettingsHomePage() {
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search settings (e.g., Promote, Wallet, Privacy, Data Saver, 2FA)..."
+          placeholder="Search any setting (Profile, Cover, Wallet, 2FA, Privacy, Data Saver)..."
           className="h-10 pl-10 pr-9 rounded-xl bg-card border-border/70 text-sm"
         />
         {searchQuery && (
@@ -471,13 +721,36 @@ export default function SettingsHomePage() {
         )}
       </div>
 
-      {/* 5 Clean Grouped Cards */}
-      {filteredGroups.length === 0 ? (
+      {/* Clean Category Filter Pills (All Relevant Settings Organized in One Hub) */}
+      {!normalizedQuery && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          {CATEGORY_TABS.map((tab) => {
+            const active = activeCategory === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveCategory(tab.id)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors border ${
+                  active
+                    ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                    : 'bg-card text-muted-foreground border-border/70 hover:text-foreground hover:bg-muted/50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Unified Grouped Settings Cards */}
+      {visibleGroups.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border/70 p-8 text-center text-sm text-muted-foreground">
           No settings match &ldquo;{searchQuery}&rdquo;. Try another keyword.
         </div>
       ) : (
-        filteredGroups.map((group) => (
+        visibleGroups.map((group) => (
           <Card key={group.id} className="rounded-2xl border-border/70 overflow-hidden shadow-sm">
             <CardHeader className="px-4 py-3 bg-muted/25 border-b border-border/50">
               <CardTitle className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
@@ -493,7 +766,13 @@ export default function SettingsHomePage() {
                         {item.icon}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-foreground truncate">{item.title}</p>
+                        <p
+                          className={`text-sm font-bold truncate ${
+                            item.danger ? 'text-rose-500' : 'text-foreground'
+                          }`}
+                        >
+                          {item.title}
+                        </p>
                         <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
                       </div>
                     </div>
@@ -556,9 +835,41 @@ export default function SettingsHomePage() {
           Sign Out
         </Button>
         <p className="text-center text-[11px] text-muted-foreground">
-          © 2026 Lonkind Technologies. All rights reserved.
+          © 2026 Lonkind Technologies (CAC, Nigeria). All rights reserved.
         </p>
       </div>
+
+      {/* Inline Edit Profile Dialog (Photo, Cover, Bio, Handle, Business URL) */}
+      {isEditProfileOpen && (
+        <EditProfileDialog
+          isOpen={isEditProfileOpen}
+          onOpenChange={setIsEditProfileOpen}
+          currentUser={currentUser}
+          onSave={handleSaveProfileFromSettings}
+        />
+      )}
+
+      {/* Permanent Account Deletion Confirmation Dialog */}
+      <AlertDialog open={isDeleteConfirmOpen} onOpenChange={setIsDeleteConfirmOpen}>
+        <AlertDialogContent className="rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete your Lonkind account permanently?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This action permanently deletes your profile and login account and cannot be undone.
+              Any remaining Coin or Diamond balances should be settled before deleting.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void onDeleteAccount()}
+              className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold"
+            >
+              Delete Account
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

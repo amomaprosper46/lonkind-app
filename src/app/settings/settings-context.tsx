@@ -10,6 +10,7 @@ import {
   query,
   where,
   getDocs,
+  limit,
   updateDoc,
   deleteDoc,
   setDoc,
@@ -93,44 +94,49 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    const unsubBlocked = onSnapshot(collection(db, 'users', uid, 'blockedUsers'), (snap) => {
-      setBlockedUsers(
-        snap.docs.map((d) => ({
-          uid: d.id,
-          name: d.data().name || 'User',
-          handle: d.data().handle || 'user',
-        }))
-      );
-    });
-
-    const unsubSaved = onSnapshot(collection(db, 'users', uid, 'savedPosts'), (snap) => {
-      setSavedPostIds(new Set(snap.docs.map((d) => d.id)));
-    });
-
-    const unsubPending = onSnapshot(collection(db, 'users', uid, 'friendRequests'), (snap) => {
+    const unsubPending = onSnapshot(query(collection(db, 'users', uid, 'friendRequests'), limit(20)), (snap) => {
       setPendingRequestsCount(snap.size);
     });
 
-    const reactionsQ = query(collectionGroup(db, 'reactions'), where('user.uid', '==', uid));
-    const unsubReactions = onSnapshot(
-      reactionsQ,
-      (snap) => {
-        const map = new Map<string, ReactionType>();
-        snap.forEach((d) => {
-          const postId = d.ref.parent.parent?.id;
-          if (postId) map.set(postId, d.data().type);
-        });
-        setUserReactions(map);
-      },
-      () => {}
-    );
+    // Bounded one-shot prefetch for slow-changing sets (cuts 3 heavy always-on Firestore listeners including collectionGroup('reactions'))
+    let cancelled = false;
+    (async () => {
+      try {
+        const [blockedSnap, savedSnap, reactionsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users', uid, 'blockedUsers'), limit(200))).catch(() => null),
+          getDocs(query(collection(db, 'users', uid, 'savedPosts'), limit(200))).catch(() => null),
+          getDocs(query(collectionGroup(db, 'reactions'), where('user.uid', '==', uid), limit(150))).catch(() => null),
+        ]);
+        if (cancelled) return;
+        if (blockedSnap) {
+          setBlockedUsers(
+            blockedSnap.docs.map((d) => ({
+              uid: d.id,
+              name: d.data().name || 'User',
+              handle: d.data().handle || 'user',
+            }))
+          );
+        }
+        if (savedSnap) {
+          setSavedPostIds(new Set(savedSnap.docs.map((d) => d.id)));
+        }
+        if (reactionsSnap) {
+          const map = new Map<string, ReactionType>();
+          reactionsSnap.forEach((d) => {
+            const postId = d.ref.parent.parent?.id;
+            if (postId) map.set(postId, d.data().type);
+          });
+          setUserReactions(map);
+        }
+      } catch {
+        // Non-critical prefetch
+      }
+    })();
 
     return () => {
+      cancelled = true;
       unsubUser();
-      unsubBlocked();
-      unsubSaved();
       unsubPending();
-      unsubReactions();
     };
   }, [authUser]);
 
@@ -245,11 +251,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     async (uid: string) => {
       if (!currentUser?.uid) return;
       await deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid));
+      setBlockedUsers((prev) => prev.filter((b) => b.uid !== uid));
     },
     [currentUser?.uid]
   );
 
   const onSignOut = useCallback(async () => {
+    try {
+      window.localStorage.removeItem('lonkind_verified_session_uid_v1');
+      window.sessionStorage.removeItem('lonkind_verified_session_uid_v1');
+    } catch {}
     await signOut(auth);
     router.push('/');
   }, [router]);
@@ -258,7 +269,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     async (postId: string) => {
       if (!currentUser?.uid) return;
       const savedRef = doc(db, 'users', currentUser.uid, 'savedPosts', postId);
-      if (savedPostIds.has(postId)) {
+      const wasSaved = savedPostIds.has(postId);
+      setSavedPostIds((prev) => {
+        const next = new Set(prev);
+        if (wasSaved) next.delete(postId);
+        else next.add(postId);
+        return next;
+      });
+      if (wasSaved) {
         await deleteDoc(savedRef);
         toast({ title: 'Removed from Saved Posts' });
       } else {

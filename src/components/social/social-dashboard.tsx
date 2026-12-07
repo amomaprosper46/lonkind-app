@@ -1972,7 +1972,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                     savedPostIds={savedPostIds}
                                     onStartCall={() => {}}
                                     onUpdateProfile={handleUpdateProfile}
-                                    onOpenSettings={() => changeView('settings')}
+                                    onOpenSettings={() => {
+                                        if (typeof window !== 'undefined') window.location.href = '/settings';
+                                    }}
                                     onWatchLive={(hostUid) => {
                                         setSelectedScheduledStream(null);
                                         setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
