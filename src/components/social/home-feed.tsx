@@ -19,7 +19,6 @@ import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { Badge } from '../ui/badge';
 import Link from 'next/link';
-import ngeohash from 'ngeohash';
 import { compressImage } from '@/lib/image-compression';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
 import { SponsoredAdCard } from './sponsored-ad-card';
@@ -50,6 +49,7 @@ interface HomeFeedProps {
     onWatchLive?: (hostUid: string) => void;
     onGoLive?: () => void;
     onStartScheduledLive?: (event: ScheduledStreamDoc) => void;
+    sharedActiveStreams?: any[];
 }
 
 const getUserLocation = (): Promise<GeolocationPosition> => {
@@ -76,11 +76,13 @@ export default function HomeFeed({
     onClearHashtag,
     onWatchLive,
     onGoLive,
-    onStartScheduledLive
+    onStartScheduledLive,
+    sharedActiveStreams
 }: HomeFeedProps) {
     const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
     const [forYouPosts, setForYouPosts] = useState<Post[]>([]);
-    const [activeStreams, setActiveStreams] = useState<any[]>([]);
+    const [localActiveStreams, setLocalActiveStreams] = useState<any[]>([]);
+    const activeStreams = sharedActiveStreams ?? localActiveStreams;
     const [feedType, setFeedType] = useState<'foryou' | 'following'>('foryou');
     const [activeAds, setActiveAds] = useState<AdCampaign[]>([]);
 
@@ -116,10 +118,13 @@ export default function HomeFeed({
             cancelled = true;
         };
     }, [currentUser?.uid]);
-    const [isLoadingPosts, setIsLoadingPosts] = useState(true);
+    const [isLoadingForYou, setIsLoadingForYou] = useState(true);
+    const [isLoadingFollowing, setIsLoadingFollowing] = useState(false);
+    const isLoadingPosts = feedType === 'foryou' ? isLoadingForYou : isLoadingFollowing;
 
-    // Real-time listener for active live streams (capped at 20 to protect Blaze reads)
+    // Only open a fallback live_streams listener if SocialDashboard didn't pass sharedActiveStreams (saves 50% live reads)
     useEffect(() => {
+        if (sharedActiveStreams !== undefined) return;
         const streamsCol = collection(db, 'live_streams');
         const q = query(streamsCol, where('status', '==', 'active'), limit(20));
         const unsub = onSnapshot(q, (snapshot) => {
@@ -131,12 +136,12 @@ export default function HomeFeed({
                 }
                 return true;
             });
-            setActiveStreams(list);
+            setLocalActiveStreams(list);
         }, (err) => {
             console.warn("Active streams listener notice:", err);
         });
         return () => unsub();
-    }, []);
+    }, [sharedActiveStreams]);
 
     const activeLiveUids = React.useMemo(() => {
         const set = new Set<string>();
@@ -167,15 +172,16 @@ export default function HomeFeed({
         return reactionsScore + commentsScore - (hoursSincePosted * 0.5) + jitter;
     }, []);
 
+    // Lazily fetch following UIDs ONLY when the user switches to the "Following" tab (unblocks initial For You paint & cuts idle reads)
     useEffect(() => {
-        if (!currentUser) return;
+        if (!currentUser || feedType !== 'following' || followingUids !== null) return;
 
         const fetchFollowing = async () => {
+            setIsLoadingFollowing(true);
             try {
                 const followingRef = collection(db, 'users', currentUser.uid, 'following');
-                const snapshot = await getDocs(followingRef);
+                const snapshot = await getDocs(query(followingRef, limit(100)));
                 const uids = snapshot.docs.map(doc => doc.id);
-                // Add the current user's UID to the list so they can see their own posts
                 setFollowingUids([currentUser.uid, ...uids]);
             } catch (serverError) {
                 const permissionError = new FirestorePermissionError({
@@ -183,12 +189,12 @@ export default function HomeFeed({
                     operation: 'list',
                 } satisfies SecurityRuleContext);
                 errorEmitter.emit('permission-error', permissionError);
-                 setFollowingUids([currentUser.uid]); // Fallback to just seeing their own posts
+                setFollowingUids([currentUser.uid]);
             }
         };
 
         fetchFollowing();
-    }, [currentUser]);
+    }, [currentUser, feedType, followingUids]);
 
     const [newPostsAvailableCount, setNewPostsAvailableCount] = useState(0);
     const [lastForYouDoc, setLastForYouDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
@@ -228,45 +234,32 @@ export default function HomeFeed({
         }
     }, [lastForYouDoc, isLoadingMore, hasMoreForYou]);
 
+    const loadMoreSentinelRef = React.useRef<HTMLDivElement | null>(null);
+
+    // Auto-lazy-load the next batch of For You posts as the user scrolls near the bottom
     useEffect(() => {
-        if (followingUids === null) {
-            setIsLoadingPosts(true);
-            return;
-        }
+        if (feedType !== 'foryou' || !hasMoreForYou || isLoadingMore) return;
+        const el = loadMoreSentinelRef.current;
+        if (!el || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries[0]?.isIntersecting) {
+                    loadMoreForYouPosts();
+                }
+            },
+            { rootMargin: '400px 0px' }
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [feedType, hasMoreForYou, isLoadingMore, loadMoreForYouPosts]);
 
-        setIsLoadingPosts(true);
+    // 1. Real-time "For You" feed — starts IMMEDIATELY on mount without waiting for followingUids,
+    // and only stays subscribed while the user is viewing the "For You" tab.
+    useEffect(() => {
+        if (feedType !== 'foryou') return;
+        if (forYouPosts.length === 0) setIsLoadingForYou(true);
+
         const postsCollection = collection(db, "posts");
-        
-        // 1. Listen for "Following" Posts (Chronological, strictly capped at 20 for Blaze scalability)
-        let followingQuery;
-        if (followingUids.length <= 1) {
-             followingQuery = query(
-                postsCollection,
-                where("author.uid", "==", currentUser.uid),
-                where('groupId', '==', null),
-                orderBy("timestamp", "desc"),
-                limit(20)
-            );
-        } else {
-            followingQuery = query(
-                postsCollection, 
-                where("author.uid", "in", followingUids.slice(0, 30)),
-                where('groupId', '==', null),
-                orderBy("timestamp", "desc"),
-                limit(20)
-            );
-        }
-        
-        const unsubFollowing = onSnapshot(followingQuery, (querySnapshot) => {
-            const postList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
-            setFollowingPosts(postList);
-            setIsLoadingPosts(false);
-        }, (serverError: any) => {
-            console.error("Following listener error:", serverError);
-            setIsLoadingPosts(false);
-        });
-
-        // 2. Listen for "For You" Posts (Algorithmic, capped at 20 + startAfter pagination)
         const forYouQuery = query(
             postsCollection,
             where('groupId', '==', null),
@@ -290,15 +283,49 @@ export default function HomeFeed({
 
             forYouCountRef.current = postList.length;
             setForYouPosts(sortedList);
+            setIsLoadingForYou(false);
         }, (serverError: any) => {
-             console.error("For You listener error:", serverError);
+            console.error("For You listener error:", serverError);
+            setIsLoadingForYou(false);
         });
 
-        return () => {
-            unsubFollowing();
-            unsubForYou();
-        };
-    }, [followingUids, currentUser.uid, calculateScore]);
+        return () => unsubForYou();
+    }, [feedType, calculateScore]);
+
+    // 2. Real-time "Following" feed — ONLY subscribes when the user activates the "Following" tab (cuts 50% feed reads)
+    useEffect(() => {
+        if (feedType !== 'following' || followingUids === null) return;
+        if (followingPosts.length === 0) setIsLoadingFollowing(true);
+
+        const postsCollection = collection(db, "posts");
+        const followingQuery =
+            followingUids.length <= 1
+                ? query(
+                      postsCollection,
+                      where("author.uid", "==", currentUser.uid),
+                      where('groupId', '==', null),
+                      orderBy("timestamp", "desc"),
+                      limit(20)
+                  )
+                : query(
+                      postsCollection,
+                      where("author.uid", "in", followingUids.slice(0, 30)),
+                      where('groupId', '==', null),
+                      orderBy("timestamp", "desc"),
+                      limit(20)
+                  );
+
+        const unsubFollowing = onSnapshot(followingQuery, (querySnapshot) => {
+            const postList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
+            setFollowingPosts(postList);
+            setIsLoadingFollowing(false);
+        }, (serverError: any) => {
+            console.error("Following listener error:", serverError);
+            setIsLoadingFollowing(false);
+        });
+
+        return () => unsubFollowing();
+    }, [feedType, followingUids, currentUser.uid]);
 
     const [hashtagDbPosts, setHashtagDbPosts] = useState<Post[]>([]);
     const [isLoadingHashtag, setIsLoadingHashtag] = useState(false);
@@ -318,7 +345,8 @@ export default function HomeFeed({
         const q = query(
             postsCollection,
             where("searchKeywords", "array-contains", cleanTag),
-            orderBy("timestamp", "desc")
+            orderBy("timestamp", "desc"),
+            limit(25)
         );
 
         const unsub = onSnapshot(q, (snapshot) => {
@@ -366,7 +394,10 @@ export default function HomeFeed({
             let geohash: string | undefined;
 
              try {
-                const location = await getUserLocation();
+                const [location, { default: ngeohash }] = await Promise.all([
+                    getUserLocation(),
+                    import('ngeohash'),
+                ]);
                 geohash = ngeohash.encode(location.coords.latitude, location.coords.longitude, 7);
             } catch (locationError) {
                 console.warn("Could not get user location:", locationError);
@@ -662,7 +693,7 @@ export default function HomeFeed({
                         })}
 
                         {feedType === 'foryou' && !cleanTag && hasMoreForYou && (
-                            <div className="pt-2 space-y-4">
+                            <div ref={loadMoreSentinelRef} className="pt-2 space-y-4">
                                 {isLoadingMore && <FeedCardSkeleton withMedia={false} />}
                                 <Button
                                     type="button"

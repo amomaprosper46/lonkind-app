@@ -42,8 +42,16 @@ const FAQ_ITEMS = [
     a: 'All user promotions are reviewed for safety before going live. If rejected, Coin-paid promotions are 100% refunded automatically to your wallet, and direct Flutterwave ad payments are refunded back to your original payment method (automatically for Cards, or within 3–5 business days for Bank Transfer/USSD).',
   },
   {
+    q: 'How does the Lonkind Hybrid Marketplace work?',
+    a: 'Lonkind Marketplace combines two experiences in one place: (1) Community Local & Physical Market where members list items with photos, condition, city, and local price and connect directly via Lonkind DM (always inspect items in person and meet in safe public places), and (2) Creator Digital Shop where buyers unlock digital downloads/services instantly using Coins (creators keep 90%, platform keeps 10%).',
+  },
+  {
+    q: 'Where do I view my profile and edit my profile photo, cover photo, or bio?',
+    a: 'Tap your avatar in the top-right corner and select "View My Profile", or open Settings -> Account & Identity -> View Profile. From your profile you can view your posts and Shop tab, update your profile picture, upload a cover banner, edit your bio/handle, and adjust follower privacy.',
+  },
+  {
     q: 'Is Lonkind available outside Nigeria?',
-    a: 'Yes! Lonkind is a global social media platform open to adult users (18+) worldwide across North America, Europe, Africa, Asia, and South America — featuring posts, videos, communities, messaging, AI tools, live streaming, multi-currency checkout, and automatic local timezone support.',
+    a: 'Yes! Lonkind is a global social media platform open to adult users (18+) worldwide across North America, Europe, Africa, Asia, and South America — featuring posts, videos, communities, messaging, Marketplace, AI tools, live streaming, multi-currency checkout, and automatic local timezone support.',
   },
 ];
 

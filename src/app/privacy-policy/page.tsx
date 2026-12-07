@@ -39,8 +39,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.4';
-const LAST_UPDATED = 'November 30, 2026';
+const POLICY_VERSION = 'v3.5';
+const LAST_UPDATED = 'December 7, 2026';
 
 export default function PrivacyPolicyContent() {
   return (
@@ -180,11 +180,19 @@ export default function PrivacyPolicyContent() {
               4. Cookies &amp; Preferences
             </CardTitle>
           </CardHeader>
-          <CardContent className="text-sm text-muted-foreground leading-relaxed">
+          <CardContent className="text-sm text-muted-foreground space-y-2 leading-relaxed">
             <p>
-              We use essential cookies and local device storage to keep you signed in, remember your
-              theme and Data Saver settings, and support fair ad delivery. You can manage browser
-              cookies and app privacy settings at any time.
+              We use essential cookies and local device storage (such as session and localStorage
+              caches) to keep you signed in, accelerate page loading with lazy media and bounded
+              caching, remember your theme and Data Saver settings, save Marketplace bookmarks, and
+              support fair ad delivery.
+            </p>
+            <p>
+              <strong className="text-foreground">Opt-In Push Notifications:</strong> Lonkind never
+              triggers browser push-notification prompts on the public landing page before sign-in.
+              Push alerts are strictly opt-in after you sign in (for example via the Notifications
+              menu or Live Stream reminders) and can be disabled anytime in your browser or app
+              settings.
             </p>
           </CardContent>
         </Card>

@@ -40,8 +40,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.4';
-const LAST_UPDATED = 'November 30, 2026';
+const POLICY_VERSION = 'v3.5';
+const LAST_UPDATED = 'December 7, 2026';
 
 export default function TermsPage() {
   return (
@@ -82,8 +82,8 @@ export default function TermsPage() {
           <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-3xl">
             <strong className="text-foreground">Lonkind</strong> (
             <strong className="text-foreground">lonkind.com</strong>) is a global social media
-            and creator platform (featuring feeds, communities, messaging, calls, AI tools, and live
-            streaming) owned and operated worldwide by{' '}
+            and creator platform (featuring feeds, communities, messaging, calls, Hybrid
+            Marketplace, AI tools, and live streaming) owned and operated worldwide by{' '}
             <strong className="text-foreground">Lonkind Technologies</strong>, a company duly
             registered under the{' '}
             <strong className="text-foreground">Corporate Affairs Commission (CAC) of Nigeria</strong>.
@@ -202,6 +202,22 @@ export default function TermsPage() {
               application not built by Lonkind Technologies is strictly prohibited from accessing
               Lonkind services or selling, automating, or inflating followers, likes, comments, or
               views on Lonkind.
+            </p>
+            <p>
+              <strong className="text-foreground">Live Streaming &amp; Self-Gifting Integrity:</strong>{' '}
+              Broadcast hosts and active co-hosts are strictly prohibited from sending virtual gifts
+              to themselves or artificially inflating live viewer counts or leaderboard rankings.
+              Hosts may remove co-hosts or end broadcasts at any time to maintain room safety.
+            </p>
+            <p>
+              <strong className="text-foreground">Hybrid Marketplace (Community Local &amp; Creator Digital Shop):</strong>{' '}
+              Creator Digital Shop purchases use Lonkind Virtual Coins with instant digital unlock
+              and transparent platform fees (creators keep 90%, platform retains 10%). Community
+              Local &amp; Physical listings connect buyers and sellers directly via Lonkind Direct
+              Messages; Lonkind Technologies does not inspect, ship, or escrow physical items, so
+              users are solely responsible for verifying items in person, meeting in safe public
+              locations, and complying with local laws. Listing illegal, counterfeit, or prohibited
+              goods results in immediate removal and account suspension.
             </p>
             <p>
               <strong className="text-foreground">Enforcement &amp; Permanent Suspension:</strong>{' '}

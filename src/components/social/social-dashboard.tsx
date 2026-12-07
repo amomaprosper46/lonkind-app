@@ -398,10 +398,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     }
   }, [currentView]);
 
-  // Real-time listener for all active streams
+  // Real-time listener for active streams (capped at 20 and shared with HomeFeed to avoid duplicate reads)
   useEffect(() => {
     const streamsCol = collection(db, 'live_streams');
-    const q = query(streamsCol, where('status', '==', 'active'));
+    const q = query(streamsCol, where('status', '==', 'active'), limit(20));
     const unsub = onSnapshot(q, (snapshot) => {
       const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })).filter((s: any) => {
         if (s.startedAt && typeof s.startedAt.toDate === 'function') {
@@ -463,7 +463,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
   useEffect(() => {
     if (!user?.uid || currentView !== 'profile') return;
-    const postsQuery = query(collection(db, 'posts'), where('author.uid', '==', user.uid));
+    const postsQuery = query(collection(db, 'posts'), where('author.uid', '==', user.uid), limit(40));
     const unsub = onSnapshot(postsQuery, (snap) => {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Post));
       list.sort((a, b) => {
@@ -693,23 +693,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             }
         }, 2000);
 
-        // Fetch user reactions
-        const reactionsQuery = query(collectionGroup(db, 'reactions'), where('user.uid', '==', currentUser.uid));
-        const unsubReactions = onSnapshot(reactionsQuery, (snapshot) => {
-             const newReactions = new Map<string, ReactionType>();
-             snapshot.forEach(doc => {
-                const parentPostId = doc.ref.parent.parent?.id;
-                if(parentPostId) newReactions.set(parentPostId, doc.data().type);
-             });
-             setUserReactions(newReactions);
-        });
-
-        const savedPostsRef = collection(db, 'users', currentUser.uid, 'savedPosts');
-        const unsubSaved = onSnapshot(savedPostsRef, (snapshot) => {
-            const postIds = new Set(snapshot.docs.map(doc => doc.id));
-            setSavedPostIds(postIds);
-        });
-
+        // Keep only truly live-changing collections (notifications & friend requests) on real-time listeners.
         const notifsRef = collection(db, 'users', currentUser.uid, 'notifications');
         const q = query(notifsRef, orderBy('timestamp', 'desc'), limit(20));
         const unsubNotifs = onSnapshot(q, (snapshot) => {
@@ -718,21 +702,57 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             setUnreadNotifications(notifs.filter(n => !n.read).length);
         });
 
-        const blockedUsersRef = collection(db, 'users', currentUser.uid, 'blockedUsers');
-        const unsubBlocked = onSnapshot(blockedUsersRef, (snapshot) => {
-            setBlockedUsers(snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as BlockedUser)));
-        });
-
-        const mutedUsersRef = collection(db, 'users', currentUser.uid, 'mutedUsers');
-        const unsubMuted = onSnapshot(mutedUsersRef, (snapshot) => {
-            setMutedUsers(snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as MutedUser)));
-        });
-
         const friendRequestsRef = collection(db, 'users', currentUser.uid, 'friendRequests');
-        const unsubRequests = onSnapshot(friendRequestsRef, (snapshot) => {
+        const unsubRequests = onSnapshot(query(friendRequestsRef, limit(20)), (snapshot) => {
             const requests = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() }));
             setFriendRequests(requests);
         });
+
+        // Load slow-changing user sets via bounded one-shot getDocs (eliminates 4 permanent WebSocket listeners
+        // including the expensive unbounded collectionGroup('reactions') listener; state updates optimistically on mutation).
+        const loadBoundedUserState = async () => {
+            try {
+                const reactionsQuery = query(
+                    collectionGroup(db, 'reactions'),
+                    where('user.uid', '==', currentUser.uid),
+                    limit(150)
+                );
+                const savedPostsQuery = query(collection(db, 'users', currentUser.uid, 'savedPosts'), limit(200));
+                const blockedUsersQuery = query(collection(db, 'users', currentUser.uid, 'blockedUsers'), limit(200));
+                const mutedUsersQuery = query(collection(db, 'users', currentUser.uid, 'mutedUsers'), limit(200));
+
+                const [reactionsSnap, savedSnap, blockedSnap, mutedSnap] = await Promise.all([
+                    getDocs(reactionsQuery).catch(() => null),
+                    getDocs(savedPostsQuery).catch(() => null),
+                    getDocs(blockedUsersQuery).catch(() => null),
+                    getDocs(mutedUsersQuery).catch(() => null),
+                ]);
+
+                if (cancelled) return;
+
+                if (reactionsSnap) {
+                    const newReactions = new Map<string, ReactionType>();
+                    reactionsSnap.forEach((d) => {
+                        const parentPostId = d.ref.parent.parent?.id;
+                        if (parentPostId) newReactions.set(parentPostId, d.data().type);
+                    });
+                    setUserReactions(newReactions);
+                }
+                if (savedSnap) {
+                    setSavedPostIds(new Set(savedSnap.docs.map((d) => d.id)));
+                }
+                if (blockedSnap) {
+                    setBlockedUsers(blockedSnap.docs.map((d) => ({ uid: d.id, ...d.data() } as BlockedUser)));
+                }
+                if (mutedSnap) {
+                    setMutedUsers(mutedSnap.docs.map((d) => ({ uid: d.id, ...d.data() } as MutedUser)));
+                }
+            } catch {
+                // Non-critical user preference prefetch
+            }
+        };
+
+        const userStateTimer = setTimeout(loadBoundedUserState, 120);
 
         // Load slow-changing sidebar panels via deferred one-shot getDocs (cuts 2 always-on WebSocket listeners!)
         const loadSecondarySidebar = async () => {
@@ -761,12 +781,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         return () => {
             cancelled = true;
             clearTimeout(notifTimer);
+            clearTimeout(userStateTimer);
             clearTimeout(sidebarTimer);
-            unsubReactions();
-            unsubSaved();
             unsubNotifs();
-            unsubBlocked();
-            unsubMuted();
             unsubRequests();
         };
     }, [currentUser?.uid]);
@@ -1063,9 +1080,18 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     const handleSavePost = async (postId: string) => {
         if (!currentUser) return;
         const savedPostRef = doc(db, 'users', currentUser.uid, 'savedPosts', postId);
-        
+        const wasSaved = savedPostIds.has(postId);
+
+        // Optimistic UI update (since savedPosts uses bounded one-shot fetch)
+        setSavedPostIds((prev) => {
+            const next = new Set(prev);
+            if (wasSaved) next.delete(postId);
+            else next.add(postId);
+            return next;
+        });
+
         try {
-            if (savedPostIds.has(postId)) {
+            if (wasSaved) {
                 await deleteDoc(savedPostRef);
                 toast({ title: 'Post unsaved' });
             } else {
@@ -1073,6 +1099,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 toast({ title: 'Post saved!' });
             }
         } catch (error) {
+            // Rollback optimistic update on failure
+            setSavedPostIds((prev) => {
+                const next = new Set(prev);
+                if (wasSaved) next.add(postId);
+                else next.delete(postId);
+                return next;
+            });
             console.error('Error saving post:', error);
             toast({ variant: 'destructive', title: 'Error', description: 'Could not update saved post.' });
         }
@@ -1311,6 +1344,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 handle: userToMute.handle,
                 timestamp: serverTimestamp(),
             });
+            setMutedUsers((prev) => (prev.some((m) => m.uid === userToMute.uid) ? prev : [...prev, { uid: userToMute.uid }]));
             toast({
                 title: 'User Muted',
                 description: `You will no longer see posts from @${userToMute.handle} in your feeds.`,
@@ -1325,6 +1359,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         if (!currentUser) return;
         try {
             await deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid));
+            setBlockedUsers((prev) => prev.filter((b) => b.uid !== uid));
         } catch (error) {
             console.error("Error unblocking user:", error);
             throw error;
@@ -1790,6 +1825,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 )}
                                 <HomeFeed 
                                     currentUser={currentUser} 
+                                    sharedActiveStreams={activeLiveStreams}
                                     userReactions={userReactions}
                                     savedPostIds={savedPostIds}
                                     onReact={handleReact}

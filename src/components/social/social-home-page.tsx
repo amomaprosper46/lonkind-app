@@ -2,14 +2,8 @@
 import React, { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  SignUpForm,
-  EmailVerificationPendingScreen,
-} from '@/components/social/sign-up-form';
-import { ForgotPasswordOtpDialog } from '@/components/social/forgot-password-otp-dialog';
 import { SignInForm } from '@/components/social/sign-in-form';
 import { Loader2, WifiOff, AlertTriangle, Radio, MessageSquare, Store, Users, ArrowRight } from 'lucide-react';
-import SocialDashboard from './social-dashboard';
 import { auth, db, isFirebaseConfigValid } from '@/lib/firebase';
 import { signOut, User, RecaptchaVerifier, updateProfile } from 'firebase/auth';
 import { doc, getDoc, setDoc, collection, query, where, getDocs } from 'firebase/firestore';
@@ -17,10 +11,26 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import PresenceSystem from './presence-system';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { FeedCardSkeleton, ShimmerBlock } from '@/components/ui/skeletons';
 
+const SocialDashboard = dynamic(() => import('./social-dashboard'), {
+  loading: () => <AppShellBootSkeleton />,
+  ssr: false,
+});
+const PresenceSystem = dynamic(() => import('./presence-system'), { ssr: false });
+const SignUpForm = dynamic(
+  () => import('@/components/social/sign-up-form').then((m) => m.SignUpForm),
+  { ssr: false }
+);
+const EmailVerificationPendingScreen = dynamic(
+  () => import('@/components/social/sign-up-form').then((m) => m.EmailVerificationPendingScreen),
+  { ssr: false }
+);
+const ForgotPasswordOtpDialog = dynamic(
+  () => import('@/components/social/forgot-password-otp-dialog').then((m) => m.ForgotPasswordOtpDialog),
+  { ssr: false }
+);
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { ssr: false });
 const QuickStartGuide = dynamic(() => import('./quick-start-guide'), { ssr: false });
 import { Label } from '@/components/ui/label';

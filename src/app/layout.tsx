@@ -6,7 +6,6 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import ConnectivityProvider from '@/components/connectivity-provider';
 import PwaInstaller from '@/components/pwa-installer';
-import '@/ai/genkit';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
