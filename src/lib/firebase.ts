@@ -1,6 +1,6 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp, getApp, getApps, type FirebaseApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { getAuth, browserLocalPersistence, setPersistence } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getDatabase } from "firebase/database";
@@ -48,6 +48,13 @@ export const auth = (app ? getAuth(app) : null) as unknown as ReturnType<typeof 
 export const storage = (app ? getStorage(app) : null) as unknown as ReturnType<typeof getStorage>;
 export const rtdb = (app ? getDatabase(app) : null) as unknown as ReturnType<typeof getDatabase>;
 export const functions = (app ? getFunctions(app, "us-central1") : null) as unknown as ReturnType<typeof getFunctions>;
+
+// Guarantee persistent local auth across app deployments, refreshes, and browser restarts
+if (typeof window !== "undefined" && auth) {
+  setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Non-fatal in private browsing modes with restricted storage
+  });
+}
 
 // Initialize App Check (browser-only, supports reCAPTCHA Enterprise or v3)
 export let appCheckInstance: AppCheck | null = null;
