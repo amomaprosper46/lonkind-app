@@ -4,26 +4,26 @@
 
 @layer base {
   :root {
-    --background: 40 33% 96%;
-    --foreground: 30 20% 15%;
-    --card: 40 33% 98%;
-    --card-foreground: 30 20% 15%;
-    --popover: 40 33% 98%;
-    --popover-foreground: 30 20% 15%;
-    --primary: 217.2 91.2% 59.8%;
+    --background: 220 20% 98%;
+    --foreground: 222 35% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 35% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 35% 12%;
+    --primary: 226 78% 58%;
     --primary-foreground: 210 40% 98%;
-    --secondary: 40 20% 90%;
-    --secondary-foreground: 30 20% 15%;
-    --muted: 40 20% 90%;
-    --muted-foreground: 30 10% 45%;
-    --accent: 142.1 70.6% 45.3%;
-    --accent-foreground: 210 40% 98%;
+    --secondary: 220 16% 93%;
+    --secondary-foreground: 222 30% 18%;
+    --muted: 220 16% 94%;
+    --muted-foreground: 220 12% 46%;
+    --accent: 220 18% 93%;
+    --accent-foreground: 222 35% 14%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
-    --border: 40 20% 85%;
-    --input: 40 20% 85%;
-    --ring: 30 20% 15%;
-    --radius: 0.5rem;
+    --border: 220 15% 89%;
+    --input: 220 15% 89%;
+    --ring: 226 78% 58%;
+    --radius: 0.75rem;
     --chart-1: 12 76% 61%;
     --chart-2: 173 58% 39%;
     --chart-3: 197 37% 24%;
@@ -32,25 +32,25 @@
   }
 
   .dark {
-    --background: 0 0% 12%;
-    --foreground: 40 20% 90%;
-    --card: 0 0% 15%;
-    --card-foreground: 40 20% 90%;
-    --popover: 0 0% 15%;
-    --popover-foreground: 40 20% 90%;
-    --primary: 217.2 91.2% 59.8%;
+    --background: 224 28% 8%;
+    --foreground: 213 24% 94%;
+    --card: 224 24% 11.5%;
+    --card-foreground: 213 24% 94%;
+    --popover: 224 24% 12.5%;
+    --popover-foreground: 213 24% 94%;
+    --primary: 226 84% 64%;
     --primary-foreground: 210 40% 98%;
-    --secondary: 0 0% 20%;
-    --secondary-foreground: 40 20% 90%;
-    --muted: 0 0% 20%;
-    --muted-foreground: 0 0% 60%;
-    --accent: 142.1 70.6% 45.3%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --secondary: 222 20% 17%;
+    --secondary-foreground: 213 24% 92%;
+    --muted: 222 20% 16%;
+    --muted-foreground: 218 14% 63%;
+    --accent: 222 20% 18%;
+    --accent-foreground: 213 24% 96%;
+    --destructive: 0 68% 42%;
     --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 20%;
-    --input: 0 0% 20%;
-    --ring: 40 20% 80%;
+    --border: 222 18% 19%;
+    --input: 222 18% 19%;
+    --ring: 226 84% 64%;
     --chart-1: 220 70% 50%;
     --chart-2: 160 60% 45%;
     --chart-3: 30 80% 55%;
@@ -63,10 +63,22 @@
   * {
     @apply border-border;
   }
+  html {
+    scroll-behavior: smooth;
+  }
   body {
     @apply bg-background text-foreground;
   }
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @keyframes shimmer {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
@@ -268,8 +280,6 @@
 .animate-dragon-fire-aura {
   animation: dragonFireAura 1.2s ease-in-out infinite;
 }
-
-
 
 /* ✨ Smooth Theme-Aware Skeleton Shimmer (Zero CLS) */
 @keyframes lonkindShimmer {

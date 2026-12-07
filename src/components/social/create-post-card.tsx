@@ -107,16 +107,16 @@ export default function CreatePostCard({
     }
 
     return (
-        <Card id="tour-post" className="mb-6 shadow-sm border-border/40">
-            <CardContent className="p-4">
-                <div className="flex gap-3 items-center mb-3">
-                    <Avatar className="h-10 w-10">
+        <Card id="tour-post" className="mb-5 rounded-2xl shadow-sm border-border/70 bg-card">
+            <CardContent className="p-3.5 sm:p-4">
+                <div className="flex gap-3 items-start mb-3">
+                    <Avatar className="h-10 w-10 border border-border/60 shrink-0 mt-0.5">
                         <AvatarImage src={currentUser?.avatarUrl || undefined} alt="My Avatar" data-ai-hint="user avatar" />
                         <AvatarFallback>{currentUser?.name ? currentUser.name.charAt(0) : 'U'}</AvatarFallback>
                     </Avatar>
                     <Textarea
                         placeholder={`What's on your mind, ${currentUser?.name?.split(' ')[0] || ''}?`}
-                        className="bg-muted/50 border-transparent hover:bg-muted focus-visible:ring-0 focus-visible:bg-transparent resize-none min-h-[44px] py-3 overflow-hidden rounded-full px-4"
+                        className="bg-muted/55 border border-border/40 hover:bg-muted/80 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:bg-background resize-none min-h-[44px] py-2.5 overflow-hidden rounded-2xl px-4 text-sm transition-colors"
                         value={newPostContent}
                         onChange={(e) => {
                             e.target.style.height = 'auto';
@@ -129,7 +129,7 @@ export default function CreatePostCard({
                 </div>
                 
                 {newPostMedia && (
-                    <div className="relative mt-2 mb-3 border rounded-lg overflow-hidden mx-12">
+                    <div className="relative mt-2 mb-3 border border-border/60 rounded-xl overflow-hidden mx-0 sm:mx-12">
                         {newPostMedia.type === 'image' ? (
                             <img src={newPostMedia.url} alt="Preview" className="w-full h-auto max-h-[300px] object-cover" data-ai-hint="new post image preview" />
                         ) : (

@@ -515,72 +515,92 @@ export default function HomeFeed({
                 </button>
             )}
 
-            {/* Active Live Streams Carousel Banner on Feed */}
-            <div className="mb-5 p-4 rounded-2xl bg-gradient-to-r from-rose-950/80 via-red-950/50 to-slate-900 border border-rose-500/30 shadow-xl">
-                <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                        <span className="relative flex h-3 w-3">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
-                        </span>
-                        <span className="font-extrabold text-sm text-white uppercase tracking-wider">Live Broadcasts</span>
-                        {activeStreams.length > 0 && (
-                            <Badge className="bg-rose-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold">{activeStreams.length} LIVE</Badge>
+            {/* Sleek Live Discovery Strip (Expands when creators are LIVE; compact Go Live bar when quiet) */}
+            {activeStreams.length > 0 ? (
+                <div className="mb-5 p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-rose-950/90 via-fuchsia-950/55 to-slate-900 border border-rose-500/35 shadow-lg">
+                    <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                            <span className="relative flex h-2.5 w-2.5">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
+                            </span>
+                            <span className="font-extrabold text-xs sm:text-sm text-white uppercase tracking-wider">Live Now</span>
+                            <Badge className="bg-rose-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                {activeStreams.length} LIVE
+                            </Badge>
+                        </div>
+                        {onGoLive && (
+                            <Button
+                                size="sm"
+                                onClick={onGoLive}
+                                className="h-8 px-3 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-md flex items-center gap-1.5 active:scale-95 transition-transform"
+                            >
+                                <Radio className="h-3.5 w-3.5" />
+                                Go Live
+                            </Button>
                         )}
                     </div>
-                    {onGoLive && (
-                        <Button
-                            size="sm"
-                            onClick={onGoLive}
-                            className="h-8 px-3 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-md flex items-center gap-1.5"
-                        >
-                            <Radio className="h-3.5 w-3.5" />
-                            Start Live
-                        </Button>
-                    )}
-                </div>
 
-                {activeStreams.length > 0 ? (
-                    <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1">
+                    <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-0.5">
                         {activeStreams.map((stream) => {
                             const rawUid = stream.hostUid || stream.id;
                             const cleanHostUid = rawUid ? rawUid.replace(/^live_/, '') : '';
                             return (
-                                <div
+                                <button
+                                    type="button"
                                     key={stream.id}
                                     onClick={() => {
                                         if (onWatchLive && cleanHostUid) onWatchLive(cleanHostUid);
                                     }}
-                                    className="flex-shrink-0 flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-rose-500/30 hover:border-rose-500/60 cursor-pointer transition-all hover:scale-[1.02] group shadow-sm"
+                                    className="flex-shrink-0 flex items-center gap-2.5 p-2 pr-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-rose-500/30 hover:border-rose-400/70 cursor-pointer transition-all active:scale-[0.98] group text-left shadow-sm"
                                 >
-                                    <div className="relative">
-                                        <Avatar className="h-11 w-11 border-2 border-rose-500 p-0.5 shadow-md">
+                                    <div className="relative shrink-0">
+                                        <Avatar className="h-11 w-11 ring-2 ring-rose-500 ring-offset-2 ring-offset-slate-950 shadow-md">
                                             <AvatarImage src={stream.hostAvatar} alt={stream.hostName || 'Host'} />
                                             <AvatarFallback className="bg-rose-600 text-white text-xs font-bold">
                                                 {stream.hostName ? stream.hostName.charAt(0) : 'L'}
                                             </AvatarFallback>
                                         </Avatar>
-                                        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 bg-rose-600 text-[8px] font-extrabold text-white px-1.5 py-0.2 rounded-full uppercase shadow">LIVE</span>
+                                        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 bg-rose-600 text-[8px] font-black text-white px-1.5 py-0.5 rounded-full uppercase shadow">LIVE</span>
                                     </div>
-                                    <div className="flex flex-col">
-                                        <span className="text-xs font-bold text-white group-hover:text-rose-400 transition-colors truncate max-w-[120px]">
-                                            {stream.hostName || 'Live Streamer'}
+                                    <div className="flex flex-col min-w-0 max-w-[135px]">
+                                        <span className="text-xs font-bold text-white group-hover:text-rose-300 transition-colors truncate">
+                                            {stream.hostName || 'Live Creator'}
                                         </span>
-                                        <span className="text-[10px] text-rose-300 flex items-center gap-1 mt-0.5 font-medium">
-                                            <Eye className="h-3 w-3 text-rose-400" /> {typeof stream.viewerCount === 'number' ? stream.viewerCount : 0} watching
+                                        {stream.streamTitle && (
+                                            <span className="text-[10px] text-slate-300 truncate">
+                                                {stream.streamTitle}
+                                            </span>
+                                        )}
+                                        <span className="text-[10px] text-rose-300 flex items-center gap-1 mt-0.5 font-semibold">
+                                            <Eye className="h-3 w-3 text-rose-400 shrink-0" /> {typeof stream.viewerCount === 'number' ? stream.viewerCount : 0} watching
                                         </span>
                                     </div>
-                                    <Button size="sm" className="h-7 px-2.5 text-[11px] font-extrabold bg-rose-600 group-hover:bg-rose-500 text-white rounded-lg ml-1 shadow">
-                                        Watch
-                                    </Button>
-                                </div>
+                                </button>
                             );
                         })}
                     </div>
-                ) : (
-                    <p className="text-xs text-slate-400 italic">No one is currently streaming live. Tap "Start Live" to go live on Lonkind!</p>
-                )}
-            </div>
+                </div>
+            ) : onGoLive ? (
+                <div className="mb-4 px-3.5 py-2.5 rounded-2xl bg-card border border-border/70 flex items-center justify-between gap-3 shadow-sm">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="h-8 w-8 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                            <Radio className="h-4 w-4 text-rose-500" />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-foreground truncate">Go Live on Lonkind</p>
+                            <p className="text-[11px] text-muted-foreground truncate">Host a broadcast, invite co-hosts &amp; earn gifts</p>
+                        </div>
+                    </div>
+                    <Button
+                        size="sm"
+                        onClick={onGoLive}
+                        className="h-8 px-3.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-sm shrink-0 active:scale-95 transition-transform"
+                    >
+                        Start Live
+                    </Button>
+                </div>
+            ) : null}
 
             {/* Upcoming Scheduled Lives Horizontal Row */}
             <UpcomingLivesBanner
@@ -629,9 +649,13 @@ export default function HomeFeed({
                     </div>
                 ) : (
                     <Tabs value={feedType} onValueChange={(v) => setFeedType(v as any)} className="w-full mb-4">
-                        <TabsList className="grid w-full grid-cols-2">
-                            <TabsTrigger value="foryou" className="font-bold">✨ For You</TabsTrigger>
-                            <TabsTrigger value="following" className="font-bold">Following</TabsTrigger>
+                        <TabsList className="grid w-full grid-cols-2 rounded-2xl p-1 h-11 bg-muted/70 border border-border/60">
+                            <TabsTrigger value="foryou" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
+                                ✨ For You
+                            </TabsTrigger>
+                            <TabsTrigger value="following" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
+                                Following
+                            </TabsTrigger>
                         </TabsList>
                     </Tabs>
                 )}

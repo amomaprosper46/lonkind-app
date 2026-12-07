@@ -404,7 +404,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     }
 
     return (
-        <Card ref={cardRef} className={cn("overflow-hidden transition-colors")}>
+        <Card ref={cardRef} className={cn("overflow-hidden rounded-2xl border-border/70 hover:border-border shadow-sm transition-all duration-150")}>
             {currentUser && <TipDialog isOpen={isTipOpen} onOpenChange={setIsTipOpen} currentUser={currentUser} recipient={post.author} postId={post.id} isCauseDonation={post.isCause} />}
             {currentUser && (
                 <UnifiedReportDialog
@@ -796,25 +796,25 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     </div>
                 )}
             </CardContent>
-            <CardFooter className="px-4 py-2 flex justify-between items-center border-t">
-                 <div className="flex gap-1 items-center">
+            <CardFooter className="px-2.5 sm:px-4 py-2 flex justify-between items-center gap-1 border-t border-border/60 bg-card/50">
+                 <div className="flex gap-0.5 sm:gap-1 items-center min-w-0">
                     <Popover>
                         <PopoverTrigger asChild>
                              <Button 
                                 variant="ghost" 
                                 size="sm" 
-                                className={cn("flex items-center gap-2 text-muted-foreground hover:text-primary", { 
-                                    'text-blue-500': userReaction === 'like',
-                                    'text-red-500': userReaction === 'love',
-                                    'text-yellow-500': userReaction === 'laugh',
-                                    'text-yellow-600': userReaction === 'sad',
+                                className={cn("flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform", { 
+                                    'text-blue-500 bg-blue-500/10': userReaction === 'like',
+                                    'text-red-500 bg-red-500/10': userReaction === 'love',
+                                    'text-amber-500 bg-amber-500/10': userReaction === 'laugh',
+                                    'text-amber-600 bg-amber-600/10': userReaction === 'sad',
                                  })} 
                             >
-                                <CurrentReactionIcon className={cn("h-5 w-5", { 'fill-current': userReaction })}/>
-                                <span>{userReaction ? userReaction.charAt(0).toUpperCase() + userReaction.slice(1) : 'React'}</span>
+                                <CurrentReactionIcon className={cn("h-4 w-4 sm:h-5 sm:w-5", { 'fill-current': userReaction })}/>
+                                <span className="text-xs font-semibold hidden sm:inline">{userReaction ? userReaction.charAt(0).toUpperCase() + userReaction.slice(1) : 'React'}</span>
                             </Button>
                         </PopoverTrigger>
-                        <PopoverContent className="w-auto p-1">
+                        <PopoverContent className="w-auto p-1.5 rounded-2xl shadow-xl">
                             <div className="flex gap-1">
                                 {(Object.keys(reactionIcons) as ReactionType[]).map(reaction => (
                                     <ReactionButton 
@@ -830,34 +830,33 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     {totalReactions > 0 && (
                         <Dialog open={isReactionDialogOpen} onOpenChange={setIsReactionDialogOpen}>
                             <DialogTrigger asChild>
-                                <button className="text-sm text-muted-foreground hover:underline">
-                                    {totalReactions} {totalReactions === 1 ? 'reaction' : 'reactions'}
+                                <button className="text-xs font-semibold text-muted-foreground hover:text-foreground hover:underline px-1">
+                                    {totalReactions}
                                 </button>
                             </DialogTrigger>
                             <ReactionListDialog postId={post.id} open={isReactionDialogOpen} />
                         </Dialog>
                     )}
-                    <span className="text-muted-foreground mx-1">&middot;</span>
-                    <Button variant="ghost" size="sm" className="flex items-center gap-2 text-muted-foreground hover:text-primary" onClick={() => onCommentClick(post)}>
-                        <MessageCircle className="h-5 w-5" />
-                         <span>{comments > 0 ? comments : ''}</span>
+                    <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform" onClick={() => onCommentClick(post)}>
+                        <MessageCircle className="h-4 w-4 sm:h-5 sm:w-5" />
+                         <span className="text-xs font-semibold">{comments > 0 ? comments : ''}</span>
                     </Button>
                 </div>
-                 <div className="flex items-center gap-1">
+                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     {!isAuthor && (
-                         <Button variant="ghost" size="sm" className="flex items-center gap-2 text-muted-foreground hover:text-primary" onClick={() => setIsTipOpen(true)}>
-                            <Coins className="h-5 w-5" />
-                            <span>Tip</span>
+                         <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-amber-500 active:scale-95 transition-transform" onClick={() => setIsTipOpen(true)} title="Tip Creator with Coins">
+                            <Coins className="h-4 w-4 sm:h-5 sm:w-5" />
+                            <span className="text-xs font-semibold hidden sm:inline">Tip</span>
                         </Button>
                     )}
                      <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                             <Button variant="ghost" size="sm" className="flex items-center gap-2 text-muted-foreground hover:text-primary" disabled={isAiBusy}>
-                                {isAiBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Wand2 className="h-5 w-5" />}
-                                <span>AI Magic</span>
+                             <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-indigo-400 active:scale-95 transition-transform" disabled={isAiBusy} title="AI Translate">
+                                {isAiBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4 sm:h-5 sm:w-5" />}
+                                <span className="text-xs font-semibold hidden md:inline">AI</span>
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent>
+                        <DropdownMenuContent className="rounded-xl">
                              {content && (
                                 <DropdownMenuItem onClick={handleTranslate} disabled={isAiBusy}>
                                     <Languages className="mr-2 h-4 w-4" />
@@ -874,30 +873,41 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                      </DropdownMenu>
 
                     {isOwnerPost && ((post as any)?.promotionStatus === 'pending_review' || (post as any)?.promotionStatus === 'pending_approval') ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-500">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[10px] font-bold text-amber-500">
                             <Megaphone className="h-3 w-3 shrink-0" />
-                            <span>Under Review • Usually approved within a few hours</span>
+                            <span className="hidden sm:inline">Under Review</span>
                         </span>
                     ) : isOwnerPost && (post as any)?.promotionStatus === 'active' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-500">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[10px] font-bold text-emerald-500">
                             <Megaphone className="h-3 w-3 shrink-0" />
-                            <span>Promoted • Active</span>
+                            <span className="hidden sm:inline">Promoted</span>
                         </span>
                     ) : isOwnerPost && Boolean(post.imageUrl || post.videoUrl) ? (
                         <Button
                             variant="outline"
                             size="sm"
-                            className="flex items-center gap-1.5 rounded-full h-8 px-3 border-amber-500/45 bg-amber-500/15 text-amber-500 hover:text-amber-400 hover:bg-amber-500/25 font-bold text-xs"
+                            className="flex items-center gap-1 rounded-full h-8 px-2.5 border-amber-500/45 bg-amber-500/15 text-amber-500 hover:text-amber-400 hover:bg-amber-500/25 font-bold text-xs active:scale-95 transition-transform"
                             onClick={() => setIsPromoteOpen(true)}
                         >
                             <Megaphone className="h-3.5 w-3.5" />
-                            <span>Boost {post.videoUrl ? 'Video' : 'Photo'}</span>
+                            <span>Boost</span>
                         </Button>
                     ) : null}
 
-                    <Button variant="ghost" size="sm" className="flex items-center gap-2 text-muted-foreground hover:text-primary" onClick={handleShare}>
-                        <Share2 className="h-5 w-5" />
-                        <span>Share</span>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className={cn("flex items-center justify-center h-9 w-9 p-0 rounded-xl active:scale-95 transition-transform", isSaved ? "text-indigo-500 bg-indigo-500/10" : "text-muted-foreground hover:text-indigo-400")}
+                        onClick={() => onSavePost(post.id)}
+                        title={isSaved ? 'Remove Bookmark' : 'Save Post'}
+                        aria-label={isSaved ? 'Remove Bookmark' : 'Save Post'}
+                    >
+                        <Bookmark className={cn("h-4 w-4 sm:h-5 sm:w-5", isSaved && "fill-current")} />
+                    </Button>
+
+                    <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform" onClick={handleShare} title="Share Post">
+                        <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                        <span className="text-xs font-semibold hidden sm:inline">Share</span>
                     </Button>
                 </div>
             </CardFooter>
