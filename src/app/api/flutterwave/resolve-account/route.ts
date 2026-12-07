@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { adminAuth } from '@/lib/firebase-admin';
+import {
+  checkRateLimit,
+  RATE_LIMIT_PRESETS,
+  rateLimitExceededResponse,
+} from '@/lib/security-shield';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,13 +13,42 @@ const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 
 /**
  * GET /api/flutterwave/resolve-account
- * Resolves bank account / mobile money holder name:
+ * Authenticated & rate-limited bank account / mobile money holder resolver:
  *  1. For Nigeria (10-digit NUBAN): tries Flutterwave `/v3/accounts/resolve`, falling back to Paystack `/bank/resolve`.
  *  2. For international / mobile money regions (US, GB, EU, GH, KE, ZA) where instant NUBAN lookup isn't supported,
  *     returns `{ verified: true, manualEntryAllowed: true }` so creators can enter their verified holder name.
  */
 export async function GET(req: NextRequest) {
   try {
+    const authHeader = req.headers.get('authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Authentication required to verify payout bank accounts.', verified: false },
+        { status: 401 }
+      );
+    }
+
+    let verifiedUid: string;
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      verifiedUid = decoded.uid;
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid or expired authentication token.', verified: false },
+        { status: 401 }
+      );
+    }
+
+    const rl = checkRateLimit({
+      namespace: 'resolve_bank_account',
+      key: verifiedUid,
+      ...RATE_LIMIT_PRESETS.FINANCIAL_ACTION,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const { searchParams } = new URL(req.url);
     const accountNumber = (searchParams.get('account_number') || '').trim();
     const bankCode = (searchParams.get('bank_code') || '').trim();

@@ -1,26 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { adminAuth } from '@/lib/firebase-admin';
+import {
+  checkRateLimit,
+  RATE_LIMIT_PRESETS,
+  rateLimitExceededResponse,
+} from '@/lib/security-shield';
 
 // Required: tells Next.js this is a dynamic route (reads request.url)
 export const dynamic = 'force-dynamic';
 
-// ─────────────────────────────────────────────────────────────────
-//  SERVER-SIDE BANK ACCOUNT RESOLVER
-//
-//  WHY THIS EXISTS:
-//  Paystack's /bank/resolve endpoint requires the SECRET KEY.
-//  We can NEVER call it from the frontend (that would expose your secret).
-//  So this API route proxies the call securely server-side.
-//
-//  Usage: GET /api/paystack/resolve-account?account_number=0123456789&bank_code=058
-// ─────────────────────────────────────────────────────────────────
-
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 
 export async function GET(req: NextRequest) {
   try {
+    const authHeader = req.headers.get('authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Authentication required to verify bank accounts.', verified: false },
+        { status: 401 }
+      );
+    }
+
+    let verifiedUid: string;
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      verifiedUid = decoded.uid;
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid or expired authentication token.', verified: false },
+        { status: 401 }
+      );
+    }
+
+    const rl = checkRateLimit({
+      namespace: 'resolve_bank_account_ps',
+      key: verifiedUid,
+      ...RATE_LIMIT_PRESETS.FINANCIAL_ACTION,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
+    if (!PAYSTACK_SECRET_KEY || PAYSTACK_SECRET_KEY.includes('xxxxxxx')) {
+      return NextResponse.json({ error: 'Account lookup service unavailable.', verified: false }, { status: 503 });
+    }
+
     const { searchParams } = new URL(req.url);
-    const accountNumber = searchParams.get('account_number');
-    const bankCode = searchParams.get('bank_code');
+    const accountNumber = (searchParams.get('account_number') || '').trim();
+    const bankCode = (searchParams.get('bank_code') || '').trim();
 
     if (!accountNumber || !bankCode) {
       return NextResponse.json({ error: 'account_number and bank_code are required' }, { status: 400 });
@@ -31,7 +59,7 @@ export async function GET(req: NextRequest) {
     }
 
     const res = await fetch(
-      `https://api.paystack.co/bank/resolve?account_number=${accountNumber}&bank_code=${bankCode}`,
+      `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
       {
         headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}` },
       }

@@ -4,6 +4,12 @@ import { z } from 'zod';
 import { adminDb, adminAuth } from '@/lib/firebase-admin';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import {
+  checkRateLimit,
+  RATE_LIMIT_PRESETS,
+  rateLimitExceededResponse,
+} from '@/lib/security-shield';
 import {
   buildIdempotencyKey,
   commitDoubleEntryJournalInTx,
@@ -18,6 +24,9 @@ const InputSchema = z.object({
  * POST: Authenticated, ACID Double-Entry Ledger VIP Post Unlock Engine
  */
 export async function POST(req: NextRequest) {
+  const appCheck = await verifyAppCheckRequest(req, 'vip-unlock');
+  if (!appCheck.ok) return appCheck.response;
+
   try {
     const db = adminDb;
 
@@ -40,6 +49,15 @@ export async function POST(req: NextRequest) {
         { error: 'Unauthorized credentials verification rejected.' },
         { status: 403 }
       );
+    }
+
+    const rl = checkRateLimit({
+      namespace: 'vip_unlock',
+      key: verifiedSenderUid,
+      ...RATE_LIMIT_PRESETS.FINANCIAL_ACTION,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
     }
 
     const body = await req.json();

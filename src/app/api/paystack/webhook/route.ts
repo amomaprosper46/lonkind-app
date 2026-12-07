@@ -8,6 +8,7 @@ import {
   DoubleEntryLeg,
 } from '@/lib/ledger';
 import { settleCoinPurchaseWithFirstTimeBonus } from '@/lib/first-purchase-bonus';
+import { CURRENCY_RATE_PER_COIN } from '@/lib/monetization-regions';
 import {
   getClientIp,
   verifyWebhookSignatureTimingSafe,
@@ -75,6 +76,23 @@ export async function POST(req: NextRequest) {
       }
 
       if (userId && numCoins > 0) {
+        const rate = CURRENCY_RATE_PER_COIN[currency] || CURRENCY_RATE_PER_COIN.NGN;
+        const expectedMinAmount = Number((numCoins * rate * 0.55).toFixed(2));
+        if (amountPaid + 0.01 < expectedMinAmount) {
+          console.error(
+            `[Paystack Webhook] Price tamper rejected for ${userId}: paid ${currency} ${amountPaid}, expected minimum ${expectedMinAmount} for ${numCoins} coins.`
+          );
+          await writeSecurityAuditLog({
+            action: 'webhook_amount_mismatch_blocked',
+            actorUid: String(userId),
+            ipAddress: getClientIp(req),
+            userAgent: req.headers.get('user-agent') || '',
+            status: 'blocked',
+            details: { endpoint: '/api/paystack/webhook', reference, currency, amountPaid, expectedMinAmount, numCoins },
+          });
+          return NextResponse.json({ error: 'Payment amount mismatch' }, { status: 400 });
+        }
+
         await settleCoinPurchaseWithFirstTimeBonus(db, {
           gateway: 'paystack',
           providerTransactionId: String(data.id || reference),

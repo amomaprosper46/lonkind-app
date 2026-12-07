@@ -353,6 +353,29 @@ async function main() {
     assert.ok(profileSrc.includes('<ProfileShopTab'), 'ProfileView must expose creator/seller Shop tab');
   });
 
+  await runTest('17. Phase 2 Money-Movement Hardening: Auth/rate-limit on bank lookup & verify, webhook tamper guard, VIP App Check', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+    const flwResolve = read('src/app/api/flutterwave/resolve-account/route.ts');
+    const psResolve = read('src/app/api/paystack/resolve-account/route.ts');
+    assert.ok(flwResolve.includes('verifyIdToken') && flwResolve.includes('checkRateLimit'), 'Flutterwave resolve-account must require auth & rate limiting');
+    assert.ok(psResolve.includes('verifyIdToken') && psResolve.includes('checkRateLimit'), 'Paystack resolve-account must require auth & rate limiting');
+
+    const flwVerify = read('src/app/api/flutterwave/verify/route.ts');
+    const psVerify = read('src/app/api/paystack/verify/route.ts');
+    assert.ok(flwVerify.includes('verifyIdToken') && flwVerify.includes('payment_verify_owner_blocked'), 'Flutterwave verify must enforce auth + ownership');
+    assert.ok(psVerify.includes('verifyIdToken') && psVerify.includes('payment_verify_owner_blocked'), 'Paystack verify must enforce auth + ownership');
+
+    const psWebhook = read('src/app/api/paystack/webhook/route.ts');
+    assert.ok(psWebhook.includes('CURRENCY_RATE_PER_COIN') && psWebhook.includes('webhook_amount_mismatch_blocked'), 'Paystack webhook must enforce price-tamper floor');
+
+    const vipUnlock = read('src/app/api/vip-unlock/route.ts');
+    assert.ok(vipUnlock.includes('verifyAppCheckRequest') && vipUnlock.includes('checkRateLimit'), 'VIP unlock must enforce App Check & rate limiting');
+
+    const syncAvatar = read('src/app/api/profile/sync-avatar/route.ts');
+    assert.ok(syncAvatar.includes('checkRateLimit'), 'profile/sync-avatar fanout must be rate limited');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

@@ -80,7 +80,7 @@ import type {
   UnifiedPurchaseRow,
 } from '@/lib/creator-analytics-server';
 import { type CurrentUser } from './social-dashboard';
-import { auth } from '@/lib/firebase';
+import { auth, getAppCheckHeaders } from '@/lib/firebase';
 
 interface WalletViewProps {
   currentUser: CurrentUser;
@@ -305,13 +305,23 @@ export default function WalletView({ currentUser }: WalletViewProps) {
         ref && !ref.startsWith('flw_tx_') && !transactionId
           ? '/api/paystack/verify'
           : '/api/flutterwave/verify';
-      fetch(verifyEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: ref, transaction_id: transactionId }),
-      })
-        .then((res) => res.json())
-        .then((data) => {
+      (async () => {
+        try {
+          const [idToken, appCheckHeaders] = await Promise.all([
+            auth.currentUser?.getIdToken(),
+            getAppCheckHeaders(),
+          ]);
+          if (!idToken) return;
+          const res = await fetch(verifyEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+              ...appCheckHeaders,
+            },
+            body: JSON.stringify({ reference: ref, transaction_id: transactionId }),
+          });
+          const data = await res.json();
           if (data.success) {
             toast({
               title: 'Payment Verified',
@@ -326,8 +336,8 @@ export default function WalletView({ currentUser }: WalletViewProps) {
             });
           }
           window.history.replaceState({}, document.title, window.location.pathname);
-        })
-        .catch(() => {});
+        } catch {}
+      })();
     }
   }, [loadSummary]);
 
@@ -362,13 +372,18 @@ export default function WalletView({ currentUser }: WalletViewProps) {
       if (watchAccountNumber.length !== 10) return;
 
       setIsResolving(true);
-      fetch(
-        `/api/flutterwave/resolve-account?account_number=${encodeURIComponent(
-          watchAccountNumber
-        )}&bank_code=${encodeURIComponent(watchBankCode)}&country=${selectedCountry}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
+      (async () => {
+        try {
+          const idToken = await auth.currentUser?.getIdToken();
+          const res = await fetch(
+            `/api/flutterwave/resolve-account?account_number=${encodeURIComponent(
+              watchAccountNumber
+            )}&bank_code=${encodeURIComponent(watchBankCode)}&country=${selectedCountry}`,
+            {
+              headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+            }
+          );
+          const data = await res.json();
           setIsResolving(false);
           if (data.verified && data.accountName) {
             setAllowManualAccountName(false);
@@ -384,11 +399,11 @@ export default function WalletView({ currentUser }: WalletViewProps) {
               message: data.error || 'Account could not be auto-verified',
             });
           }
-        })
-        .catch(() => {
+        } catch {
           setIsResolving(false);
           setAllowManualAccountName(true);
-        });
+        }
+      })();
     }
   }, [watchAccountNumber, watchBankCode, selectedCountry, form]);
 

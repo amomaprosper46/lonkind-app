@@ -23,7 +23,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import TipDialog from './tip-dialog';
 import UnifiedReportDialog from './unified-report-dialog';
 import type { CurrentUser } from './social-dashboard';
-import { auth } from '@/lib/firebase';
+import { auth, getAppCheckHeaders } from '@/lib/firebase';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
 
@@ -264,7 +264,10 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
         }
         setIsUnlocking(true);
         try {
-            const idToken = await auth.currentUser?.getIdToken();
+            const [idToken, appCheckHeaders] = await Promise.all([
+                auth.currentUser?.getIdToken(),
+                getAppCheckHeaders(),
+            ]);
             if (!idToken) throw new Error("Authentication token missing.");
 
             const res = await fetch('/api/vip-unlock', {
@@ -272,6 +275,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${idToken}`,
+                    ...appCheckHeaders,
                 },
                 body: JSON.stringify({ postId: post.id }),
             });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import type { DocumentReference } from 'firebase-admin/firestore';
+import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security-shield';
 
 interface PendingWrite {
   ref: DocumentReference;
@@ -23,6 +24,17 @@ export async function POST(req: NextRequest) {
 
     const decoded = await adminAuth.verifyIdToken(token);
     const uid = decoded.uid;
+
+    // Rate-limit heavy cross-collection avatar/name sync fanout (max 3 per 5 minutes per account)
+    const rl = checkRateLimit({
+      namespace: 'profile_sync_avatar',
+      key: uid,
+      maxRequests: 3,
+      windowMs: 5 * 60_000,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
 
     const body = await req.json().catch(() => ({}));
     const userSnap = await adminDb.collection('users').doc(uid).get();
