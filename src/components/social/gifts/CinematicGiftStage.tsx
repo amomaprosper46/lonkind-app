@@ -17,22 +17,18 @@ import { giftAssetCache } from '@/lib/gift-asset-cache';
 import { startGiftCinemaAudio } from '@/lib/gift-cinema-audio';
 import { AlphaVideoLayer, type AlphaVideoMode } from './AlphaVideoLayer';
 import { PhysicsGiftCanvas } from './PhysicsGiftCanvas';
-import LuxuryYachtCinemaStage from './LuxuryYachtCinemaStage';
-import RealisticCgiGiftStage from './RealisticCgiGiftStage';
+import ThreeGiftCinemaStage from './ThreeGiftCinemaStage';
 import Phoenix3DGift from './Phoenix3DGift';
 import UniverseGift from './UniverseGift';
 import GoldenLionSvgGift from './GoldenLionSvgGift';
 
-const CGI_GIFT_IMAGE_MAP: Record<string, string> = {
-  diamond: '/gifts/cgi/diamond.jpg',
-  crown: '/gifts/cgi/crown.jpg',
-  car: '/gifts/cgi/car.jpg',
-  neon_supercar: '/gifts/cgi/car.jpg',
-  rocket: '/gifts/cgi/rocket.jpg',
-  yacht: '/gifts/cgi/yacht.jpg',
-  luxury_yacht: '/gifts/cgi/yacht.jpg',
-  phoenix: '/gifts/cgi/phoenix.jpg',
-};
+const THREE_WEBGL_ARCHETYPES = new Set([
+  'bioluminescent_voyage',
+  'hyper_velocity',
+  'orbital_launch',
+  'sovereign_crown',
+  'prism_diamond',
+]);
 
 const LottieAny = LottieReact as any;
 
@@ -202,17 +198,9 @@ export default function CinematicGiftStage({
     !hasTransparentVideo &&
     !lottieJson;
 
-  const useSignatureLuxuryYacht =
+  const useThreeWebglStage =
     effectiveMode === 'full' &&
-    spec.archetype === 'bioluminescent_voyage' &&
-    !hasTransparentVideo &&
-    !lottieJson;
-
-  const cgiImageSrc = CGI_GIFT_IMAGE_MAP[normalizedId];
-  const useRealisticCgiStage =
-    effectiveMode === 'full' &&
-    Boolean(cgiImageSrc) &&
-    !useSignatureLuxuryYacht &&
+    THREE_WEBGL_ARCHETYPES.has(spec.archetype) &&
     !useNativeThreePhoenix &&
     !useNativeUniverse &&
     !useNativeGoldenLion &&
@@ -352,21 +340,11 @@ export default function CinematicGiftStage({
       className="fixed inset-0 z-50 pointer-events-none overflow-hidden select-none flex flex-col justify-between"
       aria-live="polite"
     >
-      {/* Layer 1: Signature Luxury Yacht (Slow-Play -> Speed-Out + Signature Hull + Party Crowd) OR Realistic 3D CGI Stage OR Physics Canvas */}
-      {useSignatureLuxuryYacht ? (
-        <LuxuryYachtCinemaStage
-          senderName={event.senderName}
-          combo={event.combo || 1}
-          durationMs={spec.acts.totalDurationMs}
-          quality={qualityProfile}
-          reducedMotion={false}
-          onPhaseChange={handlePhase}
-          onComplete={finishOnce}
-        />
-      ) : useRealisticCgiStage && cgiImageSrc ? (
-        <RealisticCgiGiftStage
+      {/* Layer 1: True Real-Time 3D WebGL Cinema Stage (Yacht, Supercar, Rocket, Crown GLB, Diamond) OR Physics Fallback */}
+      {useThreeWebglStage ? (
+        <ThreeGiftCinemaStage
           giftId={normalizedId}
-          imageSrc={cgiImageSrc}
+          senderName={event.senderName}
           spec={spec}
           combo={event.combo || 1}
           quality={qualityProfile}

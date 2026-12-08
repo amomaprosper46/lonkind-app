@@ -186,28 +186,22 @@ async function main() {
     }
   });
 
-  await runTest('7. Realistic 3D CGI Assets, Signature Luxury Yacht Slow-Play/Speed-Out & Tactile Micro-FX', async () => {
+  await runTest('7. True Real-Time 3D Three.js WebGL Cinema Stage (Yacht, Supercar, Rocket, Crown GLB, Diamond) & Micro-FX', async () => {
     const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
 
-    // All 10 realistic 3D CGI gift assets must exist in public/gifts/cgi/
-    for (const id of ['rose', 'heart', 'perfume', 'ring', 'diamond', 'crown', 'car', 'rocket', 'yacht', 'phoenix']) {
-      const assetPath = path.join(process.cwd(), 'public', 'gifts', 'cgi', `${id}.jpg`);
-      assert.ok(fs.existsSync(assetPath) && fs.statSync(assetPath).size > 20_000, `Missing 3D CGI asset public/gifts/cgi/${id}.jpg`);
-    }
-
-    const yachtStage = read('src/components/social/gifts/LuxuryYachtCinemaStage.tsx');
-    const cgiStage = read('src/components/social/gifts/RealisticCgiGiftStage.tsx');
+    const threeStage = read('src/components/social/gifts/ThreeGiftCinemaStage.tsx');
     const microOverlay = read('src/components/social/gifts/MicroGiftBurstOverlay.tsx');
     const cinemaStage = read('src/components/social/gifts/CinematicGiftStage.tsx');
     const cinemaAudio = read('src/lib/gift-cinema-audio.ts');
     const liveView = read('src/components/social/live-stream-view.tsx');
 
-    // Signature Yacht: LONKIND signature plate, dancing crowd, shouts, slow-play -> speed-out
-    assert.ok(yachtStage.includes('LONKIND') && yachtStage.includes('DECK_SHOUTS') && yachtStage.includes('FULL THROTTLE'), 'LuxuryYachtCinemaStage must include signature hull nameplate, crowd shouts & speed-out exit');
-    assert.ok(cinemaAudio.includes('Crowd shouting & cheering') && cinemaAudio.includes('export function playMicroGiftChime'), 'gift-cinema-audio must synthesize crowd cheering for yacht and pitch-climbing chimes for micro gifts');
-    assert.ok(cinemaStage.includes('LuxuryYachtCinemaStage') && cinemaStage.includes('RealisticCgiGiftStage'), 'CinematicGiftStage must wire signature yacht and realistic CGI stages');
-    assert.ok(cgiStage.includes('sovereign_crown') && cgiStage.includes('hyper_velocity') && cgiStage.includes('orbital_launch'), 'RealisticCgiGiftStage must animate Crown spotlight, Supercar drift, and Rocket launch');
-    assert.ok(microOverlay.includes('MicroGiftBurstOverlay') && liveView.includes('<MicroGiftBurstOverlay'), 'LiveStreamView must wire tactile MicroGiftBurstOverlay for small combo gifts');
+    // True 3D WebGL engine with full GPU disposal & ZERO flat-paper JPEG overlays on stage
+    assert.ok(threeStage.includes('THREE.WebGLRenderer') && threeStage.includes('forceContextLoss()'), 'ThreeGiftCinemaStage must render true 3D WebGL with deterministic disposal');
+    assert.ok(threeStage.includes('build3DLuxuryYacht') && threeStage.includes('LONKIND') && threeStage.includes('YACHT_SHOUTS'), 'ThreeGiftCinemaStage must build 3D Luxury Yacht with signature nameplate & dancing crowd');
+    assert.ok(threeStage.includes('build3DNeonSupercar') && threeStage.includes('build3DSpaceRocket') && threeStage.includes('/gifts/golden_crown.glb'), 'ThreeGiftCinemaStage must render 3D Supercar, 3D Rocket, and load golden_crown.glb');
+    assert.ok(cinemaStage.includes('ThreeGiftCinemaStage') && !cinemaStage.includes('RealisticCgiGiftStage') && !cinemaStage.includes('LuxuryYachtCinemaStage'), 'CinematicGiftStage must use true 3D WebGL stage instead of flat 2D JPEG slides');
+    assert.ok(cinemaAudio.includes('Crowd shouting & cheering') && cinemaAudio.includes('export function playMicroGiftChime'), 'gift-cinema-audio must synthesize crowd cheering and micro-gift chimes');
+    assert.ok(microOverlay.includes('MicroGiftBurstOverlay') && liveView.includes('<MicroGiftBurstOverlay'), 'LiveStreamView must wire MicroGiftBurstOverlay');
   });
 
   const passed = results.filter((r) => r.passed).length;
