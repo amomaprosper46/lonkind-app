@@ -49,18 +49,19 @@ export interface StreamGiftCatalogItem {
   id: string;
   name: string;
   emoji: string;
+  image3d?: string;
   price: number;
   isHighValue?: boolean;
   accent: string;
 }
 
 export const STREAM_COMBO_GIFTS: StreamGiftCatalogItem[] = [
-  { id: 'rose', name: 'Rose', emoji: '🌹', price: 10, accent: 'from-rose-500/25 to-pink-500/20 border-rose-400/35' },
-  { id: 'diamond', name: 'Diamond', emoji: '💎', price: 100, accent: 'from-cyan-500/25 to-blue-500/20 border-cyan-400/35' },
-  { id: 'crown', name: 'Royal Crown', emoji: '👑', price: 1000, isHighValue: true, accent: 'from-amber-500/25 to-yellow-500/20 border-amber-400/45' },
-  { id: 'car', name: 'Supercar', emoji: '🏎️', price: 5000, isHighValue: true, accent: 'from-indigo-500/25 to-purple-500/20 border-indigo-400/45' },
-  { id: 'yacht', name: 'Luxury Yacht', emoji: '🛥️', price: 30000, isHighValue: true, accent: 'from-sky-500/30 to-indigo-500/25 border-sky-400/50' },
-  { id: 'phoenix', name: 'Fire Phoenix', emoji: '🦅', price: 40000, isHighValue: true, accent: 'from-orange-500/30 to-red-600/25 border-orange-400/55' },
+  { id: 'rose', name: 'Rose', emoji: '🌹', image3d: '/gifts/cgi/rose.jpg', price: 10, accent: 'from-rose-500/25 to-pink-500/20 border-rose-400/35' },
+  { id: 'diamond', name: 'Diamond', emoji: '💎', image3d: '/gifts/cgi/diamond.jpg', price: 100, accent: 'from-cyan-500/25 to-blue-500/20 border-cyan-400/35' },
+  { id: 'crown', name: 'Royal Crown', emoji: '👑', image3d: '/gifts/cgi/crown.jpg', price: 1000, isHighValue: true, accent: 'from-amber-500/25 to-yellow-500/20 border-amber-400/45' },
+  { id: 'car', name: 'Supercar', emoji: '🏎️', image3d: '/gifts/cgi/car.jpg', price: 5000, isHighValue: true, accent: 'from-indigo-500/25 to-purple-500/20 border-indigo-400/45' },
+  { id: 'yacht', name: 'Luxury Yacht', emoji: '🛥️', image3d: '/gifts/cgi/yacht.jpg', price: 30000, isHighValue: true, accent: 'from-sky-500/30 to-indigo-500/25 border-sky-400/50' },
+  { id: 'phoenix', name: 'Fire Phoenix', emoji: '🦅', image3d: '/gifts/cgi/phoenix.jpg', price: 40000, isHighValue: true, accent: 'from-orange-500/30 to-red-600/25 border-orange-400/55' },
 ];
 
 export interface StreamGiftEventDoc {
@@ -580,9 +581,15 @@ export function ComboGiftDrawer({
                   </span>
                 )}
 
-                <span className="text-3xl sm:text-4xl mb-1.5 drop-shadow">
-                  {gift.emoji}
-                </span>
+                {gift.image3d ? (
+                  <div className="h-12 w-12 sm:h-14 sm:w-14 mb-1.5 rounded-xl overflow-hidden bg-black border border-white/15 shadow-md">
+                    <img src={gift.image3d} alt={gift.name} className="w-full h-full object-cover" />
+                  </div>
+                ) : (
+                  <span className="text-3xl sm:text-4xl mb-1.5 drop-shadow">
+                    {gift.emoji}
+                  </span>
+                )}
                 <span className="text-xs font-extrabold text-white truncate w-full flex items-center justify-center gap-1">
                   {gift.name}
                   {isBusy && <Loader2 className="h-3 w-3 animate-spin text-amber-300 shrink-0" />}

@@ -186,6 +186,30 @@ async function main() {
     }
   });
 
+  await runTest('7. Realistic 3D CGI Assets, Signature Luxury Yacht Slow-Play/Speed-Out & Tactile Micro-FX', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+    // All 10 realistic 3D CGI gift assets must exist in public/gifts/cgi/
+    for (const id of ['rose', 'heart', 'perfume', 'ring', 'diamond', 'crown', 'car', 'rocket', 'yacht', 'phoenix']) {
+      const assetPath = path.join(process.cwd(), 'public', 'gifts', 'cgi', `${id}.jpg`);
+      assert.ok(fs.existsSync(assetPath) && fs.statSync(assetPath).size > 20_000, `Missing 3D CGI asset public/gifts/cgi/${id}.jpg`);
+    }
+
+    const yachtStage = read('src/components/social/gifts/LuxuryYachtCinemaStage.tsx');
+    const cgiStage = read('src/components/social/gifts/RealisticCgiGiftStage.tsx');
+    const microOverlay = read('src/components/social/gifts/MicroGiftBurstOverlay.tsx');
+    const cinemaStage = read('src/components/social/gifts/CinematicGiftStage.tsx');
+    const cinemaAudio = read('src/lib/gift-cinema-audio.ts');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+
+    // Signature Yacht: LONKIND signature plate, dancing crowd, shouts, slow-play -> speed-out
+    assert.ok(yachtStage.includes('LONKIND') && yachtStage.includes('DECK_SHOUTS') && yachtStage.includes('FULL THROTTLE'), 'LuxuryYachtCinemaStage must include signature hull nameplate, crowd shouts & speed-out exit');
+    assert.ok(cinemaAudio.includes('Crowd shouting & cheering') && cinemaAudio.includes('export function playMicroGiftChime'), 'gift-cinema-audio must synthesize crowd cheering for yacht and pitch-climbing chimes for micro gifts');
+    assert.ok(cinemaStage.includes('LuxuryYachtCinemaStage') && cinemaStage.includes('RealisticCgiGiftStage'), 'CinematicGiftStage must wire signature yacht and realistic CGI stages');
+    assert.ok(cgiStage.includes('sovereign_crown') && cgiStage.includes('hyper_velocity') && cgiStage.includes('orbital_launch'), 'RealisticCgiGiftStage must animate Crown spotlight, Supercar drift, and Rocket launch');
+    assert.ok(microOverlay.includes('MicroGiftBurstOverlay') && liveView.includes('<MicroGiftBurstOverlay'), 'LiveStreamView must wire tactile MicroGiftBurstOverlay for small combo gifts');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`GIFT ANIMATIONS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

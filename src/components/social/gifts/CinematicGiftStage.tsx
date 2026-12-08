@@ -17,10 +17,22 @@ import { giftAssetCache } from '@/lib/gift-asset-cache';
 import { startGiftCinemaAudio } from '@/lib/gift-cinema-audio';
 import { AlphaVideoLayer, type AlphaVideoMode } from './AlphaVideoLayer';
 import { PhysicsGiftCanvas } from './PhysicsGiftCanvas';
+import LuxuryYachtCinemaStage from './LuxuryYachtCinemaStage';
+import RealisticCgiGiftStage from './RealisticCgiGiftStage';
 import Phoenix3DGift from './Phoenix3DGift';
 import UniverseGift from './UniverseGift';
-import RoyalCrownSvgGift from './RoyalCrownSvgGift';
 import GoldenLionSvgGift from './GoldenLionSvgGift';
+
+const CGI_GIFT_IMAGE_MAP: Record<string, string> = {
+  diamond: '/gifts/cgi/diamond.jpg',
+  crown: '/gifts/cgi/crown.jpg',
+  car: '/gifts/cgi/car.jpg',
+  neon_supercar: '/gifts/cgi/car.jpg',
+  rocket: '/gifts/cgi/rocket.jpg',
+  yacht: '/gifts/cgi/yacht.jpg',
+  luxury_yacht: '/gifts/cgi/yacht.jpg',
+  phoenix: '/gifts/cgi/phoenix.jpg',
+};
 
 const LottieAny = LottieReact as any;
 
@@ -184,22 +196,32 @@ export default function CinematicGiftStage({
     !hasTransparentVideo &&
     !lottieJson;
 
-  const useNativeRoyalCrown =
-    effectiveMode === 'full' &&
-    normalizedId === 'crown' &&
-    !hasTransparentVideo &&
-    !lottieJson;
-
   const useNativeGoldenLion =
     effectiveMode === 'full' &&
     (normalizedId === 'lion' || normalizedId === 'majestic_lion') &&
     !hasTransparentVideo &&
     !lottieJson;
 
+  const useSignatureLuxuryYacht =
+    effectiveMode === 'full' &&
+    spec.archetype === 'bioluminescent_voyage' &&
+    !hasTransparentVideo &&
+    !lottieJson;
+
+  const cgiImageSrc = CGI_GIFT_IMAGE_MAP[normalizedId];
+  const useRealisticCgiStage =
+    effectiveMode === 'full' &&
+    Boolean(cgiImageSrc) &&
+    !useSignatureLuxuryYacht &&
+    !useNativeThreePhoenix &&
+    !useNativeUniverse &&
+    !useNativeGoldenLion &&
+    !hasTransparentVideo &&
+    !lottieJson;
+
   const delegatesToSpecializedRenderer =
     useNativeThreePhoenix ||
     useNativeUniverse ||
-    useNativeRoyalCrown ||
     useNativeGoldenLion;
 
   // Synthesized Lonkind Cinema Audio for unified Physics/AlphaVideo/Lottie playback
@@ -310,17 +332,6 @@ export default function CinematicGiftStage({
     );
   }
 
-  if (useNativeRoyalCrown) {
-    return (
-      <RoyalCrownSvgGift
-        senderName={event.senderName}
-        senderAvatar={event.senderAvatar}
-        combo={event.combo || 1}
-        onComplete={finishOnce}
-      />
-    );
-  }
-
   if (useNativeGoldenLion) {
     return (
       <GoldenLionSvgGift
@@ -332,7 +343,7 @@ export default function CinematicGiftStage({
     );
   }
 
-  // ── FULL CINEMA: UNIFIED LONKIND LUMINA 3-ACT PHYSICS + ALPHA VIDEO + LOTTIE STAGE ──
+  // ── FULL CINEMA: UNIFIED LONKIND LUMINA REALISTIC CGI + SIGNATURE YACHT + PHYSICS + ALPHA VIDEO ──
   const stageOpacityClass =
     currentAct === 'exit' ? 'opacity-0 scale-105' : 'opacity-100 scale-100';
 
@@ -341,14 +352,37 @@ export default function CinematicGiftStage({
       className="fixed inset-0 z-50 pointer-events-none overflow-hidden select-none flex flex-col justify-between"
       aria-live="polite"
     >
-      {/* Layer 1: Original 3-Act Physics Canvas (always present for ambient momentum & Lite fallback) */}
-      <PhysicsGiftCanvas
-        spec={spec}
-        quality={qualityProfile}
-        combo={event.combo || 1}
-        onPhaseChange={handlePhase}
-        onComplete={finishOnce}
-      />
+      {/* Layer 1: Signature Luxury Yacht (Slow-Play -> Speed-Out + Signature Hull + Party Crowd) OR Realistic 3D CGI Stage OR Physics Canvas */}
+      {useSignatureLuxuryYacht ? (
+        <LuxuryYachtCinemaStage
+          senderName={event.senderName}
+          combo={event.combo || 1}
+          durationMs={spec.acts.totalDurationMs}
+          quality={qualityProfile}
+          reducedMotion={false}
+          onPhaseChange={handlePhase}
+          onComplete={finishOnce}
+        />
+      ) : useRealisticCgiStage && cgiImageSrc ? (
+        <RealisticCgiGiftStage
+          giftId={normalizedId}
+          imageSrc={cgiImageSrc}
+          spec={spec}
+          combo={event.combo || 1}
+          quality={qualityProfile}
+          reducedMotion={false}
+          onPhaseChange={handlePhase}
+          onComplete={finishOnce}
+        />
+      ) : (
+        <PhysicsGiftCanvas
+          spec={spec}
+          quality={qualityProfile}
+          combo={event.combo || 1}
+          onPhaseChange={handlePhase}
+          onComplete={finishOnce}
+        />
+      )}
 
       {/* Layer 2: Transparent-Background Video (Native VP9/HEVC Alpha or Dual-Track Stacked Alpha) */}
       {hasTransparentVideo && (

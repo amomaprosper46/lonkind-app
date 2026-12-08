@@ -55,6 +55,8 @@ import {
 } from './live-moderation-system';
 import GiftTakeoverEngine, { GiftTakeoverEvent } from './gifts/GiftTakeoverEngine';
 import CinematicGiftStage, { type CinematicGiftStageEvent } from './gifts/CinematicGiftStage';
+import MicroGiftBurstOverlay, { type MicroGiftBurstItem } from './gifts/MicroGiftBurstOverlay';
+import { playMicroGiftChime } from '@/lib/gift-cinema-audio';
 import InLiveCoinRechargeModal from './in-live-coin-recharge-modal';
 import { useGiftPlaybackPreferences } from '@/lib/gift-quality-profile';
 import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
@@ -187,6 +189,7 @@ export const GIFT_CATALOG: Array<{
     price: 10,
     color: 'from-rose-500 to-pink-600',
     isSuper: false,
+    image3d: '/gifts/cgi/rose.jpg',
     videoUrl: '',
   },
   {
@@ -196,6 +199,7 @@ export const GIFT_CATALOG: Array<{
     price: 25,
     color: 'from-pink-500 to-rose-500',
     isSuper: false,
+    image3d: '/gifts/cgi/heart.jpg',
     videoUrl: '',
   },
   {
@@ -205,6 +209,7 @@ export const GIFT_CATALOG: Array<{
     price: 100,
     color: 'from-fuchsia-500 to-purple-600',
     isSuper: false,
+    image3d: '/gifts/cgi/perfume.jpg',
     videoUrl: '',
   },
   {
@@ -214,6 +219,7 @@ export const GIFT_CATALOG: Array<{
     price: 500,
     color: 'from-amber-400 to-yellow-600',
     isSuper: false,
+    image3d: '/gifts/cgi/ring.jpg',
     videoUrl: '',
   },
   {
@@ -222,8 +228,10 @@ export const GIFT_CATALOG: Array<{
     icon: '💎',
     price: 1000,
     color: 'from-cyan-400 to-blue-600',
-    isSuper: false,
+    isSuper: true,
+    image3d: '/gifts/cgi/diamond.jpg',
     videoUrl: '',
+    badgeTag: 'PRISM 3D',
   },
   {
     id: 'crown',
@@ -232,6 +240,7 @@ export const GIFT_CATALOG: Array<{
     price: 2500,
     color: 'from-yellow-400 via-amber-500 to-orange-500',
     isSuper: true,
+    image3d: '/gifts/cgi/crown.jpg',
     videoUrl: '',
     badgeTag: 'ROYAL',
   },
@@ -241,8 +250,10 @@ export const GIFT_CATALOG: Array<{
     icon: '🏎️',
     price: 5000,
     color: 'from-indigo-500 via-purple-600 to-pink-500',
-    isSuper: false,
+    isSuper: true,
+    image3d: '/gifts/cgi/car.jpg',
     videoUrl: '',
+    badgeTag: 'NITRO 3D',
   },
   {
     id: 'rocket',
@@ -250,8 +261,10 @@ export const GIFT_CATALOG: Array<{
     icon: '🚀',
     price: 10000,
     color: 'from-blue-500 via-indigo-600 to-violet-600',
-    isSuper: false,
+    isSuper: true,
+    image3d: '/gifts/cgi/rocket.jpg',
     videoUrl: '',
+    badgeTag: 'ORBITAL',
   },
   {
     id: 'yacht',
@@ -260,6 +273,7 @@ export const GIFT_CATALOG: Array<{
     price: 30000,
     color: 'from-cyan-400 via-blue-500 to-indigo-600',
     isSuper: true,
+    image3d: '/gifts/cgi/yacht.jpg',
     videoUrl: '',
     badgeTag: 'VIP YACHT',
   },
@@ -270,6 +284,7 @@ export const GIFT_CATALOG: Array<{
     price: 40000,
     color: 'from-orange-500 via-red-600 to-amber-400',
     isSuper: true,
+    image3d: '/gifts/cgi/phoenix.jpg',
     videoUrl: '',
     badgeTag: 'MYTHIC',
   },
@@ -487,6 +502,7 @@ function LiveStreamViewInner({
   const [isInLiveRechargeOpen, setIsInLiveRechargeOpen] = useState(false);
   const [inLiveRechargeRequiredCoins, setInLiveRechargeRequiredCoins] = useState<number | undefined>(undefined);
   const [floatingGifts, setFloatingGifts] = useState<FloatingGift[]>([]);
+  const [microGiftBursts, setMicroGiftBursts] = useState<MicroGiftBurstItem[]>([]);
   const [floatingLikes, setFloatingLikes] = useState<FloatingLike[]>([]);
   const [viewerCount, setViewerCount] = useState(0);
   const [userCoins, setUserCoins] = useState(initialCoins);
@@ -2079,8 +2095,7 @@ function LiveStreamViewInner({
                 const matchedGift = GIFT_CATALOG.find(
                   (g) => g.name === data.giftName || g.icon === data.giftIcon
                 );
-                // Only Top-Tier gifts (`isSuper: true`) play on stage; standard gifts (Rose, etc.) only appear in the bottom Live Chat
-                if (matchedGift?.isSuper) {
+                if (matchedGift) {
                   const remoteQty = Math.max(1, Number((data as any).giftCombo || 1));
                   triggerGiftingMoment(matchedGift, data.senderName, data.senderAvatar, remoteQty, true);
                 }
@@ -2160,9 +2175,30 @@ function LiveStreamViewInner({
       });
     }
 
-    // Standard gifts (Rose, Finger Heart, Perfume, Ring, Diamond, Crown, etc.) do NOT play on screen —
-    // they only post "sent Rose 🌹!" in the bottom Live Chat comment box.
+    // Small combo gifts (Rose, Finger Heart, Luxury Perfume, Gold Ring) play tactile floating 3D CGI bursts + pitch-climbing chimes
     if (!gift.isSuper) {
+      if (giftEffectiveMode !== 'disabled') {
+        const burstId = `micro_${gift.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const burstItem: MicroGiftBurstItem = {
+          id: burstId,
+          giftId: gift.id,
+          giftName: gift.name,
+          giftIcon: gift.icon,
+          image3d: gift.image3d,
+          senderName,
+          combo: quantity,
+          xPercent: Math.floor(66 + Math.random() * 24),
+        };
+        setMicroGiftBursts((prev) => [...prev.slice(-7), burstItem]);
+        window.setTimeout(() => {
+          setMicroGiftBursts((prev) => prev.filter((b) => b.id !== burstId));
+        }, 2300);
+        playMicroGiftChime({
+          giftId: gift.id,
+          combo: quantity,
+          enabled: giftPlaybackPrefs.soundEnabled,
+        });
+      }
       return;
     }
 
@@ -3095,6 +3131,12 @@ function LiveStreamViewInner({
         />
       )}
 
+      {/* Tactile 3D CGI Micro-Gift Bursts for small combo gifts (Rose, Heart, Perfume, Ring) */}
+      <MicroGiftBurstOverlay
+        bursts={microGiftBursts}
+        reducedMotion={giftEffectiveMode === 'reduced'}
+      />
+
       {/* Sequential Gift Queue Indicator when multiple gifts are queued to play one after the other */}
       {queuedGifts.length > 0 && (
         <div className="pointer-events-none fixed top-[92px] right-3 sm:right-4 z-[46] px-2.5 py-1 rounded-full bg-slate-950/85 backdrop-blur-md border border-amber-400/45 text-[10px] font-black text-amber-300 shadow-lg flex items-center gap-1.5">
@@ -3956,10 +3998,8 @@ function LiveStreamViewInner({
                           {gift.badgeTag}
                         </span>
                       )}
-                      <div className="w-16 h-16 mb-1.5 flex items-center justify-center rounded-xl overflow-hidden bg-slate-950 border border-amber-400/50 shadow-md group-hover:scale-110 transition-transform relative">
-                        {gift.id === 'crown' ? (
-                          <RoyalCrownSvgPreview className="w-14 h-14" />
-                        ) : gift.previewGifUrl || gift.image3d ? (
+                      <div className="w-16 h-16 mb-1.5 flex items-center justify-center rounded-xl overflow-hidden bg-black border border-amber-400/50 shadow-md group-hover:scale-110 transition-transform relative">
+                        {gift.previewGifUrl || gift.image3d ? (
                           <img
                             src={gift.previewGifUrl || gift.image3d}
                             alt={gift.name}

@@ -107,12 +107,35 @@ export function startGiftCinemaAudio(options: {
       scheduleNoise(1.15, 0.45, 1900, 0.18, 'highpass');
       scheduleNoise(2.65, 0.45, 2200, 0.18, 'highpass');
     } else if (options.archetype === 'bioluminescent_voyage') {
-      // Warm maritime brass chord + subtle wave shimmer + celebratory chimes
-      [65.41, 98.0, 130.81].forEach((f) => scheduleTone(f, f * 0.98, 0.15, 1.8, 'triangle', 0.22));
-      scheduleNoise(0.1, Math.min(4.2, totalSec - 0.5), 320, 0.14, 'lowpass');
-      [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) =>
-        scheduleTone(n, n, 1.35 + idx * 0.12, 1.1, 'sine', 0.18)
+      // Luxury Signature Yacht: Deep maritime horn -> Crowd shouting & cheering party deck -> Speed-out turbo wake
+      // 1. Deep twin-tone luxury yacht horn on entrance (0.1s - 1.5s)
+      [73.42, 110.0, 146.83].forEach((f) => scheduleTone(f, f * 0.99, 0.08, 1.45, 'sawtooth', 0.14));
+      [146.83, 220.0].forEach((f) => scheduleTone(f, f * 0.995, 0.12, 1.35, 'triangle', 0.16));
+
+      // 2. Ocean wave rush across full voyage
+      scheduleNoise(0.05, Math.min(5.6, totalSec - 0.3), 340, 0.14, 'lowpass');
+
+      // 3. Crowd shouting & cheering on deck during slow-play center showcase (1.1s - 4.8s)
+      const cheerDur = Math.max(1.8, Math.min(3.8, totalSec - 1.7));
+      scheduleNoise(1.05, cheerDur, 520, 0.22, 'bandpass');   // Warm crowd roar body
+      scheduleNoise(1.15, cheerDur, 1180, 0.20, 'bandpass');  // Cheering voices formant
+      scheduleNoise(1.25, cheerDur, 2250, 0.14, 'bandpass');  // Excited shouts & claps
+      // Rhythmic party crowd shouts ("Hey! Hey! Woo!") & upbeat celebration pulse
+      [1.35, 1.85, 2.35, 2.85, 3.35, 3.85].forEach((t, idx) => {
+        if (t < totalSec - 0.9) {
+          scheduleNoise(t, 0.28, 1450 + (idx % 2) * 380, 0.22, 'bandpass');
+          scheduleTone(idx % 2 === 0 ? 92.5 : 110.0, 58, t, 0.22, 'sine', 0.24); // Party bass kick
+        }
+      });
+      // Celebratory yacht party horn + sparkle chimes during slow-play
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((n, idx) =>
+        scheduleTone(n, n * 1.01, 1.45 + idx * 0.13, 0.95, 'sine', 0.15)
       );
+
+      // 4. Speed-out engine surge & water spray rush at exit (last ~1.2s)
+      const exitStart = Math.max(2.0, totalSec - 1.35);
+      scheduleTone(82, 235, exitStart, 1.15, 'sawtooth', 0.16);
+      scheduleNoise(exitStart, 1.1, 1650, 0.20, 'highpass');
     } else if (options.archetype === 'orbital_launch') {
       // Sub-bass ignition rumble + ascending harmonic glide
       scheduleNoise(0.05, 2.6, 520, 0.28, 'lowpass');
@@ -152,4 +175,65 @@ export function startGiftCinemaAudio(options: {
     }
     ctx = null;
   };
+}
+
+/**
+ * Crisp, pitch-climbing Web Audio chime for tactile small combo gifts (Rose, Heart, Perfume, Ring).
+ * Each tap climbs a celebratory pentatonic scale and sparks a shimmer chord at x10 / x25 / x50 milestones.
+ */
+export function playMicroGiftChime(options: {
+  giftId: string;
+  combo?: number;
+  enabled?: boolean;
+}): void {
+  if (options.enabled === false || typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const combo = Math.max(1, options.combo || 1);
+    const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const baseFreq = pentatonic[(combo - 1) % pentatonic.length];
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.22, now + 0.02);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    master.connect(ctx.destination);
+
+    const osc = ctx.createOscillator();
+    osc.type = options.giftId === 'ring' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.12, now + 0.16);
+    osc.connect(master);
+    osc.start(now);
+    osc.stop(now + 0.44);
+
+    // Extra celebratory sparkle chord on milestone combos (x5, x10, x25, x50)
+    if (combo === 5 || combo === 10 || combo === 25 || combo >= 50) {
+      [baseFreq * 1.25, baseFreq * 1.5].forEach((f, idx) => {
+        const o2 = ctx.createOscillator();
+        const g2 = ctx.createGain();
+        o2.type = 'sine';
+        o2.frequency.setValueAtTime(f, now + 0.05 + idx * 0.05);
+        g2.gain.setValueAtTime(0.0001, now + 0.05 + idx * 0.05);
+        g2.gain.linearRampToValueAtTime(0.16, now + 0.08 + idx * 0.05);
+        g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        o2.connect(g2);
+        g2.connect(master);
+        o2.start(now + 0.05 + idx * 0.05);
+        o2.stop(now + 0.48);
+      });
+    }
+
+    window.setTimeout(() => {
+      if (ctx.state !== 'closed') ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore autoplay blocks
+  }
 }
