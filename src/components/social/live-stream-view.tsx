@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
-import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDocs, increment } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
 import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Input } from '@/components/ui/input';
@@ -550,6 +550,10 @@ function LiveStreamViewInner({
   const [isMultiGuestDrawerOpen, setIsMultiGuestDrawerOpen] = useState(false);
   const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
   const [postLiveRecapStats, setPostLiveRecapStats] = useState<LiveBroadcastRecapStats | null>(null);
+  const [streamEndedByHost, setStreamEndedByHost] = useState(false);
+  const [endedCountdown, setEndedCountdown] = useState(4);
+  const hostHasEndedRef = useRef<boolean>(false);
+  const latestIdTokenRef = useRef<string | null>(null);
   const peakViewersRef = useRef<number>(0);
   const liveHypeTapsRef = useRef<number>(0);
   const streamStartedAtMsRef = useRef<number>(Date.now());
@@ -558,8 +562,14 @@ function LiveStreamViewInner({
 
   useEffect(() => {
     if (hasStartedLive) {
+      hostHasEndedRef.current = false;
       streamStartedAtMsRef.current = Date.now();
       persistLiveResumeToken();
+      if (isHost && auth.currentUser) {
+        auth.currentUser.getIdToken().then((t) => {
+          latestIdTokenRef.current = t;
+        }).catch(() => {});
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasStartedLive, roomId]);
@@ -1134,12 +1144,13 @@ function LiveStreamViewInner({
       }).catch(() => {});
     }
 
-    // Keep active stream heartbeat alive every 30s
+    // Keep active stream heartbeat alive every 20s (stops immediately once host ends live)
     let heartbeatTimer: any = null;
     if (isHost) {
       heartbeatTimer = setInterval(() => {
+        if (hostHasEndedRef.current) return;
         updateDoc(roomRef, { updatedAt: serverTimestamp() }).catch(() => {});
-      }, 30000);
+      }, 20000);
     }
 
     // Clean up when user closes browser/tab — skip ending broadcast during temporary WhatsApp/app share grace
@@ -1149,9 +1160,24 @@ function LiveStreamViewInner({
       if (!isSelfHost) {
         deleteDoc(viewerRef).catch(() => {});
       }
-      if (isHost && hasStartedLive) {
-        setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+      if (isHost && hasStartedLive && !hostHasEndedRef.current) {
+        hostHasEndedRef.current = true;
+        setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'streams', roomId), { status: 'ended', endedAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
         updateDoc(doc(db, 'users', validUserId), { isLive: false, liveRoomId: null }).catch(() => {});
+        if (latestIdTokenRef.current && typeof fetch === 'function') {
+          try {
+            fetch('/api/live/clean-room', {
+              method: 'POST',
+              keepalive: true,
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${latestIdTokenRef.current}`,
+              },
+              body: JSON.stringify({ roomId, endStream: true }),
+            }).catch(() => {});
+          } catch {}
+        }
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -1164,8 +1190,10 @@ function LiveStreamViewInner({
       if (!isSelfHost) {
         deleteDoc(viewerRef).catch(console.error);
       }
-      if (isHost && hasStartedLive && hasJoinedRoomRef.current) {
-        setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+      if (isHost && hasStartedLive && !hostHasEndedRef.current) {
+        hostHasEndedRef.current = true;
+        setDoc(roomRef, { status: 'ended', endedAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'streams', roomId), { status: 'ended', endedAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
         updateDoc(doc(db, 'users', validUserId), { isLive: false, liveRoomId: null }).catch(() => {});
       }
     };
@@ -1644,17 +1672,117 @@ function LiveStreamViewInner({
     return () => unsubscribe();
   }, [validUserId]);
 
-  // Listen for stream end status from host
+  // Immediately tear down remote media and show the professional "Live Broadcast Ended" screen for viewers
+  const triggerViewerStreamEnded = () => {
+    if (isHost) return;
+    clearLiveResumeToken();
+    try {
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.pause();
+        remoteVideoRef.current.srcObject = null;
+      }
+      if (coHostVideoRef.current) {
+        coHostVideoRef.current.pause();
+        coHostVideoRef.current.srcObject = null;
+      }
+      if (coHostLocalStreamRef.current) {
+        coHostLocalStreamRef.current.getTracks().forEach((t) => t.stop());
+        coHostLocalStreamRef.current = null;
+      }
+      if (viewerPeerRef.current) {
+        viewerPeerRef.current.close();
+        viewerPeerRef.current = null;
+      }
+    } catch {}
+    setHasRemoteStream(false);
+    setHasCoHostStream(false);
+    setActiveBroadcastStream(null);
+    resetGiftQueue();
+    setStreamEndedByHost(true);
+  };
+
+  // Auto-return viewers to feed smoothly after showing "Live Broadcast Ended" for 4 seconds
   useEffect(() => {
-    if (!roomId) return;
-    const streamRef = doc(db, 'live_streams', roomId);
-    const unsubscribe = onSnapshot(streamRef, (docSnap) => {
-      if (docSnap.exists() && docSnap.data()?.status === 'ended' && !isHost) {
-        onLeave();
+    if (!streamEndedByHost || isHost) return;
+    setEndedCountdown(4);
+    const interval = window.setInterval(() => {
+      setEndedCountdown((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          onLeave();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [streamEndedByHost, isHost, onLeave]);
+
+  // Listen for stream end status from BOTH `live_streams/{roomId}` and `streams/{roomId}` + stale heartbeat guard
+  useEffect(() => {
+    if (!roomId || isHost) return;
+    let lastHeartbeatMs = Date.now();
+    let seenActiveDoc = false;
+
+    const handleDocUpdate = (data: any) => {
+      if (!data) return;
+      const status = String(data.status || '').toLowerCase();
+      if (status === 'ended' || status === 'offline') {
+        triggerViewerStreamEnded();
+        return;
+      }
+      if (status === 'active' || status === 'live') {
+        seenActiveDoc = true;
+      }
+      const beatTs =
+        (data.updatedAt && typeof data.updatedAt.toMillis === 'function' ? data.updatedAt.toMillis() : 0) ||
+        (data.startedAt && typeof data.startedAt.toMillis === 'function' ? data.startedAt.toMillis() : 0);
+      if (beatTs > 0) {
+        lastHeartbeatMs = beatTs;
+        // If viewer landed on an already-dead ghost stream whose host hasn't pinged in > 2 minutes
+        if (Date.now() - beatTs > 2 * 60 * 1000 && !hasRemoteStream) {
+          triggerViewerStreamEnded();
+        }
+      }
+    };
+
+    const unsubLive = onSnapshot(doc(db, 'live_streams', roomId), (docSnap) => {
+      if (!docSnap.exists()) {
+        if (seenActiveDoc) triggerViewerStreamEnded();
+        return;
+      }
+      handleDocUpdate(docSnap.data());
+    });
+
+    const unsubStream = onSnapshot(doc(db, 'streams', roomId), (docSnap) => {
+      if (docSnap.exists() && String(docSnap.data()?.status || '').toLowerCase() === 'ended') {
+        triggerViewerStreamEnded();
       }
     });
-    return () => unsubscribe();
-  }, [roomId, isHost, onLeave]);
+
+    // Periodic stale-heartbeat watchdog: if host phone crashed/died without pressing End, exit cleanly after 95s
+    const watchdog = window.setInterval(async () => {
+      if (Date.now() - lastHeartbeatMs < 95_000) return;
+      try {
+        const fresh = await getDoc(doc(db, 'live_streams', roomId));
+        if (!fresh.exists() || String(fresh.data()?.status || '').toLowerCase() === 'ended') {
+          triggerViewerStreamEnded();
+          return;
+        }
+        const beatTs = fresh.data()?.updatedAt?.toMillis ? fresh.data()!.updatedAt.toMillis() : 0;
+        if (beatTs > 0 && Date.now() - beatTs > 95_000) {
+          triggerViewerStreamEnded();
+        }
+      } catch {}
+    }, 20_000);
+
+    return () => {
+      unsubLive();
+      unsubStream();
+      window.clearInterval(watchdog);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId, isHost]);
 
   // Live Hardware Controls (Mic Toggle, Camera Toggle, Front/Back Camera Flip)
   const handleToggleLiveMic = () => {
@@ -1955,6 +2083,28 @@ function LiveStreamViewInner({
               remoteVideoRef.current.play().catch(() => {});
             }
           });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (
+          pc.connectionState === 'disconnected' ||
+          pc.connectionState === 'failed' ||
+          pc.connectionState === 'closed'
+        ) {
+          getDoc(doc(db, 'live_streams', roomId))
+            .then((snap) => {
+              const d = snap.exists() ? snap.data() : null;
+              const beatTs = d?.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0;
+              if (
+                !snap.exists() ||
+                String(d?.status || '').toLowerCase() === 'ended' ||
+                (beatTs > 0 && Date.now() - beatTs > 60_000)
+              ) {
+                triggerViewerStreamEnded();
+              }
+            })
+            .catch(() => {});
         }
       };
 
@@ -2382,8 +2532,43 @@ function LiveStreamViewInner({
   };
 
   const handleEndStream = async () => {
+    hostHasEndedRef.current = true;
     shareGraceUntilRef.current = 0;
     clearLiveResumeToken();
+
+    // 1. IMMEDIATELY cut local camera/mic and close EVERY viewer WebRTC peer connection
+    //    so video/audio NEVER keeps running on viewers' screens while host views the Post-Live Recap!
+    try {
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+      if (coHostLocalStreamRef.current) {
+        coHostLocalStreamRef.current.getTracks().forEach((t) => t.stop());
+        coHostLocalStreamRef.current = null;
+      }
+      if (localVideoRef.current) {
+        localVideoRef.current.pause();
+        localVideoRef.current.srcObject = null;
+      }
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.pause();
+        remoteVideoRef.current.srcObject = null;
+      }
+      hostPeersRef.current.forEach(({ pc }) => {
+        try {
+          pc.close();
+        } catch {}
+      });
+      hostPeersRef.current.clear();
+      if (viewerPeerRef.current) {
+        try {
+          viewerPeerRef.current.close();
+        } catch {}
+        viewerPeerRef.current = null;
+      }
+    } catch {}
+
     try {
       clearClipBuffer();
       setActiveBroadcastStream(null);
@@ -2398,53 +2583,60 @@ function LiveStreamViewInner({
       if (validUserId && roomId) {
         // Delete viewer tracking document
         const viewerRef = doc(db, 'live_streams', roomId, 'viewers', validUserId);
-        await deleteDoc(viewerRef).catch(() => {});
+        deleteDoc(viewerRef).catch(() => {});
 
-        // Only mark stream ended in Firestore & wipe chat/gift history if user is host
-        if (isHost && hasJoinedRoomRef.current) {
-          // 1. Trigger server-side Firebase Admin batch deletion so every viewer's chat/gift doc is wiped
-          try {
-            const idToken = await auth.currentUser?.getIdToken();
-            if (idToken) {
-              await fetch('/api/live/clean-room', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                body: JSON.stringify({ roomId }),
-              });
-            }
-          } catch {}
-
-          // 2. Client-side fallback cleanup
-          const chatCol = collection(db, 'live_streams', roomId, 'chat');
-          const chatSnap = await getDocs(chatCol).catch(() => null);
-          if (chatSnap) {
-            await Promise.all(chatSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
-          }
-
+        // Immediately broadcast `status: 'ended'` to BOTH Firestore docs + Server Admin SDK
+        // (removed broken `hasJoinedRoomRef` gate so ending live ALWAYS terminates the room!)
+        if (isHost) {
           const streamRef = doc(db, 'live_streams', roomId);
-          await setDoc(
-            streamRef,
-            {
-              status: 'ended',
-              pinnedComment: null,
-              treasureChest: null,
-              endedAt: serverTimestamp(),
-            },
-            { merge: true }
-          ).catch(() => {});
-          await setDoc(
-            doc(db, 'streams', roomId),
-            {
-              pinnedProduct: null,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          ).catch(() => {});
+          await Promise.all([
+            setDoc(
+              streamRef,
+              {
+                status: 'ended',
+                pinnedComment: null,
+                treasureChest: null,
+                viewerCount: 0,
+                endedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            ).catch(() => {}),
+            setDoc(
+              doc(db, 'streams', roomId),
+              {
+                status: 'ended',
+                pinnedProduct: null,
+                activeGuests: [],
+                endedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            ).catch(() => {}),
+            updateDoc(doc(db, 'users', validUserId), {
+              isLive: false,
+              liveRoomId: null,
+            }).catch(() => {}),
+            (async () => {
+              try {
+                const idToken = (await auth.currentUser?.getIdToken()) || latestIdTokenRef.current;
+                if (idToken) {
+                  await fetch('/api/live/clean-room', {
+                    method: 'POST',
+                    keepalive: true,
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${idToken}`,
+                    },
+                    body: JSON.stringify({ roomId, endStream: true }),
+                  });
+                }
+              } catch {}
+            })(),
+          ]);
+
           if (scheduledStream?.id) {
-            await setDoc(
+            setDoc(
               doc(db, 'scheduled_streams', scheduledStream.id),
               {
                 status: 'ENDED',
@@ -2454,7 +2646,6 @@ function LiveStreamViewInner({
               { merge: true }
             ).catch(() => {});
           }
-          await updateDoc(doc(db, 'users', validUserId), { isLive: false, liveRoomId: null }).catch(() => {});
         }
       }
     } catch (err) {
@@ -3308,6 +3499,36 @@ function LiveStreamViewInner({
           onLeave();
         }}
       />
+
+      {/* 🔴 Professional "Live Broadcast Ended" Overlay for Viewers (Instant Media Cut + Auto-Return) */}
+      {streamEndedByHost && !isHost && (
+        <div className="fixed inset-0 z-[75] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-black border border-white/15 p-6 shadow-2xl text-center space-y-4">
+            <Avatar className="h-20 w-20 mx-auto border-2 border-rose-500/70 shadow-lg">
+              <AvatarImage src={hostDisplayAvatar} alt={hostDisplayName} />
+              <AvatarFallback className="bg-rose-600 text-white text-2xl font-black">
+                {hostDisplayName?.charAt(0) || 'L'}
+              </AvatarFallback>
+            </Avatar>
+            <div className="space-y-1.5">
+              <Badge className="bg-rose-500/20 text-rose-300 border border-rose-400/40 text-[10px] font-black uppercase tracking-wider">
+                Live Ended
+              </Badge>
+              <h3 className="text-lg font-black text-white">Live Broadcast Ended</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                <strong>{hostDisplayName}</strong> has ended this live broadcast. Thanks for watching!
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={onLeave}
+              className="w-full h-11 rounded-xl bg-white text-slate-950 hover:bg-slate-200 font-black text-xs shadow-lg"
+            >
+              Back to Feed ({endedCountdown}s)
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Dark-Mode Glassmorphic Combo Virtual Gifts Drawer */}
       <ComboGiftDrawer

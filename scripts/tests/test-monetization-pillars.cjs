@@ -434,6 +434,18 @@ async function main() {
     assert.ok(liveView.includes('selectedGiftQty') && liveView.includes('[1, 5, 10, 25, 50]') && liveView.includes('Up Next:'), 'LiveStreamView must support x1-x50 combo selector and sequential queue indicator');
   });
 
+  await runTest('21. Authoritative Host End-Stream, Instant WebRTC Cutoff & Viewer Broadcast-Ended Auto-Exit', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const cleanRoom = read('src/app/api/live/clean-room/route.ts');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const dashboard = read('src/components/social/social-dashboard.tsx');
+
+    assert.ok(cleanRoom.includes('endStream') && cleanRoom.includes("status: 'ended'") && cleanRoom.includes('isLive: false'), 'clean-room API must authoritatively mark live_streams & streams ended and clear host isLive');
+    assert.ok(liveView.includes('hostHasEndedRef.current = true') && liveView.includes('hostPeersRef.current.clear()') && liveView.includes('endStream: true'), 'handleEndStream must immediately stop media, close viewer WebRTC peers, and notify clean-room');
+    assert.ok(liveView.includes('triggerViewerStreamEnded') && liveView.includes('pc.onconnectionstatechange') && liveView.includes('Live Broadcast Ended'), 'Viewers must cut media and show Live Broadcast Ended via Firestore, WebRTC disconnect, or stale heartbeat');
+    assert.ok(dashboard.includes('2 * 60 * 1000'), 'Dashboard active live strip must hide stale/abandoned streams after 2 minutes');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

@@ -404,10 +404,12 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     const q = query(streamsCol, where('status', '==', 'active'), limit(20));
     const unsub = onSnapshot(q, (snapshot) => {
       const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })).filter((s: any) => {
-        if (s.startedAt && typeof s.startedAt.toDate === 'function') {
-          const ageMs = Date.now() - s.startedAt.toDate().getTime();
-          if (ageMs > 12 * 60 * 60 * 1000) return false;
-        }
+        if (s.status && s.status !== 'active') return false;
+        const lastBeat =
+          (s.updatedAt && typeof s.updatedAt.toDate === 'function' ? s.updatedAt.toDate().getTime() : 0) ||
+          (s.startedAt && typeof s.startedAt.toDate === 'function' ? s.startedAt.toDate().getTime() : 0);
+        // Hide abandoned/crashed streams whose host heartbeat stopped for > 2 minutes
+        if (lastBeat > 0 && Date.now() - lastBeat > 2 * 60 * 1000) return false;
         return true;
       });
       setActiveLiveStreams(list);
