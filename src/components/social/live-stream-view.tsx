@@ -38,6 +38,7 @@ import {
 import {
   LivePinnedProductCard,
   HostPinShopDrawer,
+  InLiveShareModal,
   PostLiveRecapModal,
   type LiveBroadcastRecapStats,
 } from './live-shopping-and-recap';
@@ -434,33 +435,43 @@ function LiveStreamViewInner({
   const cleanHostUid = String(hostUid || '').replace(/^live_/, '');
   const isSelfHost = Boolean(isHost || (userId && cleanHostUid && userId === cleanHostUid));
 
-  const handleShareLiveStream = async () => {
-    const cleanHostId = (hostUid || validUserId).replace(/^live_/, '');
-    const shareUrl = buildCanonicalShareUrl(`/live/${cleanHostId}`);
-    const shareTitle = `🔴 LIVE: ${streamTitle || (isHost ? validUserName : (streamHostInfo?.name || 'Live Stream'))} on Lonkind!`;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({
-          title: shareTitle,
-          text: `${shareTitle} — Tap to watch live!`,
-          url: shareUrl,
-        });
-        return;
-      }
-    } catch (_) {}
+  const shareGraceUntilRef = useRef<number>(0);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
+  const persistLiveResumeToken = () => {
+    if (typeof window === 'undefined') return;
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      toast({
-        title: '🔗 Live Stream Link Copied!',
-        description: 'Share this link on WhatsApp, TikTok, or X — anyone can watch instantly!',
-      });
-    } catch (_) {
-      toast({
-        title: 'Share Link Ready',
-        description: shareUrl,
-      });
+      window.sessionStorage.setItem(
+        'lonkind-live-resume',
+        JSON.stringify({
+          roomId,
+          hostUid: cleanHostUid || validUserId,
+          isHost,
+          savedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore storage errors
     }
+  };
+
+  const clearLiveResumeToken = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.removeItem('lonkind-live-resume');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const armExternalShareProtection = () => {
+    // Keep broadcast alive for 90s while host/viewer briefly switches to WhatsApp or native share sheet
+    shareGraceUntilRef.current = Date.now() + 90_000;
+    persistLiveResumeToken();
+  };
+
+  const handleShareLiveStream = () => {
+    setIsShareModalOpen(true);
   };
 
   const [messages, setMessages] = useState<LiveMessage[]>([]);
@@ -480,8 +491,28 @@ function LiveStreamViewInner({
   const [coHostRequests, setCoHostRequests] = useState<Array<{ id: string; uid: string; name: string; avatarUrl?: string; status: string }>>([]);
   const [isHostRequestsModalOpen, setIsHostRequestsModalOpen] = useState(false);
 
-  // User Choice Pre-Live Studio State
-  const [hasStartedLive, setHasStartedLive] = useState(!isHost);
+  // User Choice Pre-Live Studio State (auto-resumes if mobile OS reloaded PWA right after WhatsApp share)
+  const [hasStartedLive, setHasStartedLive] = useState(() => {
+    if (!isHost) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+      const raw = window.sessionStorage.getItem('lonkind-live-resume');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          parsed.isHost === true &&
+          parsed.roomId === roomId &&
+          Date.now() - Number(parsed.savedAt || 0) < 3 * 60 * 1000
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return false;
+  });
   const [streamTitle, setStreamTitle] = useState(`${validUserName}'s Live Stream ✨`);
   const [streamCategory, setStreamCategory] = useState<'chat' | 'music' | 'gaming' | 'creative' | 'lifestyle'>('chat');
   const [streamMode, setStreamMode] = useState<'video' | 'audio'>('video');
@@ -507,8 +538,10 @@ function LiveStreamViewInner({
   useEffect(() => {
     if (hasStartedLive) {
       streamStartedAtMsRef.current = Date.now();
+      persistLiveResumeToken();
     }
-  }, [hasStartedLive]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStartedLive, roomId]);
 
   // Multi-Guest / Co-Host Live Boxes System (Up to 3 Active Co-Hosts + Host = 4-Way Dynamic Grid)
   const multiGuest = useMultiGuestSystem({
@@ -647,6 +680,78 @@ function LiveStreamViewInner({
   const hostPeersRef = useRef<Map<string, { pc: RTCPeerConnection; offerId: string; addedCandCount: number }>>(new Map());
   const viewerPeerRef = useRef<RTCPeerConnection | null>(null);
   const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user');
+
+  // Mobile background/WhatsApp return recovery: re-play video & recover ended camera/mic tracks automatically
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibilityResume = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!hasStartedLive) return;
+
+      if (!isHost) {
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.play().catch(() => {});
+        }
+        return;
+      }
+
+      const existing = localStreamRef.current;
+      const tracks = existing ? existing.getTracks() : [];
+      const needsRecovery =
+        !existing || tracks.length === 0 || tracks.some((t) => t.readyState === 'ended');
+
+      if (!needsRecovery) {
+        if (localVideoRef.current) {
+          localVideoRef.current.play().catch(() => {});
+        }
+        return;
+      }
+
+      try {
+        const freshStream =
+          streamMode === 'video'
+            ? await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: cameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: true,
+              })
+            : await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+
+        freshStream.getAudioTracks().forEach((t) => {
+          t.enabled = isMicEnabled;
+        });
+        freshStream.getVideoTracks().forEach((t) => {
+          t.enabled = isCameraEnabled;
+        });
+
+        localStreamRef.current = freshStream;
+        setActiveBroadcastStream(freshStream);
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = freshStream;
+          localVideoRef.current.play().catch(() => {});
+        }
+
+        const freshVideo = freshStream.getVideoTracks()[0];
+        const freshAudio = freshStream.getAudioTracks()[0];
+        hostPeersRef.current.forEach(({ pc }) => {
+          pc.getSenders().forEach((sender) => {
+            if (sender.track?.kind === 'video' && freshVideo) {
+              sender.replaceTrack(freshVideo).catch(() => {});
+            } else if (sender.track?.kind === 'audio' && freshAudio) {
+              sender.replaceTrack(freshAudio).catch(() => {});
+            }
+          });
+        });
+      } catch {
+        // Ignore if user denied permissions
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStartedLive, isHost, streamMode, cameraFacingMode, isMicEnabled, isCameraEnabled]);
   const [hasRemoteStream, setHasRemoteStream] = useState<boolean>(false);
   const [hasCoHostStream, setHasCoHostStream] = useState<boolean>(false);
   const [isRemoteAudioMuted, setIsRemoteAudioMuted] = useState<boolean>(false);
@@ -1016,8 +1121,10 @@ function LiveStreamViewInner({
       }, 30000);
     }
 
-    // Clean up when user closes browser, tab, or navigates away
+    // Clean up when user closes browser/tab — skip ending broadcast during temporary WhatsApp/app share grace
     const handleBeforeUnload = () => {
+      const inShareGrace = Date.now() < shareGraceUntilRef.current;
+      if (inShareGrace) return;
       if (!isSelfHost) {
         deleteDoc(viewerRef).catch(() => {});
       }
@@ -1031,6 +1138,8 @@ function LiveStreamViewInner({
     return () => {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      const inShareGrace = Date.now() < shareGraceUntilRef.current;
+      if (inShareGrace) return;
       if (!isSelfHost) {
         deleteDoc(viewerRef).catch(console.error);
       }
@@ -2225,6 +2334,8 @@ function LiveStreamViewInner({
   };
 
   const handleEndStream = async () => {
+    shareGraceUntilRef.current = 0;
+    clearLiveResumeToken();
     try {
       clearClipBuffer();
       setActiveBroadcastStream(null);
@@ -3089,11 +3200,19 @@ function LiveStreamViewInner({
         }}
       />
 
-      {/* 🛍️ Live Shopping — Pinned Marketplace Product Card */}
+      {/* 🛍️ Live Shopping — Pinned Marketplace Product Card (Opens In-Live Modal, Never Reloads) */}
       <LivePinnedProductCard
         streamId={roomId}
         isHost={isHost}
+        userCoins={userCoins}
+        isGuest={isGuest}
         onOpenHostShopDrawer={isHost ? () => setIsPinShopDrawerOpen(true) : undefined}
+        onRequireAuth={onRequireAuth}
+        onOpenRecharge={(reqCoins) => {
+          setInLiveRechargeRequiredCoins(reqCoins);
+          setIsInLiveRechargeOpen(true);
+        }}
+        onBalanceUpdated={(newCoins) => setUserCoins(newCoins)}
       />
 
       {/* Host Live Shopping Pin Drawer */}
@@ -3106,6 +3225,15 @@ function LiveStreamViewInner({
           hostHandle={userHandle}
         />
       )}
+
+      {/* 🔗 Mobile-Safe In-Live Share Sheet (WhatsApp & Copy Link without leaving Live) */}
+      <InLiveShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        shareUrl={buildCanonicalShareUrl(`/live/${(hostUid || validUserId).replace(/^live_/, '')}`)}
+        shareTitle={`🔴 LIVE: ${streamTitle || (isHost ? validUserName : (streamHostInfo?.name || 'Live Stream'))} on Lonkind!`}
+        onBeforeExternalShare={armExternalShareProtection}
+      />
 
       {/* 🏆 Branded Shareable Post-Live Recap Modal for Hosts */}
       <PostLiveRecapModal

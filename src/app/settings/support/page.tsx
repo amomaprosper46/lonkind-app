@@ -47,9 +47,17 @@ const FAQ_SECTIONS = [
     id: 'live-streaming-rules',
     icon: Radio,
     iconColor: 'text-rose-400',
-    question: 'What are the Live Streaming rules and safety guidelines on Lonkind?',
+    question: 'What are the Live Streaming rules, Live Shopping & WhatsApp sharing tips?',
     answer:
-      'Lonkind hosts must be 18+ to broadcast live or receive virtual gift payouts. Hate speech, harassment, explicit adult content, dangerous stunts, copyrighted rebroadcasts without rights, and scam promotions are strictly prohibited. Hosts can moderate their rooms in real time, invite verified co-hosts, and report violators directly from the live stream interface.',
+      'Lonkind hosts must be 18+ to broadcast live or receive virtual gift payouts. Hate speech, harassment, explicit adult content, dangerous stunts, copyrighted rebroadcasts without rights, and scam promotions are strictly prohibited. Pinned Marketplace items open directly inside an in-live overlay so viewers can browse, unlock digital items, or message sellers without reloading or leaving the broadcast. Tapping Share opens our mobile-safe Live Share sheet (1-tap Copy Link or WhatsApp) with background protection so your live stays active.',
+  },
+  {
+    id: 'pwa-mobile-icon',
+    icon: Clock,
+    iconColor: 'text-sky-400',
+    question: 'Why does my installed mobile Lonkind app icon take a moment to refresh after an update?',
+    answer:
+      'Android Chrome automatically refreshes installed PWA icons in the background when you reopen Lonkind (usually within a few hours to 24 hours). On iPhone/iPad (iOS Safari), Apple caches home-screen icons at install time — to see the newest Lonkind logo on iOS, remove the home-screen shortcut and tap Share -> Add to Home Screen again. Your account and login stay safely saved.',
   },
   {
     id: 'wallet-payouts',

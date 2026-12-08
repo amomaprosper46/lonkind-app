@@ -388,6 +388,32 @@ async function main() {
     assert.ok(liveView.includes('<LivePinnedProductCard') && liveView.includes('<HostPinShopDrawer') && liveView.includes('<PostLiveRecapModal'), 'LiveStreamView must wire Live Shopping & Post-Live Recap');
   });
 
+  await runTest('19. Mobile PWA Icon Cache-Busting, Zero-Reload In-Live Marketplace & WhatsApp Live Share Protection', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const manifest = read('public/manifest.json');
+    const sw = read('public/sw.js');
+    const layout = read('src/app/layout.tsx');
+    const nextCfg = read('next.config.mjs');
+    const shopRecap = read('src/components/social/live-shopping-and-recap.tsx');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const dashboard = read('src/components/social/social-dashboard.tsx');
+
+    // 1. PWA manifest & service worker versioned for mobile logo updates
+    assert.ok(manifest.includes('/icon-192x192.png?v=5') && manifest.includes('/icon-512x512.png?v=5'), 'manifest.json icons must be cache-busted with ?v=5');
+    assert.ok(sw.includes("lonkind-cache-v5") && sw.includes("cache: 'no-store'"), 'sw.js must bump cache version and bypass cache for manifest/icons');
+    assert.ok(layout.includes("manifest: '/manifest.json?v=5'") && layout.includes('/icon-192x192.png?v=5'), 'layout.tsx must version manifest & apple-touch-icon');
+    assert.ok(nextCfg.includes("source: '/manifest.json'") && nextCfg.includes("source: '/sw.js'"), 'next.config.mjs must prevent stale CDN caching of manifest & sw.js');
+
+    // 2. Zero page navigation/reload inside Live Shopping overlays
+    assert.ok(shopRecap.includes('InLiveProductModal') && shopRecap.includes("action: 'purchase'") && shopRecap.includes("action: 'contact_seller'"), 'InLiveProductModal must unlock digital & message physical sellers inside Live');
+    assert.ok(!shopRecap.includes('href="/marketplace') && !shopRecap.includes('href={productHref}'), 'Live Shopping components must NEVER navigate to /marketplace and reload the live stream');
+
+    // 3. Mobile-safe WhatsApp live sharing & background recovery
+    assert.ok(shopRecap.includes('InLiveShareModal') && shopRecap.includes('https://wa.me/?text='), 'InLiveShareModal must provide Copy Link & WhatsApp share');
+    assert.ok(liveView.includes('shareGraceUntilRef') && liveView.includes('visibilitychange') && liveView.includes('<InLiveShareModal'), 'LiveStreamView must protect stream during WhatsApp share and recover tracks on return');
+    assert.ok(dashboard.includes("url.searchParams.set('live', activeHost)") && dashboard.includes('lonkind-live-resume'), 'SocialDashboard must persist active live host in URL & sessionStorage');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

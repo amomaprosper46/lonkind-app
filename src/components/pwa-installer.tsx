@@ -14,22 +14,24 @@ export default function PwaInstaller() {
   const [isOffline, setIsOffline] = useState(false);
 
   useEffect(() => {
-    // Register Service Worker for standalone PWA installability & offline shell
+    // Register Service Worker for standalone PWA installability & silent manifest/icon refresh
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
+      const registerAndRefreshSw = () => {
         navigator.serviceWorker
-          .register('/sw.js', { scope: '/' })
+          .register('/sw.js', { scope: '/', updateViaCache: 'none' })
           .then((reg) => {
             console.log('[Lonkind PWA] Service Worker registered:', reg.scope);
+            reg.update().catch(() => {});
           })
           .catch((err) => {
             console.warn('[Lonkind PWA] Service Worker registration warning:', err);
           });
-      });
+      };
 
-      // Also register immediately if document already loaded
       if (document.readyState === 'complete') {
-        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+        registerAndRefreshSw();
+      } else {
+        window.addEventListener('load', registerAndRefreshSw, { once: true });
       }
     }
 
@@ -121,7 +123,7 @@ export default function PwaInstaller() {
         <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 z-[90] max-w-sm bg-black border border-white/15 text-white rounded-2xl p-4 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-3 animate-in slide-in-from-bottom-4 duration-300">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/icon-192x192.png"
+              src="/icon-192x192.png?v=5"
               alt="Lonkind"
               className="h-10 w-10 rounded-xl border border-white/15 shrink-0 object-cover"
             />
@@ -158,7 +160,7 @@ export default function PwaInstaller() {
         <div className="fixed bottom-4 left-4 right-4 z-[90] max-w-sm mx-auto bg-black border border-white/15 text-white rounded-2xl p-4 shadow-2xl backdrop-blur-xl flex items-start justify-between gap-3 animate-in slide-in-from-bottom-4 duration-300">
           <div className="flex items-start gap-3 min-w-0">
             <img
-              src="/icon-192x192.png"
+              src="/icon-192x192.png?v=5"
               alt="Lonkind"
               className="h-10 w-10 rounded-xl border border-white/15 shrink-0 object-cover mt-0.5"
             />

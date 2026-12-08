@@ -518,6 +518,26 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     }
     if (view) {
       setCurrentView(view);
+      // If mobile OS reloaded PWA while in a live room without ?live=, restore the saved hostUid
+      if (view === 'live' && typeof window !== 'undefined') {
+        try {
+          const raw = window.sessionStorage.getItem('lonkind-live-resume');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (
+              parsed &&
+              parsed.hostUid &&
+              Date.now() - Number(parsed.savedAt || 0) < 3 * 60 * 1000
+            ) {
+              setSelectedLiveHostUid(
+                parsed.isHost ? null : String(parsed.hostUid).replace(/^live_/, '')
+              );
+            }
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
     }
     if (conversationId) {
       setInitialConversationId(conversationId);
@@ -528,6 +548,19 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     }
 
   }, [searchParams]);
+
+  // Keep active live host synced in URL so mobile PWA tab resumes never kick users out of a live stream
+  useEffect(() => {
+    if (typeof window === 'undefined' || currentView !== 'live') return;
+    const activeHost = (selectedLiveHostUid || user?.uid || '').replace(/^live_/, '');
+    if (!activeHost) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('live') !== activeHost || url.searchParams.get('view') !== 'live') {
+      url.searchParams.set('view', 'live');
+      url.searchParams.set('live', activeHost);
+      window.history.replaceState({}, '', url);
+    }
+  }, [currentView, selectedLiveHostUid, user?.uid]);
 
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => {
     if (typeof window === 'undefined' || !user?.uid) return null;
@@ -1301,6 +1334,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             }
             if (view !== 'messages') {
                 url.searchParams.delete('conversationId');
+            }
+            if (view !== 'live') {
+                url.searchParams.delete('live');
             }
             window.history.pushState({}, '', url);
         }
