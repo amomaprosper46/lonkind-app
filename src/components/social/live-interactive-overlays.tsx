@@ -488,18 +488,39 @@ interface FloatingHeartParticle {
 }
 
 const REACTION_EMOJIS = ['❤️', '💖', '🔥', '💜', '✨', '❤️'];
+const HYPE_MILESTONES = [100, 500, 1000, 5000, 10000, 25000, 50000];
 
 export function FloatingHeartsController({
   streamId,
   initialLikesCount = 0,
+  onLikesUpdate,
 }: {
   streamId: string;
   initialLikesCount?: number;
+  onLikesUpdate?: (count: number) => void;
 }) {
   const [likesCount, setLikesCount] = useState<number>(initialLikesCount);
   const [particles, setParticles] = useState<FloatingHeartParticle[]>([]);
+  const [tapStreak, setTapStreak] = useState<number>(0);
+  const [milestoneBanner, setMilestoneBanner] = useState<number | null>(null);
   const pendingDeltaRef = useRef<number>(0);
   const flushTimerRef = useRef<number | null>(null);
+  const streakResetTimerRef = useRef<number | null>(null);
+  const lastCelebratedMilestoneRef = useRef<number>(0);
+
+  // Sync latest likes count up to LiveStreamView for Post-Live Recap
+  useEffect(() => {
+    onLikesUpdate?.(likesCount);
+    const hit = HYPE_MILESTONES.filter(
+      (m) => likesCount >= m && m > lastCelebratedMilestoneRef.current
+    ).pop();
+    if (hit) {
+      lastCelebratedMilestoneRef.current = hit;
+      setMilestoneBanner(hit);
+      const t = window.setTimeout(() => setMilestoneBanner(null), 3200);
+      return () => window.clearTimeout(t);
+    }
+  }, [likesCount, onLikesUpdate]);
 
   // Real-time listener on `streams/{streamId}` for global `likesCount` and active LIKES goal
   const activeGoalTypeRef = useRef<'LIKES' | 'COINS' | null>(null);
@@ -572,8 +593,15 @@ export function FloatingHeartsController({
       setParticles((prev) => prev.filter((p) => p.id !== id));
     }, 1850);
 
-    // Optimistic UI increment + 2.5s throttled batch write to Firestore
+    // Optimistic UI increment + free Hype Streak + 2.5s throttled batch write to Firestore
     setLikesCount((c) => c + 1);
+    setTapStreak((s) => s + 1);
+    if (streakResetTimerRef.current) {
+      window.clearTimeout(streakResetTimerRef.current);
+    }
+    streakResetTimerRef.current = window.setTimeout(() => {
+      setTapStreak(0);
+    }, 2200);
     pendingDeltaRef.current += 1;
     if (!flushTimerRef.current) {
       flushTimerRef.current = window.setTimeout(flushLikesBatch, 2500);
@@ -589,6 +617,21 @@ export function FloatingHeartsController({
 
   return (
     <>
+      {/* Celebratory Free Hype Milestone Banner */}
+      <AnimatePresence>
+        {milestoneBanner !== null && (
+          <motion.div
+            initial={{ opacity: 0, y: -18, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -18, scale: 0.9 }}
+            className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full bg-gradient-to-r from-rose-600 via-amber-500 to-fuchsia-600 text-white font-black text-xs shadow-[0_0_28px_rgba(244,63,94,0.75)] border border-white/40 flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Flame className="h-3.5 w-3.5 fill-white" />
+            <span>{milestoneBanner.toLocaleString()} ROOM HYPE UNLOCKED!</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Right-Edge Rising Floating Hearts & Reactions Layer */}
       <div className="pointer-events-none fixed bottom-24 right-4 sm:right-6 z-30 w-24 h-72 overflow-visible">
         <AnimatePresence>
@@ -613,8 +656,13 @@ export function FloatingHeartsController({
         </AnimatePresence>
       </div>
 
-      {/* Bottom-Right Floating Heart / Reaction Tap Stack */}
+      {/* Bottom-Right Floating Heart / Free Hype Streak Stack */}
       <div className="fixed bottom-4 right-3 sm:right-5 z-30 flex flex-col items-center gap-1.5 pointer-events-auto">
+        {tapStreak >= 3 && (
+          <div className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-rose-600 text-white text-[10px] font-black shadow-lg border border-white/30 animate-bounce">
+            🔥 x{tapStreak} HYPE
+          </div>
+        )}
         <div className="hidden sm:flex items-center gap-1 bg-zinc-950/75 backdrop-blur-md border border-white/15 rounded-full px-2 py-1 shadow-lg">
           <button
             type="button"

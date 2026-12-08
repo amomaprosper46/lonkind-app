@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -35,6 +35,12 @@ import {
   MultiGuestSplitGridOverlay,
   HostGuestManagementDrawer,
 } from './multi-guest-stage';
+import {
+  LivePinnedProductCard,
+  HostPinShopDrawer,
+  PostLiveRecapModal,
+  type LiveBroadcastRecapStats,
+} from './live-shopping-and-recap';
 import {
   useRollingLiveClipBuffer,
   PublishClipModal,
@@ -490,6 +496,19 @@ function LiveStreamViewInner({
   const [isComboGiftDrawerOpen, setIsComboGiftDrawerOpen] = useState(false);
   const [isEditGoalModalOpen, setIsEditGoalModalOpen] = useState(false);
   const [isMultiGuestDrawerOpen, setIsMultiGuestDrawerOpen] = useState(false);
+  const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
+  const [postLiveRecapStats, setPostLiveRecapStats] = useState<LiveBroadcastRecapStats | null>(null);
+  const peakViewersRef = useRef<number>(0);
+  const liveHypeTapsRef = useRef<number>(0);
+  const streamStartedAtMsRef = useRef<number>(Date.now());
+  const liveGiftsCountRef = useRef<number>(0);
+  const liveDiamondsEarnedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (hasStartedLive) {
+      streamStartedAtMsRef.current = Date.now();
+    }
+  }, [hasStartedLive]);
 
   // Multi-Guest / Co-Host Live Boxes System (Up to 3 Active Co-Hosts + Host = 4-Way Dynamic Grid)
   const multiGuest = useMultiGuestSystem({
@@ -1042,6 +1061,9 @@ function LiveStreamViewInner({
 
       const realCount = realViewerDocs.length;
       setViewerCount(realCount);
+      if (realCount > peakViewersRef.current) {
+        peakViewersRef.current = realCount;
+      }
 
       if (isHost && hasStartedLive) {
         updateDoc(doc(db, 'live_streams', roomId), {
@@ -2254,6 +2276,14 @@ function LiveStreamViewInner({
             },
             { merge: true }
           ).catch(() => {});
+          await setDoc(
+            doc(db, 'streams', roomId),
+            {
+              pinnedProduct: null,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ).catch(() => {});
           if (scheduledStream?.id) {
             await setDoc(
               doc(db, 'scheduled_streams', scheduledStream.id),
@@ -2271,7 +2301,21 @@ function LiveStreamViewInner({
     } catch (err) {
       console.error('Error ending stream:', err);
     } finally {
-      onLeave();
+      if (isHost && hasStartedLive) {
+        const leaderboardDiamonds = contributors.reduce((sum, c) => sum + Number(c.totalCoins || 0), 0);
+        setPostLiveRecapStats({
+          title: streamTitle || `${validUserName}'s Live Broadcast`,
+          hostName: validUserName,
+          hostHandle: userHandle,
+          durationSeconds: Math.max(1, Math.round((Date.now() - streamStartedAtMsRef.current) / 1000)),
+          peakViewers: Math.max(peakViewersRef.current, viewerCount),
+          totalHypeTaps: liveHypeTapsRef.current,
+          totalGiftsCount: Math.max(liveGiftsCountRef.current, contributors.length),
+          diamondsEarned: Math.max(liveDiamondsEarnedRef.current, leaderboardDiamonds),
+        });
+      } else {
+        onLeave();
+      }
     }
   };
 
@@ -3036,10 +3080,39 @@ function LiveStreamViewInner({
       <ComboGiftBannerOverlay
         streamId={roomId}
         onHighValueGiftReceived={(g) => {
+          liveGiftsCountRef.current += Number(g.comboCount || 1);
+          liveDiamondsEarnedRef.current += Number((g as any).totalCoins || g.price || 0);
           const matched = GIFT_CATALOG.find((c) => c.id === g.giftId || c.name === g.giftName);
           if (matched?.isSuper) {
             triggerGiftingMoment(matched, g.senderName, g.senderAvatar, g.comboCount, true);
           }
+        }}
+      />
+
+      {/* 🛍️ Live Shopping — Pinned Marketplace Product Card */}
+      <LivePinnedProductCard
+        streamId={roomId}
+        isHost={isHost}
+        onOpenHostShopDrawer={isHost ? () => setIsPinShopDrawerOpen(true) : undefined}
+      />
+
+      {/* Host Live Shopping Pin Drawer */}
+      {isHost && (
+        <HostPinShopDrawer
+          isOpen={isPinShopDrawerOpen}
+          onClose={() => setIsPinShopDrawerOpen(false)}
+          streamId={roomId}
+          hostUid={validUserId}
+          hostHandle={userHandle}
+        />
+      )}
+
+      {/* 🏆 Branded Shareable Post-Live Recap Modal for Hosts */}
+      <PostLiveRecapModal
+        stats={postLiveRecapStats}
+        onDone={() => {
+          setPostLiveRecapStats(null);
+          onLeave();
         }}
       />
 
@@ -3079,8 +3152,13 @@ function LiveStreamViewInner({
         onRequireAuth={onRequireAuth}
       />
 
-      {/* Floating Hearts & Reactions Button + Throttled Firestore likesCount */}
-      <FloatingHeartsController streamId={roomId} />
+      {/* Floating Hearts & Free Hype Streak Meter + Throttled Firestore likesCount */}
+      <FloatingHeartsController
+        streamId={roomId}
+        onLikesUpdate={(count) => {
+          liveHypeTapsRef.current = Math.max(liveHypeTapsRef.current, count);
+        }}
+      />
 
       {/* Host Create 30-Second Poll Modal */}
       {isHost && (
@@ -3454,6 +3532,16 @@ function LiveStreamViewInner({
 
               {isHost && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => setIsPinShopDrawerOpen(true)}
+                    title="Pin a Marketplace Item (Live Shopping)"
+                    className="h-9 px-3 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
+                  >
+                    <Store className="h-4 w-4 text-emerald-300" />
+                    <span className="hidden sm:inline">Shop</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setIsCreatePollModalOpen(true)}

@@ -376,6 +376,18 @@ async function main() {
     assert.ok(syncAvatar.includes('checkRateLimit'), 'profile/sync-avatar fanout must be rate limited');
   });
 
+  await runTest('18. Phase 5 Live Shopping, Free Hype Streaks & Shareable Post-Live Recap', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const shopRecap = read('src/components/social/live-shopping-and-recap.tsx');
+    const interactive = read('src/components/social/live-interactive-overlays.tsx');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+
+    assert.ok(shopRecap.includes('LivePinnedProductCard') && shopRecap.includes('HostPinShopDrawer'), 'Must export Live Shopping pin drawer & floating card');
+    assert.ok(shopRecap.includes('PostLiveRecapModal') && shopRecap.includes('Share Live Recap'), 'Must export shareable PostLiveRecapModal');
+    assert.ok(interactive.includes('HYPE_MILESTONES') && interactive.includes('ROOM HYPE UNLOCKED'), 'FloatingHeartsController must celebrate free room hype milestones');
+    assert.ok(liveView.includes('<LivePinnedProductCard') && liveView.includes('<HostPinShopDrawer') && liveView.includes('<PostLiveRecapModal'), 'LiveStreamView must wire Live Shopping & Post-Live Recap');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

@@ -46,6 +46,10 @@ const FAQ_ITEMS = [
     a: 'Lonkind Marketplace combines two experiences in one place: (1) Community Local & Physical Market where members list items with photos, condition, city, and local price and connect directly via Lonkind DM (always inspect items in person and meet in safe public places), and (2) Creator Digital Shop where buyers unlock digital downloads/services instantly using Coins (creators keep 90%, platform keeps 10%).',
   },
   {
+    q: 'How does Live Shopping work during a Lonkind Live Stream?',
+    a: 'Live hosts can tap the Shop button on their broadcast toolbar to pin any active item from their Lonkind Marketplace shop (physical or digital) directly onto the live screen. Viewers can tap "View" or "Unlock" to open the listing in a new tab without leaving the broadcast, and everyone can tap the heart button to build free Room Hype streaks and milestones.',
+  },
+  {
     q: 'Where do I view my profile and edit my profile photo, cover photo, or bio?',
     a: 'Tap your avatar in the top-right corner and select "View My Profile", or open Settings -> Account & Identity -> View Profile. From your profile you can view your posts and Shop tab, update your profile picture, upload a cover banner, edit your bio/handle, and adjust follower privacy.',
   },
