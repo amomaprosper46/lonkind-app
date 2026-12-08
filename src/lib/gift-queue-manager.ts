@@ -320,7 +320,13 @@ export function useGiftQueueManager(roomId: string) {
     activeGiftRef.current = null;
     setActiveGift(null);
 
-    const freshQueue = pruneAndBoundGiftQueue(queueRef.current, Date.now());
+    const now = Date.now();
+    // Refresh timestamp of actively waiting queued gifts so long sequential parades play every gift one after the other
+    const refreshedQueue = queueRef.current.map((item) => ({
+      ...item,
+      lastStackedAtMs: now,
+    }));
+    const freshQueue = pruneAndBoundGiftQueue(refreshedQueue, now);
     if (freshQueue.length === 0) {
       queueRef.current = [];
       setQueuedGifts([]);

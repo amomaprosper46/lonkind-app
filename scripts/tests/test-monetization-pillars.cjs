@@ -415,6 +415,25 @@ async function main() {
     assert.ok(dashboard.includes("url.searchParams.set('live', activeHost)") && dashboard.includes('lonkind-live-resume'), 'SocialDashboard must persist active live host in URL & sessionStorage');
   });
 
+  await runTest('20. Rapid Live Gift Combos (up to x50+), Dedicated Burst Rate Limit & Sequential Playback Queue', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const shield = read('src/lib/security-shield.ts');
+    const sendGift = read('src/app/api/streams/send-gift/route.ts');
+    const giftCoins = read('src/app/api/gift-coins/route.ts');
+    const overlays = read('src/components/social/live-monetization-overlays.tsx');
+    const outbox = read('src/lib/gift-batch-outbox.ts');
+    const queue = read('src/lib/gift-queue-manager.ts');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+
+    assert.ok(shield.includes('GIFT_COMBO_BURST') && shield.includes('maxRequests: 120'), 'security-shield must define GIFT_COMBO_BURST >= 120 req/min');
+    assert.ok(sendGift.includes('RATE_LIMIT_PRESETS.GIFT_COMBO_BURST') && sendGift.includes('quantity: z.number().int().min(1).max(50)'), 'send-gift API must use GIFT_COMBO_BURST and support quantity up to 50');
+    assert.ok(giftCoins.includes('RATE_LIMIT_PRESETS.GIFT_COMBO_BURST'), 'gift-coins API must use GIFT_COMBO_BURST');
+    assert.ok(overlays.includes('[1, 5, 10, 25, 50]') && overlays.includes('flushComboBatch'), 'ComboGiftDrawer must batch rapid taps and support x1-x50 selector');
+    assert.ok(outbox.includes('active.comboCount + tapIncrement > 50') && outbox.includes('updated.comboCount >= 50'), 'gift-batch-outbox must cleanly auto-flush in 50-gift chunks');
+    assert.ok(queue.includes('refreshedQueue'), 'gift-queue-manager must refresh waiting items so sequential playback never drops gifts');
+    assert.ok(liveView.includes('selectedGiftQty') && liveView.includes('[1, 5, 10, 25, 50]') && liveView.includes('Up Next:'), 'LiveStreamView must support x1-x50 combo selector and sequential queue indicator');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

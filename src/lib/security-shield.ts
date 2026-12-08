@@ -24,7 +24,8 @@ const RATE_BUCKETS = new Map<string, RateBucket>();
 
 export const RATE_LIMIT_PRESETS = {
   AUTH_BRUTE_FORCE: { maxRequests: 5, windowMs: 15 * 60 * 1000 }, // 5 per 15 min
-  FINANCIAL_ACTION: { maxRequests: 10, windowMs: 60 * 1000 }, // 10 per min
+  FINANCIAL_ACTION: { maxRequests: 10, windowMs: 60 * 1000 }, // 10 per min (payouts, checkouts, marketplace)
+  GIFT_COMBO_BURST: { maxRequests: 120, windowMs: 60 * 1000 }, // 120 per min (supports rapid x50+ live gifting combos)
   ADMIN_SENSITIVE: { maxRequests: 20, windowMs: 60 * 1000 }, // 20 per min
 } as const;
 

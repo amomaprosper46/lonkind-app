@@ -107,7 +107,7 @@ export function ComboGiftBannerOverlay({
     const q = query(
       collection(db, 'streams', streamId, 'gifts'),
       orderBy('createdAt', 'desc'),
-      limit(6)
+      limit(20)
     );
 
     const unsub = onSnapshot(
@@ -140,14 +140,15 @@ export function ComboGiftBannerOverlay({
           });
 
           // Celebratory burst for high-value gifts (strictly respects Reduced Motion, Disabled mode, and Lite tier)
-          if (eventObj.isHighValue || eventObj.price >= 1000) {
+          const totalGiftCoins = Number((eventObj as any).totalCoins || eventObj.price || 0);
+          if (eventObj.isHighValue || eventObj.price >= 1000 || totalGiftCoins >= 1000) {
             if (effectiveModeRef.current === 'full' && qualityTierRef.current !== 'lite') {
               try {
                 confetti({
                   particleCount:
                     qualityTierRef.current === 'balanced'
                       ? 24
-                      : eventObj.price >= 5000
+                      : totalGiftCoins >= 5000
                       ? 55
                       : 30,
                   spread: 65,
@@ -251,20 +252,92 @@ export function ComboGiftDrawer({
   onGiftSentLocal?: (gift: StreamGiftCatalogItem, comboCount: number) => void;
 }) {
   const [sendingGiftId, setSendingGiftId] = useState<string | null>(null);
+  const [selectedQty, setSelectedQty] = useState<number>(1);
+  const [reservedCoins, setReservedCoins] = useState<number>(0);
   const [insufficientGift, setInsufficientGift] = useState<StreamGiftCatalogItem | null>(null);
   const [comboState, setComboState] = useState<{ giftId: string; count: number; expiresAt: number } | null>(null);
   const comboTimerRef = useRef<number | null>(null);
+  const batchTimerRef = useRef<number | null>(null);
+  const pendingBatchRef = useRef<{
+    gift: StreamGiftCatalogItem;
+    quantity: number;
+    comboTotal: number;
+  } | null>(null);
+
+  const flushComboBatch = async () => {
+    if (batchTimerRef.current) {
+      window.clearTimeout(batchTimerRef.current);
+      batchTimerRef.current = null;
+    }
+    const batch = pendingBatchRef.current;
+    if (!batch || !auth?.currentUser) return;
+    pendingBatchRef.current = null;
+
+    const batchCost = batch.gift.price * batch.quantity;
+    setSendingGiftId(batch.gift.id);
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const idemKey = `combo_${streamId}_${batch.gift.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await fetch('/api/streams/send-gift', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          streamId,
+          hostUid,
+          giftId: batch.gift.id,
+          giftName: batch.gift.name,
+          giftEmoji: batch.gift.emoji,
+          price: batch.gift.price,
+          quantity: batch.quantity,
+          comboCount: batch.comboTotal,
+          idempotencyKey: idemKey,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.status === 402 || data.insufficientFunds) {
+        setInsufficientGift(batch.gift);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not send gift');
+      }
+
+      if (typeof data.remainingCoins === 'number') {
+        onBalanceUpdated?.(data.remainingCoins);
+      }
+      onGiftSentLocal?.(batch.gift, batch.comboTotal);
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Gift Failed',
+        description: err?.message || 'Could not complete gift transaction.',
+      });
+    } finally {
+      setReservedCoins((prev) => Math.max(0, prev - batchCost));
+      setSendingGiftId((prev) => (prev === batch.gift.id ? null : prev));
+    }
+  };
 
   useEffect(() => {
     return () => {
       if (comboTimerRef.current) window.clearTimeout(comboTimerRef.current);
+      if (batchTimerRef.current) {
+        window.clearTimeout(batchTimerRef.current);
+        void flushComboBatch();
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!isOpen) return null;
 
   const cleanHostUid = String(hostUid || '').replace(/^live_/, '');
   const isSelfHost = Boolean(auth?.currentUser?.uid && auth.currentUser.uid === cleanHostUid);
+  const availableCoins = Math.max(0, userCoins - reservedCoins);
 
   const handleTapGift = async (gift: StreamGiftCatalogItem) => {
     if (isGuest || !auth?.currentUser) {
@@ -284,67 +357,58 @@ export function ComboGiftDrawer({
       return;
     }
 
-    // Immediate client-side wallet balance check -> clean prompt linking to /settings/wallet
-    if (userCoins < gift.price) {
-      setInsufficientGift(gift);
+    const tapQty = Math.min(50, Math.max(1, selectedQty));
+    const tapCost = gift.price * tapQty;
+
+    // Immediate client-side wallet balance check -> clean prompt linking to recharge
+    if (availableCoins < tapCost) {
+      setInsufficientGift({ ...gift, price: tapCost });
       return;
     }
 
     setInsufficientGift(null);
 
-    // 3-Second Combo Multiplier calculation (same gift tapped within 3000ms)
+    // If user switched to a different gift while a previous batch is waiting, flush previous gift immediately so they play one after the other
+    if (pendingBatchRef.current && pendingBatchRef.current.gift.id !== gift.id) {
+      void flushComboBatch();
+    }
+
+    // 3.5-Second Combo Multiplier calculation (supports rapid tapping up to 50+ combo seamlessly)
     const now = Date.now();
     const isSameCombo =
       comboState && comboState.giftId === gift.id && now < comboState.expiresAt;
-    const nextCombo = isSameCombo ? comboState.count + 1 : 1;
+    const nextCombo = isSameCombo ? comboState.count + tapQty : tapQty;
 
-    setComboState({ giftId: gift.id, count: nextCombo, expiresAt: now + 3000 });
+    setComboState({ giftId: gift.id, count: nextCombo, expiresAt: now + 3500 });
     if (comboTimerRef.current) window.clearTimeout(comboTimerRef.current);
     comboTimerRef.current = window.setTimeout(() => {
       setComboState(null);
-    }, 3000);
+    }, 3500);
 
-    setSendingGiftId(gift.id);
-    try {
-      const token = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/streams/send-gift', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          streamId,
-          hostUid,
-          giftId: gift.id,
-          giftName: gift.name,
-          giftEmoji: gift.emoji,
-          price: gift.price,
-          comboCount: nextCombo,
-        }),
-      });
+    setReservedCoins((prev) => prev + tapCost);
 
-      const data = await res.json();
-      if (res.status === 402 || data.insufficientFunds) {
-        setInsufficientGift(gift);
-        return;
+    const existingPending = pendingBatchRef.current;
+    if (existingPending && existingPending.gift.id === gift.id) {
+      if (existingPending.quantity + tapQty > 50) {
+        // Auto-flush full 50-batch first, then start the next batch seamlessly
+        void flushComboBatch();
+        pendingBatchRef.current = { gift, quantity: tapQty, comboTotal: nextCombo };
+      } else {
+        existingPending.quantity += tapQty;
+        existingPending.comboTotal = nextCombo;
       }
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not send gift');
-      }
+    } else {
+      pendingBatchRef.current = { gift, quantity: tapQty, comboTotal: nextCombo };
+    }
 
-      if (typeof data.remainingCoins === 'number') {
-        onBalanceUpdated?.(data.remainingCoins);
-      }
-      onGiftSentLocal?.(gift, nextCombo);
-    } catch (err: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Gift Failed',
-        description: err?.message || 'Could not complete gift transaction.',
-      });
-    } finally {
-      setSendingGiftId(null);
+    // Flush immediately if user selected a bulk multiplier (x5-x50) or hit 50, else debounce 350ms for rapid x1 taps
+    if (tapQty >= 5 || (pendingBatchRef.current && pendingBatchRef.current.quantity >= 50)) {
+      void flushComboBatch();
+    } else {
+      if (batchTimerRef.current) window.clearTimeout(batchTimerRef.current);
+      batchTimerRef.current = window.setTimeout(() => {
+        void flushComboBatch();
+      }, 350);
     }
   };
 
@@ -454,20 +518,44 @@ export function ComboGiftDrawer({
           )}
         </AnimatePresence>
 
+        {/* Combo Quantity Selector (Send x1 up to x50 in one tap, or rapid-tap freely) */}
+        <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl bg-white/[0.04] border border-white/10">
+          <span className="text-[11px] font-bold text-zinc-300 flex items-center gap-1">
+            <Flame className="h-3.5 w-3.5 text-amber-400" />
+            Combo Qty:
+          </span>
+          <div className="flex items-center gap-1">
+            {[1, 5, 10, 25, 50].map((qty) => (
+              <button
+                key={qty}
+                type="button"
+                onClick={() => setSelectedQty(qty)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-black transition-all ${
+                  selectedQty === qty
+                    ? 'bg-amber-400 text-black shadow-md scale-105'
+                    : 'bg-white/10 text-zinc-300 hover:bg-white/20'
+                }`}
+              >
+                x{qty}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* 6 Virtual Gift Cards Grid */}
         <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
           {STREAM_COMBO_GIFTS.map((gift) => {
             const activeCombo =
               comboState && comboState.giftId === gift.id ? comboState.count : 0;
             const isBusy = sendingGiftId === gift.id;
-            const canAfford = userCoins >= gift.price;
+            const effectiveCost = gift.price * selectedQty;
+            const canAfford = availableCoins >= effectiveCost;
 
             return (
               <motion.button
                 key={gift.id}
                 type="button"
                 whileTap={{ scale: 0.93 }}
-                disabled={Boolean(sendingGiftId)}
                 onClick={() => handleTapGift(gift)}
                 className={`relative flex flex-col items-center p-3 rounded-2xl bg-gradient-to-b border transition-all text-center ${
                   activeCombo > 0
@@ -493,12 +581,16 @@ export function ComboGiftDrawer({
                 )}
 
                 <span className="text-3xl sm:text-4xl mb-1.5 drop-shadow">
-                  {isBusy ? <Loader2 className="h-8 w-8 animate-spin text-amber-300" /> : gift.emoji}
+                  {gift.emoji}
                 </span>
-                <span className="text-xs font-extrabold text-white truncate w-full">{gift.name}</span>
+                <span className="text-xs font-extrabold text-white truncate w-full flex items-center justify-center gap-1">
+                  {gift.name}
+                  {isBusy && <Loader2 className="h-3 w-3 animate-spin text-amber-300 shrink-0" />}
+                </span>
                 <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono font-bold text-amber-300">
                   <Coins className="h-3 w-3" />
-                  {gift.price.toLocaleString()}
+                  {effectiveCost.toLocaleString()}
+                  {selectedQty > 1 && <span className="text-[9px] text-amber-200/80">(x{selectedQty})</span>}
                 </span>
               </motion.button>
             );

@@ -66,11 +66,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Rate limit: max 10 gift requests per minute per user
+    // Rate limit: supports rapid x50+ live combo bursts without false 429 blocks
     const rl = checkRateLimit({
       namespace: 'gift_coins',
       key: verifiedSenderUid,
-      ...RATE_LIMIT_PRESETS.FINANCIAL_ACTION,
+      ...RATE_LIMIT_PRESETS.GIFT_COMBO_BURST,
     });
     if (!rl.allowed) {
       return rateLimitExceededResponse(rl.retryAfterSeconds);

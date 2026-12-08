@@ -371,14 +371,31 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
       let updated: PendingTapBatch;
 
       if (active && active.giftId === gift.id) {
-        const newCombo = active.comboCount + tapIncrement;
-        updated = {
-          ...active,
-          comboCount: newCombo,
-          totalCoins: gift.price * newCombo,
-          lastTapAtMs: now,
-          flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
-        };
+        // Auto-flush in 50-gift atomic chunks so users can keep tapping seamlessly up to 50, 100, or more
+        if (active.comboCount + tapIncrement > 50) {
+          flushPendingBatchNow();
+          updated = {
+            idempotencyKey: generateUniqueIdempotencyKey(senderId, roomId, gift.id),
+            giftId: gift.id,
+            giftName: gift.name,
+            giftEmoji: gift.icon,
+            unitPrice: gift.price,
+            comboCount: tapIncrement,
+            totalCoins: gift.price * tapIncrement,
+            startedAtMs: now,
+            lastTapAtMs: now,
+            flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
+          };
+        } else {
+          const newCombo = active.comboCount + tapIncrement;
+          updated = {
+            ...active,
+            comboCount: newCombo,
+            totalCoins: gift.price * newCombo,
+            lastTapAtMs: now,
+            flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
+          };
+        }
       } else {
         updated = {
           idempotencyKey: generateUniqueIdempotencyKey(senderId, roomId, gift.id),
@@ -401,13 +418,17 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
         totalRawTaps: prev.totalRawTaps + tapIncrement,
       }));
 
-      // Reset 500ms inactivity timer
+      // Flush immediately if user reached a full 50-gift burst, else reset 500ms inactivity timer
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
-      debounceTimerRef.current = setTimeout(() => {
+      if (updated.comboCount >= 50) {
         flushPendingBatchNow();
-      }, INACTIVITY_DEBOUNCE_MS);
+      } else {
+        debounceTimerRef.current = setTimeout(() => {
+          flushPendingBatchNow();
+        }, INACTIVITY_DEBOUNCE_MS);
+      }
 
       return updated;
     },

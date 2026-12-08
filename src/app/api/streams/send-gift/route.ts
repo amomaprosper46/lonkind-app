@@ -25,6 +25,7 @@ const SendStreamGiftSchema = z.object({
   giftName: z.string().min(1).max(60),
   giftEmoji: z.string().min(1).max(12),
   price: z.number().int().positive(),
+  quantity: z.number().int().min(1).max(50).default(1),
   comboCount: z.number().int().min(1).max(999).default(1),
   idempotencyKey: z.string().trim().optional(),
 });
@@ -51,11 +52,11 @@ export async function POST(req: NextRequest) {
     const decoded = await adminAuth.verifyIdToken(token);
     const senderUid = decoded.uid;
 
-    // Rate limit: max 10 gift requests per minute per user
+    // Rate limit: supports rapid x50+ live combo gifting without false 429 blocks
     const rl = checkRateLimit({
       namespace: 'send_gift',
       key: senderUid,
-      ...RATE_LIMIT_PRESETS.FINANCIAL_ACTION,
+      ...RATE_LIMIT_PRESETS.GIFT_COMBO_BURST,
     });
     if (!rl.allowed) {
       return rateLimitExceededResponse(rl.retryAfterSeconds);
@@ -70,11 +71,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { streamId, hostUid, giftId, giftEmoji, comboCount, idempotencyKey: clientKey } = parsed.data;
-    const price = parseStrictPositiveInt(parsed.data.price, 10_000_000);
-    if (price === null) {
+    const { streamId, hostUid, giftId, giftEmoji, quantity, comboCount, idempotencyKey: clientKey } = parsed.data;
+    const unitPrice = parseStrictPositiveInt(parsed.data.price, 10_000_000);
+    const safeQuantity = parseStrictPositiveInt(quantity, 50);
+    if (unitPrice === null || safeQuantity === null) {
       return NextResponse.json(
-        { error: 'Gift price must be a strict positive integer.' },
+        { error: 'Gift price and quantity (1-50) must be strict positive integers.' },
+        { status: 400 }
+      );
+    }
+    const totalCoins = parseStrictPositiveInt(unitPrice * safeQuantity, 500_000_000);
+    if (totalCoins === null) {
+      return NextResponse.json(
+        { error: 'Gift total exceeds maximum single transaction limit.' },
         { status: 400 }
       );
     }
@@ -92,7 +101,7 @@ export async function POST(req: NextRequest) {
     const [senderAgeGate, hostAgeGate, spendGuard] = await Promise.all([
       assertAdultUserForAction(senderUid, 'sending virtual gifts'),
       assertAdultUserForAction(cleanHostUid, 'receiving virtual gifts'),
-      assertSpendingSafeguardsForCoins(adminDb, senderUid, price),
+      assertSpendingSafeguardsForCoins(adminDb, senderUid, totalCoins),
     ]);
     if (!senderAgeGate.allowed) {
       return NextResponse.json({ error: senderAgeGate.error }, { status: 403 });
@@ -110,7 +119,7 @@ export async function POST(req: NextRequest) {
     const dedupBucket = Math.floor(Date.now() / 2000);
     const effectiveIdempotencyKey = clientKey
       ? buildIdempotencyKey('stream_gift', senderUid, clientKey)
-      : buildIdempotencyKey('stream_gift_window', senderUid, cleanHostUid, streamId, giftId, price, comboCount, dedupBucket);
+      : buildIdempotencyKey('stream_gift_window', senderUid, cleanHostUid, streamId, giftId, totalCoins, comboCount, dedupBucket);
 
     const idempotencyRef = adminDb.collection('ledger_idempotency').doc(effectiveIdempotencyKey);
     const senderRef = adminDb.collection('users').doc(senderUid);
@@ -169,22 +178,22 @@ export async function POST(req: NextRequest) {
       const hostData = hostSnap.exists ? hostSnap.data() || {} : {};
       const currentCoins = Number(senderData.coins || 0);
 
-      if (currentCoins < price) {
+      if (currentCoins < totalCoins) {
         throw {
           code: 'INSUFFICIENT_FUNDS',
           currentCoins,
-          requiredCoins: price,
-          message: `Insufficient coins. You have ${currentCoins.toLocaleString()} Coins, but ${giftName} costs ${price.toLocaleString()} Coins.`,
+          requiredCoins: totalCoins,
+          message: `Insufficient coins. You have ${currentCoins.toLocaleString()} Coins, but ${giftName} x${safeQuantity} costs ${totalCoins.toLocaleString()} Coins.`,
         };
       }
 
       const senderName = senderData.name || decoded.name || 'Supporter';
       const senderHandle = senderData.handle || senderName.toLowerCase().replace(/\s+/g, '_');
       const senderAvatar = senderData.avatarUrl || '';
-      const remainingCoins = currentCoins - price;
+      const remainingCoins = currentCoins - totalCoins;
 
       const hostDiamondsBefore = Number(hostData.diamonds || 0);
-      const hostDiamondsAfter = hostDiamondsBefore + price;
+      const hostDiamondsAfter = hostDiamondsBefore + totalCoins;
 
       const legs: DoubleEntryLeg[] = [
         {
@@ -192,7 +201,7 @@ export async function POST(req: NextRequest) {
           accountKind: 'USER',
           asset: 'COINS',
           direction: 'DEBIT',
-          amount: price,
+          amount: totalCoins,
           balanceBefore: currentCoins,
           balanceAfter: remainingCoins,
         },
@@ -201,17 +210,17 @@ export async function POST(req: NextRequest) {
           accountKind: 'SYSTEM_TREASURY',
           asset: 'COINS',
           direction: 'CREDIT',
-          amount: price,
+          amount: totalCoins,
           balanceBefore: 0,
-          balanceAfter: price,
+          balanceAfter: totalCoins,
         },
         {
           accountId: 'LONKIND_TREASURY_DIAMONDS',
           accountKind: 'SYSTEM_TREASURY',
           asset: 'DIAMONDS',
           direction: 'DEBIT',
-          amount: price,
-          balanceBefore: price,
+          amount: totalCoins,
+          balanceBefore: totalCoins,
           balanceAfter: 0,
         },
         {
@@ -219,7 +228,7 @@ export async function POST(req: NextRequest) {
           accountKind: 'USER',
           asset: 'DIAMONDS',
           direction: 'CREDIT',
-          amount: price,
+          amount: totalCoins,
           balanceBefore: hostDiamondsBefore,
           balanceAfter: hostDiamondsAfter,
         },
@@ -230,13 +239,15 @@ export async function POST(req: NextRequest) {
         idempotencyKey: effectiveIdempotencyKey,
         reference: giftEventRef.id,
         actorUid: senderUid,
-        description: `Live stream gift ${giftName} (${price} L) in ${streamId} to ${cleanHostUid}`,
+        description: `Live stream gift ${giftName} x${safeQuantity} (${totalCoins} L) in ${streamId} to ${cleanHostUid}`,
         legs,
         metadata: {
           streamId,
           hostUid: cleanHostUid,
           giftId,
           giftName,
+          unitPrice,
+          quantity: safeQuantity,
           comboCount,
           revenueSource: 'live_gift',
         },
@@ -245,7 +256,7 @@ export async function POST(req: NextRequest) {
       // 1. Deduct exact balance from sender Wallet
       tx.update(senderRef, {
         coins: remainingCoins,
-        lifetimeTipsGiven: Number(senderData.lifetimeTipsGiven || 0) + price,
+        lifetimeTipsGiven: Number(senderData.lifetimeTipsGiven || 0) + totalCoins,
         updatedAt: FieldValue.serverTimestamp(),
       });
 
@@ -253,7 +264,7 @@ export async function POST(req: NextRequest) {
       if (hostSnap.exists) {
         tx.update(hostRef, {
           diamonds: hostDiamondsAfter,
-          lifetimeTipsReceived: Number(hostData.lifetimeTipsReceived || 0) + price,
+          lifetimeTipsReceived: Number(hostData.lifetimeTipsReceived || 0) + totalCoins,
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
@@ -271,9 +282,11 @@ export async function POST(req: NextRequest) {
         giftId,
         giftName,
         giftEmoji,
-        price,
-        comboCount,
-        isHighValue: price >= 1000,
+        price: unitPrice,
+        quantity: safeQuantity,
+        totalCoins,
+        comboCount: Math.max(comboCount, safeQuantity),
+        isHighValue: unitPrice >= 1000 || totalCoins >= 1000,
         createdAt: FieldValue.serverTimestamp(),
         createdAtMs: Date.now(),
       });
@@ -286,14 +299,16 @@ export async function POST(req: NextRequest) {
         fromUserName: senderName,
         toUserId: cleanHostUid,
         toUserName: hostData.name || 'Creator',
-        coins: price,
-        diamonds: price,
+        coins: totalCoins,
+        diamonds: totalCoins,
+        unitPrice,
+        quantity: safeQuantity,
         revenueSource: 'live_gift',
         streamId,
         giftId,
         giftName,
         giftEmoji,
-        comboCount,
+        comboCount: Math.max(comboCount, safeQuantity),
         time: FieldValue.serverTimestamp(),
       });
 
@@ -301,7 +316,7 @@ export async function POST(req: NextRequest) {
       const streamData = streamSnap.exists ? streamSnap.data() || {} : {};
       const currentGoal = streamData.streamGoal;
       if (currentGoal && currentGoal.type === 'COINS') {
-        const nextAmount = Number(currentGoal.currentAmount || 0) + price;
+        const nextAmount = Number(currentGoal.currentAmount || 0) + totalCoins;
         tx.set(
           streamRef,
           {
@@ -324,7 +339,7 @@ export async function POST(req: NextRequest) {
           uid: senderUid,
           name: senderName,
           avatarUrl: senderAvatar,
-          totalCoins: FieldValue.increment(price),
+          totalCoins: FieldValue.increment(totalCoins),
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -335,13 +350,15 @@ export async function POST(req: NextRequest) {
         giftEventId: giftEventRef.id,
         journalId,
         remainingCoins,
+        quantity: safeQuantity,
+        totalCoins,
         senderHandle,
         senderName,
       };
     });
 
     if (!txResult.alreadyProcessed) {
-      void recordDailyCoinSpend(adminDb, senderUid, price);
+      void recordDailyCoinSpend(adminDb, senderUid, totalCoins);
     }
 
     return NextResponse.json({

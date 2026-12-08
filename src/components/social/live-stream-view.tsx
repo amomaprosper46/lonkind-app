@@ -482,6 +482,7 @@ function LiveStreamViewInner({
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
+  const [selectedGiftQty, setSelectedGiftQty] = useState<number>(1);
   const [rechargeModalGift, setRechargeModalGift] = useState<typeof GIFT_CATALOG[0] | null>(null);
   const [isInLiveRechargeOpen, setIsInLiveRechargeOpen] = useState(false);
   const [inLiveRechargeRequiredCoins, setInLiveRechargeRequiredCoins] = useState<number | undefined>(undefined);
@@ -1503,6 +1504,7 @@ function LiveStreamViewInner({
           type: 'gift',
           giftIcon: item.giftEmoji,
           giftName: item.giftName,
+          giftCombo: item.comboCount,
           vipLevel: userVipTier.level,
           vipBadge: userVipTier.badge,
           createdAtMs: Date.now(),
@@ -2079,7 +2081,8 @@ function LiveStreamViewInner({
                 );
                 // Only Top-Tier gifts (`isSuper: true`) play on stage; standard gifts (Rose, etc.) only appear in the bottom Live Chat
                 if (matchedGift?.isSuper) {
-                  triggerGiftingMoment(matchedGift, data.senderName, data.senderAvatar, 1, true);
+                  const remoteQty = Math.max(1, Number((data as any).giftCombo || 1));
+                  triggerGiftingMoment(matchedGift, data.senderName, data.senderAvatar, remoteQty, true);
                 }
               }
             }
@@ -2256,9 +2259,10 @@ function LiveStreamViewInner({
     }
   };
 
-  const handleSendGift = async (gift: typeof GIFT_CATALOG[0]) => {
-    setIsGiftModalOpen(false);
+  const handleSendGift = async (gift: typeof GIFT_CATALOG[0], qtyOverride?: number) => {
+    const qty = Math.min(50, Math.max(1, Math.floor(qtyOverride ?? selectedGiftQty ?? 1)));
     if (isGiftSelfRestricted) {
+      setIsGiftModalOpen(false);
       toast({
         variant: 'destructive',
         title: 'Self-Gifting Restricted',
@@ -2269,6 +2273,7 @@ function LiveStreamViewInner({
       return;
     }
     if (isGuest) {
+      setIsGiftModalOpen(false);
       toast({
         title: '🎁 Sign Up to Send Gifts',
         description: 'Create your account now to support creators with virtual gifts!',
@@ -2284,6 +2289,7 @@ function LiveStreamViewInner({
       freeEventGiftSentCount < (activePlatformEvent.freeGiftDailyLimit || 3);
 
     if (isFreeEventGift) {
+      setIsGiftModalOpen(false);
       const nextCount = freeEventGiftSentCount + 1;
       setFreeEventGiftSentCount(nextCount);
       triggerGiftingMoment(gift, validUserName, userAvatar, 1, true);
@@ -2311,16 +2317,18 @@ function LiveStreamViewInner({
 
     const reservedInPendingBatch =
       pendingTapBatch && pendingTapBatch.giftId === gift.id ? pendingTapBatch.totalCoins : 0;
+    const totalTapCost = gift.price * qty;
 
-    // If the user has enough coins, process the real coin gift batch + animation
-    if (userCoins - reservedInPendingBatch >= gift.price) {
-      registerGiftTap(gift, 1);
-      triggerGiftingMoment(gift, validUserName, userAvatar, 1, true);
+    // Keep modal open during paid rapid combo tapping (up to x50+) so users can build combos effortlessly
+    if (userCoins - reservedInPendingBatch >= totalTapCost) {
+      registerGiftTap(gift, qty);
+      triggerGiftingMoment(gift, validUserName, userAvatar, qty, true);
       return;
     }
 
     // Lock down 0-coin gift loophole: prompt user to recharge coins if balance is insufficient
-    setRechargeModalGift(gift);
+    setIsGiftModalOpen(false);
+    setRechargeModalGift({ ...gift, price: totalTapCost });
   };
 
   /**
@@ -3087,6 +3095,14 @@ function LiveStreamViewInner({
         />
       )}
 
+      {/* Sequential Gift Queue Indicator when multiple gifts are queued to play one after the other */}
+      {queuedGifts.length > 0 && (
+        <div className="pointer-events-none fixed top-[92px] right-3 sm:right-4 z-[46] px-2.5 py-1 rounded-full bg-slate-950/85 backdrop-blur-md border border-amber-400/45 text-[10px] font-black text-amber-300 shadow-lg flex items-center gap-1.5">
+          <Sparkles className="h-3 w-3 text-amber-400" />
+          <span>Up Next: {queuedGifts.length} gift{queuedGifts.length === 1 ? '' : 's'} queued</span>
+        </div>
+      )}
+
       {/* Zero-Coin Safe Local Preview from Gift Drawer (never charges Coins or overlaps active stage) */}
       {previewGiftEvent && !queuedActiveGift && (
         <CinematicGiftStage
@@ -3195,11 +3211,12 @@ function LiveStreamViewInner({
       <ComboGiftBannerOverlay
         streamId={roomId}
         onHighValueGiftReceived={(g) => {
-          liveGiftsCountRef.current += Number(g.comboCount || 1);
+          const eventQty = Math.max(1, Number((g as any).quantity || g.comboCount || 1));
+          liveGiftsCountRef.current += eventQty;
           liveDiamondsEarnedRef.current += Number((g as any).totalCoins || g.price || 0);
           const matched = GIFT_CATALOG.find((c) => c.id === g.giftId || c.name === g.giftName);
           if (matched?.isSuper) {
-            triggerGiftingMoment(matched, g.senderName, g.senderAvatar, g.comboCount, true);
+            triggerGiftingMoment(matched, g.senderName, g.senderAvatar, eventQty, true);
           }
         }}
       />
@@ -3861,6 +3878,30 @@ function LiveStreamViewInner({
               <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
                 Quality: {giftQualityProfile.tier} ({giftPlaybackPrefs.qualityPreference})
               </span>
+            </div>
+
+            {/* X-Combo Quantity Selector (Send x1, x5, x10, x25, or x50 — plays sequentially one after the other) */}
+            <div className="mb-3 px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-400/30 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-amber-200">
+                <Flame className="h-3.5 w-3.5 text-amber-400" />
+                <span>Send Combo:</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {[1, 5, 10, 25, 50].map((qty) => (
+                  <button
+                    key={qty}
+                    type="button"
+                    onClick={() => setSelectedGiftQty(qty)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-black transition-all ${
+                      selectedGiftQty === qty
+                        ? 'bg-amber-400 text-slate-950 shadow-md scale-105'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    x{qty}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Gift Cards Grid */}
