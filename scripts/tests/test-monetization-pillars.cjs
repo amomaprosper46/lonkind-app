@@ -404,9 +404,10 @@ async function main() {
     assert.ok(layout.includes("manifest: '/manifest.json?v=5'") && layout.includes('/icon-192x192.png?v=5'), 'layout.tsx must version manifest & apple-touch-icon');
     assert.ok(nextCfg.includes("source: '/manifest.json'") && nextCfg.includes("source: '/sw.js'"), 'next.config.mjs must prevent stale CDN caching of manifest & sw.js');
 
-    // 2. Zero page navigation/reload inside Live Shopping overlays
-    assert.ok(shopRecap.includes('InLiveProductModal') && shopRecap.includes("action: 'purchase'") && shopRecap.includes("action: 'contact_seller'"), 'InLiveProductModal must unlock digital & message physical sellers inside Live');
+    // 2. Live Marketplace safely vaulted behind feature flag (code preserved, zero /marketplace reload links)
+    assert.ok(shopRecap.includes('InLiveProductModal') && shopRecap.includes("action: 'purchase'") && shopRecap.includes("action: 'contact_seller'"), 'InLiveProductModal code must be preserved inside live-shopping-and-recap.tsx');
     assert.ok(!shopRecap.includes('href="/marketplace') && !shopRecap.includes('href={productHref}'), 'Live Shopping components must NEVER navigate to /marketplace and reload the live stream');
+    assert.ok(liveView.includes('const LIVE_MARKETPLACE_ENABLED = false;'), 'Live Marketplace must be safely locked behind LIVE_MARKETPLACE_ENABLED = false until launch');
 
     // 3. Mobile-safe WhatsApp live sharing & background recovery
     assert.ok(shopRecap.includes('InLiveShareModal') && shopRecap.includes('https://wa.me/?text='), 'InLiveShareModal must provide Copy Link & WhatsApp share');

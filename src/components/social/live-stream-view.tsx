@@ -62,6 +62,10 @@ import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
 
+// Feature flag: Live Marketplace / Live Shopping is safely vaulted (code preserved, hidden from live UI)
+// Flip to `true` when ready to publicly launch Live Shopping.
+const LIVE_MARKETPLACE_ENABLED = false;
+
 const FREE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -3200,23 +3204,25 @@ function LiveStreamViewInner({
         }}
       />
 
-      {/* 🛍️ Live Shopping — Pinned Marketplace Product Card (Opens In-Live Modal, Never Reloads) */}
-      <LivePinnedProductCard
-        streamId={roomId}
-        isHost={isHost}
-        userCoins={userCoins}
-        isGuest={isGuest}
-        onOpenHostShopDrawer={isHost ? () => setIsPinShopDrawerOpen(true) : undefined}
-        onRequireAuth={onRequireAuth}
-        onOpenRecharge={(reqCoins) => {
-          setInLiveRechargeRequiredCoins(reqCoins);
-          setIsInLiveRechargeOpen(true);
-        }}
-        onBalanceUpdated={(newCoins) => setUserCoins(newCoins)}
-      />
+      {/* 🛍️ Live Shopping — Vaulted behind LIVE_MARKETPLACE_ENABLED until official launch */}
+      {LIVE_MARKETPLACE_ENABLED && (
+        <LivePinnedProductCard
+          streamId={roomId}
+          isHost={isHost}
+          userCoins={userCoins}
+          isGuest={isGuest}
+          onOpenHostShopDrawer={isHost ? () => setIsPinShopDrawerOpen(true) : undefined}
+          onRequireAuth={onRequireAuth}
+          onOpenRecharge={(reqCoins) => {
+            setInLiveRechargeRequiredCoins(reqCoins);
+            setIsInLiveRechargeOpen(true);
+          }}
+          onBalanceUpdated={(newCoins) => setUserCoins(newCoins)}
+        />
+      )}
 
-      {/* Host Live Shopping Pin Drawer */}
-      {isHost && (
+      {/* Host Live Shopping Pin Drawer (Vaulted behind LIVE_MARKETPLACE_ENABLED) */}
+      {LIVE_MARKETPLACE_ENABLED && isHost && (
         <HostPinShopDrawer
           isOpen={isPinShopDrawerOpen}
           onClose={() => setIsPinShopDrawerOpen(false)}
@@ -3660,15 +3666,17 @@ function LiveStreamViewInner({
 
               {isHost && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setIsPinShopDrawerOpen(true)}
-                    title="Pin a Marketplace Item (Live Shopping)"
-                    className="h-9 px-3 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                  >
-                    <Store className="h-4 w-4 text-emerald-300" />
-                    <span className="hidden sm:inline">Shop</span>
-                  </button>
+                  {LIVE_MARKETPLACE_ENABLED && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPinShopDrawerOpen(true)}
+                      title="Pin a Marketplace Item (Live Shopping)"
+                      className="h-9 px-3 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
+                    >
+                      <Store className="h-4 w-4 text-emerald-300" />
+                      <span className="hidden sm:inline">Shop</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

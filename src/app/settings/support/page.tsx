@@ -47,9 +47,9 @@ const FAQ_SECTIONS = [
     id: 'live-streaming-rules',
     icon: Radio,
     iconColor: 'text-rose-400',
-    question: 'What are the Live Streaming rules, Live Shopping & WhatsApp sharing tips?',
+    question: 'What are the Live Streaming rules & WhatsApp sharing tips on Lonkind?',
     answer:
-      'Lonkind hosts must be 18+ to broadcast live or receive virtual gift payouts. Hate speech, harassment, explicit adult content, dangerous stunts, copyrighted rebroadcasts without rights, and scam promotions are strictly prohibited. Pinned Marketplace items open directly inside an in-live overlay so viewers can browse, unlock digital items, or message sellers without reloading or leaving the broadcast. Tapping Share opens our mobile-safe Live Share sheet (1-tap Copy Link or WhatsApp) with background protection so your live stays active.',
+      'Lonkind hosts must be 18+ to broadcast live or receive virtual gift payouts. Hate speech, harassment, explicit adult content, dangerous stunts, copyrighted rebroadcasts without rights, and scam promotions are strictly prohibited. Hosts can moderate their rooms in real time, invite verified co-hosts, and tap Share to open our mobile-safe Live Share sheet (1-tap Copy Link or WhatsApp) with background protection so your live stays active.',
   },
   {
     id: 'pwa-mobile-icon',
