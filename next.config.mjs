@@ -17,7 +17,7 @@ const nextConfig = {
   },
 
   typescript: {
-    ignoreBuildErrors: true, // Consider removing this later
+    ignoreBuildErrors: false,
   },
 
   eslint: {

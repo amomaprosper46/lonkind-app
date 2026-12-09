@@ -49,6 +49,16 @@ export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const origin = req.headers.get('origin') || '';
 
+  // Defense-in-depth: block spoofed internal subrequest headers and disabled Next Image Optimization API
+  if (req.headers.has('x-middleware-subrequest')) {
+    return applySecurityHeaders(
+      NextResponse.json({ error: 'Forbidden header.' }, { status: 403 })
+    );
+  }
+  if (pathname === '/_next/image' || pathname.startsWith('/_next/image/')) {
+    return applySecurityHeaders(new NextResponse('Not Found', { status: 404 }));
+  }
+
   // Canonicalize HTTP or www/legacy Firebase Hosting browser visits to https://lonkind.com (301 permanent)
   const rawHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
     .split(',')[0]
@@ -128,6 +138,8 @@ export function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     '/api/:path*',
+    '/_next/image',
+    '/_next/image/:path*',
     '/((?!_next/static|_next/image|__/auth|favicon.ico|robots.txt|sitemap.xml|manifest.json|sw.js|firebase-messaging-sw.js).*)',
   ],
 };
