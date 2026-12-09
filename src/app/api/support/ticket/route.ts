@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
 
 const TicketPayloadSchema = z.object({
   email: z.string().email('Please provide a valid email address.'),
@@ -38,15 +39,37 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const cleanEmail = parsed.data.email.trim().toLowerCase();
+    const cleanCategory = parsed.data.category || 'General Support';
+    const cleanSubject = parsed.data.subject.trim();
+    const cleanMessage = parsed.data.message.trim();
+
     const docRef = await adminDb.collection('support_tickets').add({
       userId: userId || 'guest',
-      email: parsed.data.email.trim().toLowerCase(),
-      category: parsed.data.category || 'General Support',
-      subject: parsed.data.subject.trim(),
-      message: parsed.data.message.trim(),
+      email: cleanEmail,
+      category: cleanCategory,
+      subject: cleanSubject,
+      message: cleanMessage,
       status: 'OPEN',
       source: 'settings_support_hub',
       createdAt: FieldValue.serverTimestamp(),
+    });
+
+    // Notify Lonkind admin immediately via Resend (Reply-To set to user's email for 1-click reply)
+    await sendAdminAlertEmail({
+      kind: 'support_ticket',
+      subject: `[Lonkind Support] ${cleanCategory}: ${cleanSubject}`,
+      headline: cleanSubject,
+      replyTo: cleanEmail,
+      fields: [
+        { label: 'Ticket ID', value: docRef.id },
+        { label: 'From Email', value: cleanEmail },
+        { label: 'Category', value: cleanCategory },
+        { label: 'User ID', value: userId || 'Public Visitor (Signed Out)' },
+      ],
+      bodyText: cleanMessage,
+      actionUrl: 'https://lonkind.com/?view=admin',
+      actionLabel: 'Open Lonkind Admin Dashboard',
     });
 
     return NextResponse.json({

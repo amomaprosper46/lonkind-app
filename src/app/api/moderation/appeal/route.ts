@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
   checkRateLimit,
@@ -111,6 +112,22 @@ export async function POST(req: NextRequest) {
       action: 'appeal_submitted',
       reason: data.appealReason,
       timestamp: FieldValue.serverTimestamp(),
+    });
+
+    // Notify Lonkind admin immediately via Resend
+    await sendAdminAlertEmail({
+      kind: 'moderation_appeal',
+      subject: `[Lonkind Appeal] @${data.userHandle} appealed ${data.targetType} moderation`,
+      headline: `Moderation appeal from ${data.userName} (@${data.userHandle})`,
+      fields: [
+        { label: 'Appeal ID', value: appealRef.id },
+        { label: 'User', value: `${data.userName} (@${data.userHandle} / ${data.userId})` },
+        { label: 'Target Type', value: data.targetType },
+        { label: 'Target ID', value: data.targetId },
+      ],
+      bodyText: data.appealReason,
+      actionUrl: 'https://lonkind.com/?view=admin',
+      actionLabel: 'Review Appeal in Admin Dashboard',
     });
 
     return NextResponse.json({

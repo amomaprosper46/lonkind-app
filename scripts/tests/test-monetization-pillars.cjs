@@ -446,6 +446,21 @@ async function main() {
     assert.ok(dashboard.includes('2 * 60 * 1000'), 'Dashboard active live strip must hide stale/abandoned streams after 2 minutes');
   });
 
+  await runTest('22. Automated Admin Resend Email Alerts for Support Tickets, Reports & Appeals', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const alertHelper = read('src/lib/admin-alert-email.ts');
+    const ticketRoute = read('src/app/api/support/ticket/route.ts');
+    const reportRoute = read('src/app/api/moderation/submit-report/route.ts');
+    const appealRoute = read('src/app/api/moderation/appeal/route.ts');
+    const supportPage = read('src/app/settings/support/page.tsx');
+
+    assert.ok(alertHelper.includes('amomaprosper2525@gmail.com') && alertHelper.includes('https://api.resend.com/emails') && alertHelper.includes('reply_to'), 'admin-alert-email must send XSS-safe Resend alerts to admin email with Reply-To');
+    assert.ok(ticketRoute.includes('sendAdminAlertEmail') && ticketRoute.includes("kind: 'support_ticket'"), 'support ticket route must email admin');
+    assert.ok(reportRoute.includes('sendAdminAlertEmail') && reportRoute.includes("kind: 'user_report'"), 'submit-report route must email admin');
+    assert.ok(appealRoute.includes('sendAdminAlertEmail') && appealRoute.includes("kind: 'moderation_appeal'"), 'appeal route must email admin');
+    assert.ok(supportPage.includes("fetch('/api/support/ticket'"), 'Settings support page must route through /api/support/ticket so alerts always fire');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

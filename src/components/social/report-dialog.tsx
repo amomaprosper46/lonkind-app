@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { db } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 import { Loader2 } from 'lucide-react';
@@ -25,14 +25,38 @@ export default function ReportDialog({ isOpen, onClose, reportedUserId, reported
     const handleSubmit = async () => {
         setIsSubmitting(true);
         try {
-            await addDoc(collection(db, 'reports'), {
-                reporterId,
-                reportedUserId,
-                reportType,
-                details,
-                timestamp: serverTimestamp(),
-                status: 'pending'
-            });
+            const token = await auth?.currentUser?.getIdToken().catch(() => '');
+            if (token) {
+                const res = await fetch('/api/moderation/submit-report', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                        reporterName: auth?.currentUser?.displayName || 'Community Member',
+                        reporterHandle: auth?.currentUser?.email?.split('@')[0] || 'member',
+                        targetType: 'user',
+                        targetId: reportedUserId,
+                        targetOwnerUid: reportedUserId,
+                        targetAuthorHandle: reportedUserName,
+                        reportReason: typeLabels[reportType],
+                        reportDescription: details,
+                    }),
+                });
+                if (!res.ok && res.status !== 409) {
+                    throw new Error('Could not submit report');
+                }
+            } else {
+                await addDoc(collection(db, 'reports'), {
+                    reporterId,
+                    reportedUserId,
+                    reportType,
+                    details,
+                    timestamp: serverTimestamp(),
+                    status: 'pending'
+                });
+            }
             toast({ title: 'Report Submitted', description: 'Thank you. We will review this shortly.' });
             onClose();
         } catch (error) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
 import { FieldValue } from 'firebase-admin/firestore';
 import { lonkindModeratorAiFlow } from '@/ai/flows/lonkind-moderator-ai';
 import {
@@ -294,6 +295,28 @@ export async function POST(req: NextRequest) {
       finalStatus,
       actionTaken,
       timestamp: FieldValue.serverTimestamp(),
+    });
+
+    // 8. Email Lonkind admin immediately via Resend
+    await sendAdminAlertEmail({
+      kind: 'user_report',
+      subject: `[Lonkind Report] ${data.reportReason} (${data.targetType}) — ${finalStatus.toUpperCase()}`,
+      headline: `New ${data.targetType} report: ${data.reportReason}`,
+      fields: [
+        { label: 'Report ID', value: newReportRef.id },
+        { label: 'Reporter', value: `${data.reporterName} (@${data.reporterHandle})` },
+        { label: 'Target Type', value: data.targetType },
+        { label: 'Target ID', value: data.targetId },
+        { label: 'Reported User', value: data.targetAuthorHandle ? `@${data.targetAuthorHandle} (${data.targetOwnerUid})` : data.targetOwnerUid },
+        { label: 'Status / Action', value: `${finalStatus} (${actionTaken})` },
+        { label: 'AI Risk Score', value: `${aiEvaluation.confidenceScore}/100 (${aiEvaluation.recommendedAction})` },
+      ],
+      bodyText: [
+        data.reportDescription ? `Reporter Details:\n${data.reportDescription}` : '',
+        data.targetContentSnippet ? `Reported Content Snippet:\n"${data.targetContentSnippet}"` : '',
+      ].filter(Boolean).join('\n\n') || `Reported for: ${data.reportReason}`,
+      actionUrl: 'https://lonkind.com/?view=admin',
+      actionLabel: 'Review Report in Admin Dashboard',
     });
 
     return NextResponse.json({

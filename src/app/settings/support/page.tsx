@@ -128,44 +128,40 @@ export default function SettingsSupportPage() {
 
     setIsSubmitting(true);
     try {
-      // Attempt direct Firestore write when signed in; fall back cleanly to server API route for public visitors
+      // Always submit via server API so the ticket is saved to Firestore AND triggers instant admin email alert
       let ticketId: string | null = null;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (auth?.currentUser) {
-        try {
-          const docRef = await addDoc(collection(db, 'support_tickets'), {
-            userId: auth.currentUser.uid,
-            email: cleanEmail.toLowerCase(),
-            category,
-            subject: cleanSubject,
-            message: cleanMessage,
-            status: 'OPEN',
-            createdAt: serverTimestamp(),
-          });
-          ticketId = docRef.id;
-        } catch {
-          // Fall through to Admin SDK API endpoint
-        }
+        const token = await auth.currentUser.getIdToken().catch(() => '');
+        if (token) headers.Authorization = `Bearer ${token}`;
       }
-
-      if (!ticketId) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (auth?.currentUser) {
-          const token = await auth.currentUser.getIdToken().catch(() => '');
-          if (token) headers.Authorization = `Bearer ${token}`;
-        }
-        const res = await fetch('/api/support/ticket', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            email: cleanEmail,
-            category,
-            subject: cleanSubject,
-            message: cleanMessage,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Could not submit ticket.');
+      const res = await fetch('/api/support/ticket', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          email: cleanEmail,
+          category,
+          subject: cleanSubject,
+          message: cleanMessage,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ticketId) {
         ticketId = data.ticketId;
+      } else if (auth?.currentUser) {
+        // Offline/fallback direct Firestore write if API is unreachable
+        const docRef = await addDoc(collection(db, 'support_tickets'), {
+          userId: auth.currentUser.uid,
+          email: cleanEmail.toLowerCase(),
+          category,
+          subject: cleanSubject,
+          message: cleanMessage,
+          status: 'OPEN',
+          createdAt: serverTimestamp(),
+        });
+        ticketId = docRef.id;
+      } else {
+        throw new Error(data.error || 'Could not submit ticket.');
       }
 
       setSubmittedTicketId(ticketId);

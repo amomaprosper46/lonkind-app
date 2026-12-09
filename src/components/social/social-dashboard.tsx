@@ -1362,7 +1362,31 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         };
 
         try {
-            await addDoc(collection(db, 'reports'), report);
+            const token = await user?.getIdToken().catch(() => '');
+            if (token) {
+                const res = await fetch('/api/moderation/submit-report', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                        reporterName: currentUser.name || 'Community Member',
+                        reporterHandle: currentUser.handle || 'member',
+                        targetType: 'post',
+                        targetId: postToReport.id,
+                        targetOwnerUid: postToReport.author.uid,
+                        targetAuthorHandle: postToReport.author.handle || '',
+                        reportReason: 'Post Violation Report',
+                        targetContentSnippet: (postToReport.content || '').slice(0, 280),
+                    }),
+                });
+                if (!res.ok && res.status !== 409) {
+                    await addDoc(collection(db, 'reports'), report);
+                }
+            } else {
+                await addDoc(collection(db, 'reports'), report);
+            }
             toast({
                 title: 'Post Reported',
                 description: 'Thank you for your feedback. Our team will review this post.',
