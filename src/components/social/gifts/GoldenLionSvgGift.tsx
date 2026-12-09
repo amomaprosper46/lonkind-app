@@ -185,7 +185,7 @@ export default function GoldenLionSvgGift({
     };
   }, []);
 
-  // Acoustic + Web Audio synthesized roar sound effect
+  // Authentic Real-Life Wild Lion Growl & Roar Audio (Zero synthetic oscillators)
   useEffect(() => {
     if (typeof window === 'undefined' || !soundEnabled) return;
 
@@ -204,37 +204,8 @@ export default function GoldenLionSvgGift({
       timers.push(id);
     };
 
-    playClip('/gifts/audio/lion-growl.mp3', 100, 0.85);
-    playClip('/gifts/audio/lion-roar.mp3', 1150, 0.98);
-
-    let audioCtx: AudioContext | null = null;
-    try {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AC) {
-        audioCtx = new AC();
-        const master = audioCtx.createGain();
-        master.gain.value = 0.22;
-        master.connect(audioCtx.destination);
-
-        const now = audioCtx.currentTime;
-        const subOsc = audioCtx.createOscillator();
-        const subGain = audioCtx.createGain();
-        subOsc.type = 'sawtooth';
-        subOsc.frequency.setValueAtTime(110, now + 0.9);
-        subOsc.frequency.exponentialRampToValueAtTime(34, now + 3.7);
-
-        subGain.gain.setValueAtTime(0.001, now + 0.9);
-        subGain.gain.linearRampToValueAtTime(0.42, now + 1.35);
-        subGain.gain.exponentialRampToValueAtTime(0.001, now + 4.0);
-
-        subOsc.connect(subGain);
-        subGain.connect(master);
-        subOsc.start(now + 0.9);
-        subOsc.stop(now + 4.1);
-      }
-    } catch (_) {}
+    playClip('/gifts/audio/lion-growl.mp3', 80, 0.88);
+    playClip('/gifts/audio/lion-roar.mp3', 1050, 0.98);
 
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
@@ -242,9 +213,6 @@ export default function GoldenLionSvgGift({
         c.pause();
         c.src = '';
       });
-      if (audioCtx) {
-        audioCtx.close().catch(() => {});
-      }
     };
   }, [soundEnabled]);
 

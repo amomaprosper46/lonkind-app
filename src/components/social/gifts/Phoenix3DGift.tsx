@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { startGiftCinemaAudio } from '@/lib/gift-cinema-audio';
 
 export interface Phoenix3DGiftProps {
   senderName?: string;
@@ -158,139 +159,14 @@ function createRadialFireTexture(): THREE.CanvasTexture {
 }
 
 // ============================================================================
-// SYNCHRONIZED 4-SCENE HOLLYWOOD CINEMA SOUND ENGINE (WEB AUDIO API)
+// REAL-LIFE RECORDED FIRE & WILD EAGLE AUDIO ENGINE (ZERO OSCILLATORS)
 // ============================================================================
 function startPhoenixCinemaAudio(muted?: boolean): () => void {
-  if (muted || typeof window === 'undefined') return () => {};
-  const AudioCtx =
-    window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return () => {};
-
-  let ctx: AudioContext | null = null;
-  const timeouts: number[] = [];
-
-  try {
-    ctx = new AudioCtx();
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.82, ctx.currentTime);
-    master.connect(ctx.destination);
-
-    const playTone = (
-      freq: number,
-      endFreq: number,
-      startOffset: number,
-      dur: number,
-      type: OscillatorType,
-      vol: number
-    ) => {
-      if (!ctx) return;
-      const t0 = ctx.currentTime + startOffset;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(Math.max(20, freq), t0);
-      if (endFreq !== freq) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
-      }
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.06, dur * 0.25));
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.04);
-    };
-
-    const playNoise = (
-      startOffset: number,
-      dur: number,
-      filterFreq: number,
-      endFilterFreq: number,
-      q: number,
-      vol: number,
-      filterType: BiquadFilterType = 'bandpass'
-    ) => {
-      if (!ctx) return;
-      const t0 = ctx.currentTime + startOffset;
-      const len = Math.floor(ctx.sampleRate * dur);
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const filter = ctx.createBiquadFilter();
-      filter.type = filterType;
-      filter.frequency.setValueAtTime(filterFreq, t0);
-      if (endFilterFreq !== filterFreq) {
-        filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFilterFreq), t0 + dur);
-      }
-      filter.Q.value = q;
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.12, dur * 0.25));
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(master);
-      src.start(t0);
-      src.stop(t0 + dur + 0.04);
-    };
-
-    const playPhoenixCry = (startOffset: number, dur: number, peakFreq: number, vol: number) => {
-      playTone(peakFreq * 0.58, peakFreq, startOffset, dur * 0.45, 'sawtooth', vol);
-      playTone(peakFreq, peakFreq * 0.48, startOffset + dur * 0.4, dur * 0.6, 'sawtooth', vol * 0.9);
-      playTone(peakFreq * 1.16, peakFreq * 1.98, startOffset, dur * 0.45, 'triangle', vol * 0.7);
-      playTone(peakFreq * 1.98, peakFreq * 0.96, startOffset + dur * 0.4, dur * 0.6, 'sine', vol * 0.65);
-    };
-
-    // SCENE 1 (0.0s - 1.5s): Golden Flame Eruption & Rising Wing Launch
-    playNoise(0.02, 1.5, 180, 920, 1.2, 0.34, 'bandpass'); // Rising golden pyre ignition
-    playTone(55, 110, 0.02, 1.4, 'sawtooth', 0.26); // Deep sub-bass launch lift
-    playPhoenixCry(0.32, 1.15, 1480, 0.16); // Initial awakening Phoenix cry
-
-    // SCENE 2 (1.5s - 4.0s): Powerful Aerial Wing Beats & Soaring Fire Whooshes
-    const wingBeatTimes = [0.55, 1.05, 1.58, 2.12, 2.68, 3.25, 3.82];
-    wingBeatTimes.forEach((wt) => {
-      playNoise(wt, 0.36, 340, 140, 1.8, 0.22, 'lowpass');
-      playTone(82, 44, wt, 0.28, 'sine', 0.16);
-    });
-    // Aerial turn shimmer pad (1.8s - 3.9s)
-    [261.63, 329.63, 392.0, 523.25].forEach((f) => {
-      playTone(f, f * 1.02, 1.6, 2.3, 'triangle', 0.06);
-    });
-
-    // SCENE 3 (4.0s - 6.0s): Climax Close-Up, Circular Golden Flame Burst & Halo
-    playNoise(4.25, 1.65, 1100, 260, 0.9, 0.42, 'bandpass'); // Circular golden fire burst
-    playTone(135, 34, 4.28, 1.6, 'sine', 0.44); // Massive solar halo sub-bass drop
-    playPhoenixCry(4.32, 1.45, 1680, 0.22); // Legendary sovereign Phoenix cry
-    // Royal Golden Halo Brass/Choir Chord (C4 - E4 - G4 - B4 - D5 - G5)
-    [261.63, 329.63, 392.0, 493.88, 587.33, 783.99].forEach((f, idx) => {
-      playTone(f, f, 4.35 + idx * 0.04, 1.85, idx < 3 ? 'sawtooth' : 'triangle', 0.085);
-    });
-
-    // SCENE 4 (6.0s - 8.2s): Graceful Descent, Landing & Golden Ember Dissolution Chimes
-    playNoise(6.1, 1.1, 280, 110, 1.4, 0.16, 'lowpass'); // Gentle landing wing settle
-    const emberChimes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98, 2093.0];
-    emberChimes.forEach((f, i) => {
-      playTone(f, f * 1.004, 6.65 + i * 0.16, 0.95, 'sine', 0.09);
-    });
-  } catch {
-    // Ignore audio context autoplay restrictions
-  }
-
-  return () => {
-    timeouts.forEach((id) => window.clearTimeout(id));
-    if (ctx && ctx.state !== 'closed') {
-      ctx.close().catch(() => {});
-    }
-  };
+  return startGiftCinemaAudio({
+    archetype: 'solar_phoenix',
+    durationMs: TOTAL_DURATION * 1000,
+    enabled: !muted,
+  });
 }
 
 // Smooth cubic Hermite interpolation helper

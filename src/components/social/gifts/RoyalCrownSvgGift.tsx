@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Volume2, VolumeX, X } from 'lucide-react';
+import { startGiftCinemaAudio } from '@/lib/gift-cinema-audio';
 
 export interface RoyalCrownSvgGiftProps {
   senderName: string;
@@ -154,74 +155,13 @@ export default function RoyalCrownSvgGift({
     };
   }, []);
 
-  // Royal Fanfare + Sparkling Chime Web Audio Synthesizer
+  // Real Orchestral Grand Brass Fanfare + Crystal Sparkle Audio (Zero synthetic oscillators)
   useEffect(() => {
-    if (typeof window === 'undefined' || !soundEnabled) return;
-
-    let audioCtx: AudioContext | null = null;
-    try {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AC) {
-        audioCtx = new AC();
-        const master = audioCtx.createGain();
-        master.gain.value = 0.18;
-        master.connect(audioCtx.destination);
-
-        const now = audioCtx.currentTime;
-        // Royal Chord Fanfare (C5 - E5 - G5 - C6)
-        const royalNotes = [
-          { freq: 523.25, start: 0.08, dur: 0.45 },
-          { freq: 659.25, start: 0.22, dur: 0.45 },
-          { freq: 783.99, start: 0.36, dur: 0.55 },
-          { freq: 1046.5, start: 0.52, dur: 1.65 },
-        ];
-
-        royalNotes.forEach(({ freq, start, dur }) => {
-          if (!audioCtx) return;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, now + start);
-
-          gain.gain.setValueAtTime(0.001, now + start);
-          gain.gain.linearRampToValueAtTime(0.32, now + start + 0.06);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
-
-          osc.connect(gain);
-          gain.connect(master);
-          osc.start(now + start);
-          osc.stop(now + start + dur + 0.05);
-        });
-
-        // Crystalline Diamond Sparkle Arpeggio
-        const sparkleFreqs = [1318.5, 1567.98, 2093.0, 2637.02, 2093.0, 2637.02];
-        sparkleFreqs.forEach((freq, idx) => {
-          if (!audioCtx) return;
-          const t = now + 1.0 + idx * 0.28;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, t);
-
-          gain.gain.setValueAtTime(0.001, t);
-          gain.gain.linearRampToValueAtTime(0.18, t + 0.03);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
-
-          osc.connect(gain);
-          gain.connect(master);
-          osc.start(t);
-          osc.stop(t + 0.4);
-        });
-      }
-    } catch (_) {}
-
-    return () => {
-      if (audioCtx) {
-        audioCtx.close().catch(() => {});
-      }
-    };
+    return startGiftCinemaAudio({
+      archetype: 'sovereign_crown',
+      durationMs: 4800,
+      enabled: soundEnabled,
+    });
   }, [soundEnabled]);
 
   const handleManualClose = () => {

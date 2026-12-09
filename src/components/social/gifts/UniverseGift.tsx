@@ -180,109 +180,37 @@ export default function UniverseGift({
   // Mutable engine refs for 60fps lock-free loop
   const soundEnabledRef = useRef<boolean>(true);
   const qualityRef = useRef<QualityTier>(quality);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const masterGainRef = useRef<GainNode | null>(null);
-  const voicesRef = useRef<(OscillatorNode | AudioBufferSourceNode)[]>([]);
+  const activeAudioClipsRef = useRef<HTMLAudioElement[]>([]);
   const eventRef = useRef<UniverseGiftPayload | null>(null);
   const clockOffsetRef = useRef<number>(38);
   const phaseRef = useRef<string>('');
   const rafRef = useRef<number>(0);
 
   const stopVoices = useCallback(() => {
-    for (const v of voicesRef.current) {
+    for (const clip of activeAudioClipsRef.current) {
       try {
-        v.stop();
+        clip.pause();
+        clip.src = '';
       } catch (_) {}
     }
-    voicesRef.current = [];
+    activeAudioClipsRef.current = [];
   }, []);
 
   const ensureAudio = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    if (!audioCtxRef.current) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      const audio = new AC();
-      const master = audio.createGain();
-      master.gain.value = soundEnabledRef.current ? 0.82 : 0;
-      master.connect(audio.destination);
-      audioCtxRef.current = audio;
-      masterGainRef.current = master;
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      audioCtxRef.current.resume().catch(() => {});
-    }
+    // HTMLAudioElement playback requires no persistent AudioContext
   }, []);
 
-  const tone = useCallback(
-    (freq: number, length: number, type: OscillatorType = 'sine', gain = 0.12, slide = 1, delay = 0) => {
-      const audio = audioCtxRef.current;
-      const master = masterGainRef.current;
-      if (!audio || !master || !soundEnabledRef.current) return;
-      try {
-        const at = audio.currentTime + delay;
-        const o = audio.createOscillator();
-        const g = audio.createGain();
-        o.type = type;
-        o.frequency.setValueAtTime(freq, at);
-        o.frequency.exponentialRampToValueAtTime(Math.max(20, freq * slide), at + length);
-        g.gain.setValueAtTime(0.0001, at);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + 0.025);
-        g.gain.exponentialRampToValueAtTime(0.0001, at + length);
-        o.connect(g);
-        g.connect(master);
-        o.start(at);
-        o.stop(at + length + 0.04);
-        voicesRef.current.push(o);
-        o.onended = () => {
-          voicesRef.current = voicesRef.current.filter((x) => x !== o);
-          try {
-            o.disconnect();
-            g.disconnect();
-          } catch (_) {}
-        };
-      } catch (_) {}
-    },
-    []
-  );
-
-  const noise = useCallback((length: number, gain = 0.1, filterFreq = 700, delay = 0) => {
-    const audio = audioCtxRef.current;
-    const master = masterGainRef.current;
-    if (!audio || !master || !soundEnabledRef.current) return;
+  const playRealClip = useCallback((src: string, volume = 0.85) => {
+    if (typeof window === 'undefined' || !soundEnabledRef.current) return;
     try {
-      const sr = audio.sampleRate;
-      const buffer = audio.createBuffer(1, Math.floor(sr * length), sr);
-      const data = buffer.getChannelData(0);
-      let x = eventRef.current ? eventRef.current.seed : 91;
-      for (let i = 0; i < data.length; i++) {
-        x = (Math.imul(x, 1664525) + 1013904223) | 0;
-        data[i] = ((x >>> 0) / 2147483648 - 1) * (0.5 + 0.5 * (1 - i / data.length));
-      }
-      const src = audio.createBufferSource();
-      const filter = audio.createBiquadFilter();
-      const g = audio.createGain();
-      const at = audio.currentTime + delay;
-      src.buffer = buffer;
-      filter.type = 'lowpass';
-      filter.frequency.value = filterFreq;
-      g.gain.setValueAtTime(0.0001, at);
-      g.gain.linearRampToValueAtTime(gain, at + Math.min(0.35, length * 0.25));
-      g.gain.exponentialRampToValueAtTime(0.0001, at + length);
-      src.connect(filter);
-      filter.connect(g);
-      g.connect(master);
-      src.start(at);
-      src.stop(at + length + 0.01);
-      voicesRef.current.push(src);
-      src.onended = () => {
-        voicesRef.current = voicesRef.current.filter((v) => v !== src);
-        try {
-          src.disconnect();
-          filter.disconnect();
-          g.disconnect();
-        } catch (_) {}
+      const audio = new Audio(src);
+      audio.preload = 'auto';
+      audio.volume = Math.max(0, Math.min(1, volume));
+      activeAudioClipsRef.current.push(audio);
+      audio.onended = () => {
+        activeAudioClipsRef.current = activeAudioClipsRef.current.filter((c) => c !== audio);
       };
+      audio.play().catch(() => {});
     } catch (_) {}
   }, []);
 
@@ -293,85 +221,28 @@ export default function UniverseGift({
         return;
       }
       if (!soundEnabledRef.current) return;
-      ensureAudio();
       switch (name) {
         case 'DARKNESS':
-          // Deep Hans-Zimmer cosmic sub-bass awaken
-          tone(48, 0.8, 'sawtooth', 0.28, 0.65);
-          tone(96, 0.7, 'sine', 0.18, 0.8);
-          noise(0.6, 0.12, 220);
-          break;
-        case 'SINGULARITY':
-          // Rising gravitational frequency sweep + harmonic tension
-          tone(55, 0.9, 'sawtooth', 0.32, 2.2);
-          tone(110, 0.85, 'triangle', 0.24, 2.6);
-          tone(220, 0.8, 'sine', 0.15, 3.0);
+          playRealClip('/gifts/audio/universe-impact.mp3', 0.72);
           break;
         case 'BIRTH':
-          // Big Bang initial brass-chord impact + shockwave roar
-          noise(1.1, 0.42, 2400);
-          tone(65.41, 1.1, 'sawtooth', 0.36, 0.5);
-          tone(130.81, 1.0, 'sawtooth', 0.24, 1.0);
-          tone(196.0, 1.0, 'triangle', 0.2, 1.02);
-          tone(523.25, 0.9, 'sine', 0.16, 1.5);
-          break;
-        case 'GALAXIES':
-          // Celestial choir shimmer chord (C Major 9th)
-          tone(261.63, 1.1, 'sine', 0.16, 1.02);
-          tone(329.63, 1.1, 'sine', 0.14, 1.01);
-          tone(392.0, 1.1, 'triangle', 0.14, 1.0);
-          tone(587.33, 1.0, 'sine', 0.12, 1.2);
-          break;
-        case 'VOYAGE':
-          // Hyper-warp Doppler engine pass-by
-          noise(1.3, 0.28, 1200);
-          tone(73.42, 1.3, 'sawtooth', 0.28, 1.6);
-          tone(146.83, 1.2, 'triangle', 0.18, 1.8);
-          break;
-        case 'BLACK HOLE':
-          // Supermassive event horizon brazen horn + sub-bass groan
-          tone(55.0, 1.2, 'sawtooth', 0.38, 0.55);
-          tone(82.41, 1.1, 'sawtooth', 0.26, 0.6);
-          noise(1.1, 0.22, 420);
-          break;
-        case 'GRAVITY':
-          // Intense inward relativistic riser before the 0.15s absolute silence
-          tone(60, 0.75, 'sawtooth', 0.42, 3.2);
-          tone(120, 0.72, 'sawtooth', 0.28, 3.8);
-          tone(240, 0.7, 'sine', 0.22, 4.2);
+          playRealClip('/gifts/audio/universe-orchestra.mp3', 0.88);
           break;
         case 'EXPLOSION':
-          // MASSIVE IMAX SUPERNOVA BASS DROP + ROYAL FANFARE CHORD
-          tone(98.0, 1.4, 'sawtooth', 0.55, 0.28);
-          tone(49.0, 1.5, 'sine', 0.55, 0.45);
-          noise(1.3, 0.52, 3200);
-          // Triumphal Royal Brass Fanfare (C4 - G4 - C5 - E5)
-          tone(261.63, 1.2, 'sawtooth', 0.22, 1.0, 0.08);
-          tone(392.0, 1.2, 'sawtooth', 0.22, 1.0, 0.14);
-          tone(523.25, 1.2, 'triangle', 0.25, 1.0, 0.2);
-          tone(659.25, 1.2, 'sine', 0.22, 1.02, 0.26);
+          playRealClip('/gifts/audio/universe-impact.mp3', 0.96);
+          playRealClip('/gifts/audio/crown-fanfare.mp3', 0.75);
           break;
         case 'INFINITY':
-          // Sparkling diamond starlight arpeggio
-          noise(1.1, 0.12, 2200);
-          tone(523.25, 1.0, 'sine', 0.16, 1.0);
-          tone(659.25, 1.0, 'sine', 0.14, 1.0, 0.12);
-          tone(783.99, 1.0, 'sine', 0.14, 1.0, 0.24);
-          tone(1046.5, 1.0, 'sine', 0.16, 1.02, 0.36);
-          break;
-        case 'SIGNATURE':
-          // Lonkind Royal Signature Chime
-          tone(587.33, 0.9, 'triangle', 0.18, 1.0);
-          tone(880.0, 0.9, 'sine', 0.2, 1.0, 0.1);
+          playRealClip('/gifts/audio/diamond-crystal.mp3', 0.72);
           break;
         case 'COLLAPSE':
-          // Final deep cinema outro boom
-          tone(82.41, 1.0, 'sine', 0.36, 0.32);
-          tone(41.2, 1.0, 'sawtooth', 0.28, 0.5);
+          playRealClip('/gifts/audio/universe-impact.mp3', 0.65);
+          break;
+        default:
           break;
       }
     },
-    [ensureAudio, noise, stopVoices, tone]
+    [playRealClip, stopVoices]
   );
 
   // Main 12-Phase UNIVERSE Procedural Canvas + Synchronized Stream Engine
@@ -940,13 +811,17 @@ export default function UniverseGift({
     const handleVisibilityChange = () => {
       if (document.hidden) {
         cancelAnimationFrame(rafRef.current);
-        if (audioCtxRef.current && audioCtxRef.current.state === 'running') {
-          audioCtxRef.current.suspend().catch(() => {});
-        }
+        activeAudioClipsRef.current.forEach((c) => {
+          try {
+            c.pause();
+          } catch (_) {}
+        });
       } else {
         if (eventRef.current) {
-          if (soundEnabledRef.current && audioCtxRef.current) {
-            audioCtxRef.current.resume().catch(() => {});
+          if (soundEnabledRef.current) {
+            activeAudioClipsRef.current.forEach((c) => {
+              c.play().catch(() => {});
+            });
           }
           rafRef.current = requestAnimationFrame(frame);
         } else {
@@ -971,10 +846,6 @@ export default function UniverseGift({
     const next = !soundEnabled;
     setSoundEnabled(next);
     soundEnabledRef.current = next;
-    ensureAudio();
-    if (masterGainRef.current && audioCtxRef.current) {
-      masterGainRef.current.gain.setTargetAtTime(next ? 0.42 : 0, audioCtxRef.current.currentTime, 0.03);
-    }
     if (!next) {
       stopVoices();
     } else if (eventRef.current) {

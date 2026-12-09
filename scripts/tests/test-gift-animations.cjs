@@ -200,8 +200,18 @@ async function main() {
     assert.ok(threeStage.includes('build3DLuxuryYacht') && threeStage.includes('LONKIND') && threeStage.includes('YACHT_SHOUTS'), 'ThreeGiftCinemaStage must build 3D Luxury Yacht with signature nameplate & dancing crowd');
     assert.ok(threeStage.includes('build3DNeonSupercar') && threeStage.includes('build3DSpaceRocket') && threeStage.includes('/gifts/golden_crown.glb'), 'ThreeGiftCinemaStage must render 3D Supercar, 3D Rocket, and load golden_crown.glb');
     assert.ok(cinemaStage.includes('ThreeGiftCinemaStage') && !cinemaStage.includes('RealisticCgiGiftStage') && !cinemaStage.includes('LuxuryYachtCinemaStage'), 'CinematicGiftStage must use true 3D WebGL stage instead of flat 2D JPEG slides');
-    assert.ok(cinemaAudio.includes('Crowd shouting & cheering') && cinemaAudio.includes('export function playMicroGiftChime'), 'gift-cinema-audio must synthesize crowd cheering and micro-gift chimes');
+    assert.ok(cinemaAudio.includes('REAL_GIFT_AUDIO_SOUNDBANK') && cinemaAudio.includes('export function playMicroGiftChime') && !cinemaAudio.includes('createOscillator'), 'gift-cinema-audio must play real recorded MP3 soundbank with zero synthetic oscillator tones');
     assert.ok(microOverlay.includes('MicroGiftBurstOverlay') && liveView.includes('<MicroGiftBurstOverlay'), 'LiveStreamView must wire MicroGiftBurstOverlay');
+
+    // Verify every single /gifts/audio/*.mp3 file referenced in gift-cinema-audio.ts exists on disk (>2KB)
+    const audioMatches = Array.from(cinemaAudio.matchAll(/\/gifts\/audio\/([a-z0-9\-]+\.mp3)/gi)).map((m) => m[1]);
+    const uniqueFiles = Array.from(new Set(audioMatches));
+    assert.ok(uniqueFiles.length >= 18, `Expected >= 18 real gift MP3 tracks, found ${uniqueFiles.length}`);
+    for (const fileName of uniqueFiles) {
+      const fullPath = path.join(process.cwd(), 'public', 'gifts', 'audio', fileName);
+      assert.ok(fs.existsSync(fullPath), `Missing real gift audio file: ${fullPath}`);
+      assert.ok(fs.statSync(fullPath).size > 2000, `Real gift audio file too small/corrupt: ${fileName}`);
+    }
   });
 
   const passed = results.filter((r) => r.passed).length;
