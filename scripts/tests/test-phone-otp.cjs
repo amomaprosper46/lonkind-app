@@ -8,22 +8,32 @@ process.env.SENDCHAMP_API_KEY = 'ci-sendchamp-fixture';
 process.env.TERMII_API_KEY = 'ci-termii-fixture';
 
 const mockDb = new InMemoryFirestore();
+const waGateway = loadTsModule('src/lib/whatsapp-otp-gateway.ts');
 const router = loadTsModule('src/services/otpFailoverRouter.ts', {
   '@/lib/firebase-admin': { adminDb: mockDb },
   '@/lib/security-shield': { writeSecurityAuditLog: async () => {} },
+  '@/lib/whatsapp-otp-gateway': waGateway,
   'firebase-admin/firestore': {
     FieldValue: { serverTimestamp: () => '__SERVER_TIMESTAMP__', increment: (n) => n },
     Timestamp: { fromDate: (d) => ({ toMillis: () => d.getTime() }) },
   },
 });
 
-let gatewayBehavior = { whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
+let gatewayBehavior = { directWa: 'ok', whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
 const dispatched = [];
 
 globalThis.fetch = async (url, init) => {
   const u = String(url);
   const body = JSON.parse(init.body || '{}');
 
+  if (u.includes('graph.facebook.com')) {
+    if (gatewayBehavior.directWa === 'fail') {
+      return { ok: false, status: 503, json: async () => ({ error: { message: 'Meta WhatsApp rate limit' } }) };
+    }
+    const text = body?.text?.body || body?.template?.components?.[0]?.parameters?.[0]?.text || '';
+    dispatched.push({ provider: 'direct_whatsapp_meta', text, payload: body });
+    return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid.test_1' }] }) };
+  }
   if (u.includes('sendchamp.com/api/v1/whatsapp')) {
     if (gatewayBehavior.whatsapp === 'fail') {
       return { ok: false, status: 503, json: async () => ({ message: 'WhatsApp unavailable' }) };
@@ -209,6 +219,44 @@ async function main() {
 
     assert.strictEqual((await router.verifyPhoneAuthOtp({ rawPhone: '+2348011117777', code: code1 })).ok, false);
     assert.strictEqual((await router.verifyPhoneAuthOtp({ rawPhone: '+2348011117777', code: code2 })).ok, true);
+  });
+
+  await runTest('7. Direct WhatsApp Business API primary dispatch & silent SMS failover', async () => {
+    dispatched.length = 0;
+    process.env.WHATSAPP_API_URL = 'https://graph.facebook.com/v22.0/1234567890/messages';
+    process.env.WHATSAPP_API_KEY = 'ci-meta-whatsapp-token';
+    try {
+      gatewayBehavior = { directWa: 'ok', whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
+      const sent = await router.sendPhoneAuthOtp({
+        rawPhone: '+2348011118888',
+        channel: 'sms',
+        ipAddress: '127.0.0.1',
+        userAgent: 'ci',
+      });
+      assert.strictEqual(sent.ok, true);
+      assert.strictEqual(sent.providerUsed, 'whatsapp');
+      assert.strictEqual(sent.channelUsed, 'whatsapp');
+      assert.strictEqual(dispatched[0].provider, 'direct_whatsapp_meta');
+      assert.strictEqual(dispatched[0].payload.messaging_product, 'whatsapp');
+      const code = extractCode(dispatched[0]);
+      assert.strictEqual((await router.verifyPhoneAuthOtp({ rawPhone: '+2348011118888', code })).ok, true);
+
+      // Now simulate Direct WhatsApp outage -> must silently fail over to SendChamp SMS
+      dispatched.length = 0;
+      gatewayBehavior = { directWa: 'fail', whatsapp: 'fail', sendchamp: 'ok', termii: 'ok' };
+      const failover = await router.sendPhoneAuthOtp({
+        rawPhone: '+2348011119999',
+        channel: 'sms',
+        ipAddress: '127.0.0.1',
+        userAgent: 'ci',
+      });
+      assert.strictEqual(failover.ok, true);
+      assert.strictEqual(failover.providerUsed, 'sendchamp');
+      assert.strictEqual(dispatched[0].provider, 'sendchamp_sms');
+    } finally {
+      delete process.env.WHATSAPP_API_URL;
+      delete process.env.WHATSAPP_API_KEY;
+    }
   });
 
   const failed = results.filter((r) => !r.passed).length;

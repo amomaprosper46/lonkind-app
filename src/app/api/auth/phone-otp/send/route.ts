@@ -16,7 +16,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-const VALID_PROVIDERS = new Set<OtpProviderId>(['firebase', 'sendchamp', 'backup_sms']);
+const VALID_PROVIDERS = new Set<OtpProviderId>(['whatsapp', 'firebase', 'sendchamp', 'backup_sms']);
 
 /**
  * POST /api/auth/phone-otp/send

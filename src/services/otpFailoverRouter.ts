@@ -2,8 +2,12 @@ import crypto from 'crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase-admin';
 import { writeSecurityAuditLog } from '@/lib/security-shield';
+import {
+  dispatchDirectWhatsAppOtp,
+  isDirectWhatsAppConfigured,
+} from '@/lib/whatsapp-otp-gateway';
 
-export type OtpProviderId = 'firebase' | 'sendchamp' | 'backup_sms';
+export type OtpProviderId = 'whatsapp' | 'firebase' | 'sendchamp' | 'backup_sms';
 export type OtpProviderHealth = 'active' | 'low_credit_or_failed' | 'disabled';
 
 export interface OtpProviderConfig {
@@ -19,9 +23,9 @@ export interface OtpProviderConfig {
 
 export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
   {
-    id: 'firebase',
-    label: 'Firebase Phone Auth',
-    description: 'Primary — Active immediately out of the box via Firebase Phone Auth',
+    id: 'whatsapp',
+    label: 'WhatsApp Business API (Primary OTP)',
+    description: 'Primary — WHATSAPP_API_URL / WHATSAPP_API_KEY (Meta Cloud API or custom WhatsApp gateway)',
     enabled: true,
     priority: 1,
     health: 'active',
@@ -29,9 +33,9 @@ export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
     lastFailedAt: null,
   },
   {
-    id: 'sendchamp',
-    label: 'SendChamp SMS API',
-    description: 'Secondary — SENDCHAMP_API_KEY / SENDCHAMP_SENDER_ID',
+    id: 'firebase',
+    label: 'Firebase Phone Auth',
+    description: 'Secondary — Active immediately out of the box via Firebase Phone Auth',
     enabled: true,
     priority: 2,
     health: 'active',
@@ -39,11 +43,21 @@ export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
     lastFailedAt: null,
   },
   {
-    id: 'backup_sms',
-    label: 'Backup SMS Gateway (Termii / Twilio)',
-    description: 'Tertiary Failover — BACKUP_SMS_API_KEY / TERMII_API_KEY / TWILIO',
+    id: 'sendchamp',
+    label: 'SendChamp SMS API',
+    description: 'Tertiary — SENDCHAMP_API_KEY / SENDCHAMP_SENDER_ID',
     enabled: true,
     priority: 3,
+    health: 'active',
+    lastError: null,
+    lastFailedAt: null,
+  },
+  {
+    id: 'backup_sms',
+    label: 'Backup SMS Gateway (Termii / Twilio)',
+    description: 'Quaternary Failover — BACKUP_SMS_API_KEY / TERMII_API_KEY / TWILIO',
+    enabled: true,
+    priority: 4,
     health: 'active',
     lastError: null,
     lastFailedAt: null,
@@ -500,6 +514,11 @@ export async function sendMandatoryOtp(params: {
     const provider = eligible[i];
     const nextProvider = eligible[i + 1] || null;
 
+    if (provider.id === 'whatsapp' && !isDirectWhatsAppConfigured()) {
+      // Skip cleanly until WHATSAPP_API_URL & WHATSAPP_API_KEY are configured
+      continue;
+    }
+
     if (provider.id === 'firebase') {
       // Hand off to client Firebase Phone Auth (client automatically retries with skipProviders=['firebase'] if Firebase fails)
       await adminDb.collection('otp_verifications').doc(params.uid).set({
@@ -525,7 +544,9 @@ export async function sendMandatoryOtp(params: {
     }
 
     const dispatchRes =
-      provider.id === 'sendchamp'
+      provider.id === 'whatsapp'
+        ? await dispatchDirectWhatsAppOtp({ phoneE164, otpCode, ttlMinutes: 10 })
+        : provider.id === 'sendchamp'
         ? await dispatchViaSendChamp(phoneE164, otpCode)
         : await dispatchViaBackupSms(phoneE164, otpCode);
 
@@ -697,7 +718,7 @@ export type SendPhoneAuthOtpResult =
       ok: true;
       phoneE164: string;
       channelUsed: 'sms' | 'whatsapp';
-      providerUsed: 'sendchamp' | 'backup_sms';
+      providerUsed: 'whatsapp' | 'sendchamp' | 'backup_sms';
       expiresInSeconds: number;
       cooldownSeconds: number;
     }
@@ -801,6 +822,7 @@ export async function sendPhoneAuthOtp(params: {
 
   // 2. Dispatch with automatic multi-provider failover
   const providers = await getOtpFailoverConfig();
+  const whatsappProvider = providers.find((p) => p.id === 'whatsapp');
   const serverProviders = providers.filter(
     (p) => p.enabled && (p.id === 'sendchamp' || p.id === 'backup_sms')
   );
@@ -809,7 +831,38 @@ export async function sendPhoneAuthOtp(params: {
       ? (serverProviders.map((p) => p.id) as Array<'sendchamp' | 'backup_sms'>)
       : ['sendchamp', 'backup_sms'];
 
-  // If WhatsApp was explicitly requested and SendChamp is enabled, try WhatsApp first then SMS failover
+  // Primary Direct WhatsApp Gateway (used as primary SMS/OTP delivery whenever configured & enabled)
+  if ((whatsappProvider ? whatsappProvider.enabled : true) && isDirectWhatsAppConfigured()) {
+    const directWaRes = await dispatchDirectWhatsAppOtp({
+      phoneE164,
+      otpCode,
+      ttlMinutes: 5,
+    });
+    if (directWaRes.ok) {
+      await docRef
+        .set({ providerUsed: 'whatsapp', channelUsed: 'whatsapp' }, { merge: true })
+        .catch(() => {});
+      return {
+        ok: true,
+        phoneE164,
+        channelUsed: 'whatsapp',
+        providerUsed: 'whatsapp',
+        expiresInSeconds: Math.floor(AUTH_OTP_TTL_MS / 1000),
+        cooldownSeconds: 60,
+      };
+    }
+
+    await markProviderFailedAndAlert({
+      providerId: 'whatsapp',
+      errorMessage: directWaRes.error,
+      uid: 'phone_auth_anonymous',
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+      nextProviderId: orderedIds[0] || null,
+    });
+  }
+
+  // If WhatsApp was explicitly requested and SendChamp is enabled, try SendChamp WhatsApp then SMS failover
   if (params.channel === 'whatsapp' && orderedIds.includes('sendchamp')) {
     const waRes = await dispatchViaSendChampWhatsApp(phoneE164, otpCode);
     if (waRes.ok) {

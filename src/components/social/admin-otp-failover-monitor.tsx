@@ -11,16 +11,19 @@ import {
   AlertTriangle,
   PowerOff,
   Save,
+  Send,
+  MessageCircle,
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
+import { Input } from '@/components/ui/input';
 import { auth } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 
 interface ProviderRow {
-  id: 'firebase' | 'sendchamp' | 'backup_sms';
+  id: 'whatsapp' | 'firebase' | 'sendchamp' | 'backup_sms';
   label: string;
   description: string;
   enabled: boolean;
@@ -30,8 +33,20 @@ interface ProviderRow {
   lastFailedAt?: string | null;
 }
 
+interface WhatsAppGatewayInfo {
+  configured: boolean;
+  mode: 'meta_cloud' | 'generic';
+  endpointHost: string | null;
+  templateConfigured: boolean;
+  webhookVerifyTokenConfigured: boolean;
+  webhookCallbackUrl: string;
+}
+
 export function AdminOtpFailoverMonitor() {
   const [providers, setProviders] = useState<ProviderRow[]>([]);
+  const [whatsappInfo, setWhatsappInfo] = useState<WhatsAppGatewayInfo | null>(null);
+  const [testPhone, setTestPhone] = useState('');
+  const [isTestingWa, setIsTestingWa] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -40,17 +55,60 @@ export function AdminOtpFailoverMonitor() {
     try {
       const token = await auth.currentUser?.getIdToken();
       if (!token) return;
-      const res = await fetch('/api/admin/otp-providers', {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      setProviders(data.providers || []);
+      const [provRes, waRes] = await Promise.all([
+        fetch('/api/admin/otp-providers', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }),
+        fetch('/api/admin/whatsapp-test', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }),
+      ]);
+      if (provRes.ok) {
+        const data = await provRes.json();
+        setProviders(data.providers || []);
+      }
+      if (waRes.ok) {
+        const waData = await waRes.json();
+        setWhatsappInfo(waData.whatsapp || null);
+      }
     } finally {
       setIsLoading(false);
     }
   }, []);
+
+  const handleTestWhatsApp = async () => {
+    if (!testPhone.trim()) return;
+    setIsTestingWa(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/whatsapp-test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ phone: testPhone.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'WhatsApp test send failed.');
+      }
+      toast({
+        title: '✅ WhatsApp Test Sent',
+        description: data.message || `Test OTP dispatched to ${testPhone.trim()}.`,
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'WhatsApp Test Failed',
+        description: err.message,
+      });
+    } finally {
+      setIsTestingWa(false);
+    }
+  };
 
   useEffect(() => {
     fetchProviders();
@@ -122,12 +180,12 @@ export function AdminOtpFailoverMonitor() {
         <div>
           <CardTitle className="text-base font-extrabold flex items-center gap-2">
             <Smartphone className="h-4 w-4 text-indigo-500" />
-            SMS &amp; OTP Failover Monitor (3-Provider Auto-Router)
+            WhatsApp &amp; SMS OTP Failover Monitor (4-Provider Auto-Router)
           </CardTitle>
           <CardDescription className="text-xs">
-            Reorder or toggle Firebase Phone Auth, SendChamp, and Backup SMS live without
-            redeploying. Out-of-credit or API errors fail over silently and log alerts in Security
-            Audit.
+            Reorder or toggle Direct WhatsApp API, Firebase Phone Auth, SendChamp, and Backup SMS
+            live without redeploying. Out-of-credit or API errors fail over silently and log alerts
+            in Security Audit.
           </CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={fetchProviders} disabled={isLoading}>
@@ -232,6 +290,57 @@ export function AdminOtpFailoverMonitor() {
                 Save Provider Order &amp; Toggles
               </Button>
             </div>
+
+            {whatsappInfo && (
+              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageCircle className="h-4 w-4 text-emerald-500" />
+                    <span className="text-xs font-bold text-foreground">
+                      Direct WhatsApp Gateway Status
+                    </span>
+                    <Badge
+                      className={
+                        whatsappInfo.configured
+                          ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/35 text-[10px]'
+                          : 'bg-amber-500/15 text-amber-500 border border-amber-500/35 text-[10px]'
+                      }
+                    >
+                      {whatsappInfo.configured
+                        ? `Connected (${whatsappInfo.mode === 'meta_cloud' ? 'Meta Cloud API' : 'Custom REST'})`
+                        : 'Awaiting WHATSAPP_API_URL & WHATSAPP_API_KEY'}
+                    </Badge>
+                  </div>
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    Webhook: {whatsappInfo.webhookCallbackUrl}
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    value={testPhone}
+                    onChange={(e) => setTestPhone(e.target.value)}
+                    placeholder="Test phone in E.164 (e.g. +2348012345678)"
+                    className="h-9 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isTestingWa || !whatsappInfo.configured || !testPhone.trim()}
+                    onClick={handleTestWhatsApp}
+                    className="h-9 rounded-lg font-semibold gap-1.5 shrink-0 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10"
+                  >
+                    {isTestingWa ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Send Test WhatsApp OTP
+                  </Button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </CardContent>
