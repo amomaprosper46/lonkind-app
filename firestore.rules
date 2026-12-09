@@ -801,6 +801,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Creator & Live Co-Host Matching swipes & mutual matches (Server Admin SDK writes only)
+    match /creator_match_swipes/{swipeId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && (
+        resource.data.actorUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid
+      ));
+      allow write: if false;
+    }
+
+    match /creator_matches/{matchId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && request.auth.uid in resource.data.participantUids);
+      allow write: if false;
+    }
+
     // Ads Credit Wallet Top-Ups & Ledger (Server API writes only — isolated from Coins/Diamonds)
     match /ad_credit_topups/{topupId} {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);

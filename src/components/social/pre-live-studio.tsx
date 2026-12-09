@@ -47,7 +47,9 @@ import {
   BellRing,
   Mail,
   CheckCircle2,
+  Swords,
 } from 'lucide-react';
+import Link from 'next/link';
 import { getDoc } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 import { compressImage } from '@/lib/image-compression';
@@ -1592,6 +1594,26 @@ export default function PreLiveStudio({
                   : 'Your community on Lonkind is ready — 3-2-1 countdown starts on tap'}
               </span>
             </p>
+
+            <Link
+              href="/matching"
+              className="flex items-center justify-between gap-3 rounded-xl border border-fuchsia-500/25 bg-fuchsia-500/10 hover:bg-fuchsia-500/15 px-3.5 py-2.5 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-8 w-8 rounded-lg bg-gradient-to-br from-fuchsia-500 to-indigo-600 flex items-center justify-center shrink-0">
+                  <Swords className="h-4 w-4 text-white" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-zinc-100 truncate">
+                    Need a Co-Host or PK Battle Partner?
+                  </p>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    Open Creator Matching to pair by niche &amp; audience size
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-fuchsia-300 shrink-0">Match →</span>
+            </Link>
           </div>
         </section>
       </main>

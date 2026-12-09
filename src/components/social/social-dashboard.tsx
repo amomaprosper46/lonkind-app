@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store } from 'lucide-react';
+import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords } from 'lucide-react';
 import type { Post, ReactionType } from './post-card';
 import { Input } from '@/components/ui/input';
 import { db, storage, auth } from '@/lib/firebase';
@@ -150,6 +150,7 @@ const ProfileView = dynamic(() => import('./profile-view').then(mod => mod.defau
 const SuggestionsPage = dynamic(() => import('@/app/suggestions/page').then(m => m.default), { loading: () => <SettingsRowSkeleton count={5} />, ssr: false });
 const FriendRequestsPage = dynamic(() => import('@/app/friend-requests/page').then(m => m.default), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
+const CreatorMatchingView = dynamic(() => import('./creator-matching-view'), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
 
 // Background & Hover/Touch Chunk Preloader Registry for Native-Speed Tab Switching
 const VIEW_CHUNK_LOADERS: Partial<Record<View, () => Promise<unknown>>> = {
@@ -164,6 +165,7 @@ const VIEW_CHUNK_LOADERS: Partial<Record<View, () => Promise<unknown>>> = {
   groups: () => import('./groups-view'),
   saved: () => import('./saved-view'),
   live: () => import('./live-stream-view'),
+  matching: () => import('./creator-matching-view'),
   leaderboard: () => import('./leaderboard-view'),
   admin: () => import('./admin-dashboard-view'),
 };
@@ -184,7 +186,7 @@ type SocialDashboardProps = {
   onSignOut: () => void;
 };
 
-type View = 'home' | 'explore' | 'groups' | 'friends' | 'suggestions' | 'friend-requests' | 'messages' | 'videos' | 'saved' | 'settings' | 'ai-command-center' | 'personal-ai' | 'story-writer' | 'spaces' | 'nearby' | 'group-details' | 'wallet' | 'profile' | 'leaderboard' | 'admin' | 'live';
+type View = 'home' | 'explore' | 'groups' | 'friends' | 'suggestions' | 'friend-requests' | 'messages' | 'videos' | 'saved' | 'settings' | 'ai-command-center' | 'personal-ai' | 'story-writer' | 'spaces' | 'nearby' | 'group-details' | 'wallet' | 'profile' | 'leaderboard' | 'admin' | 'live' | 'matching';
 
 export interface SuggestedUser {
     id: string;
@@ -221,7 +223,7 @@ export interface NotificationFromUser {
 
 export interface Notification {
     id: string;
-    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started';
+    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started' | 'creator_match' | 'creator_match_interest';
     fromUser?: NotificationFromUser;
     postId?: string;
     reactionType?: ReactionType;
@@ -334,6 +336,13 @@ function DropdownMenuWrapper({ currentUser, onSignOut, changeView }: { currentUs
                     <div className="flex flex-col min-w-0">
                         <span className="font-medium">View My Profile</span>
                         <span className="text-[10px] text-slate-400 truncate">Posts, photo, cover &amp; bio</span>
+                    </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => changeView('matching')} className="gap-2 px-2.5 py-2 text-xs rounded-lg cursor-pointer text-slate-300 focus:bg-slate-800 focus:text-white transition-colors">
+                    <Swords className="h-3.5 w-3.5 text-fuchsia-400 shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                        <span className="font-medium">Creator Matching</span>
+                        <span className="text-[10px] text-slate-400 truncate">Find Live Co-Hosts &amp; PK partners</span>
                     </div>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild className="gap-2 px-2.5 py-2 text-xs rounded-lg cursor-pointer text-slate-300 focus:bg-slate-800 focus:text-white transition-colors">
@@ -1706,6 +1715,15 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                     changeView('groups');
                                                 } else if (n.type === 'payout_approved' || n.type === 'payout_rejected') {
                                                     changeView('wallet');
+                                                } else if (n.type === 'creator_match') {
+                                                    if (n.conversationId) {
+                                                        setInitialConversationId(n.conversationId);
+                                                        changeView('messages');
+                                                    } else {
+                                                        changeView('matching');
+                                                    }
+                                                } else if (n.type === 'creator_match_interest') {
+                                                    changeView('matching');
                                                 } else if (n.type === 'scheduled_live_started') {
                                                     const targetHost = (n.hostUid || n.fromUser?.uid || '').replace(/^live_/, '');
                                                     if (targetHost) {
@@ -1763,6 +1781,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                                             is LIVE now: {n.streamTitle || 'Tap to join the broadcast!'} 🔴
                                                                         </span>
                                                                     )}
+                                                                    {n.type === 'creator_match' && (
+                                                                        <span className="text-fuchsia-300 font-semibold">
+                                                                            {n.message || 'matched with you for a Creator Collab / Live PK! Tap to message.'}
+                                                                        </span>
+                                                                    )}
+                                                                    {n.type === 'creator_match_interest' && (
+                                                                        <span className="text-indigo-300 font-semibold">
+                                                                            {n.message || 'wants to co-host or collab with you! Tap to review.'}
+                                                                        </span>
+                                                                    )}
                                                                 </>
                                                             )}
                                                         </p>
@@ -1805,6 +1833,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         badgeVariant="live"
                         onPreload={() => preloadViewChunk('live')}
                         onClick={() => { setSelectedLiveHostUid(null); changeView('live'); }} 
+                    />
+                    <NavigationItem
+                        label="Creator Match"
+                        icon={Swords}
+                        active={currentView === 'matching'}
+                        onPreload={() => preloadViewChunk('matching')}
+                        onClick={() => changeView('matching')}
                     />
                     <NavigationItem label="Lonkind AI" icon={BrainCircuit} active={currentView === 'personal-ai'} onPreload={() => preloadViewChunk('personal-ai')} onClick={() => changeView('personal-ai')} />
                     <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onPreload={() => preloadViewChunk('profile')} onClick={() => changeView('profile')} />
@@ -2015,6 +2050,26 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         {currentView === 'spaces' && <div className="lonkind-view-enter"><SpacesView currentUser={currentUser} /></div>}
                         {currentView === 'wallet' && <div className="lonkind-view-enter"><WalletView currentUser={currentUser} /></div>}
                         {currentView === 'leaderboard' && <div className="lonkind-view-enter"><LeaderboardView /></div>}
+                        {currentView === 'matching' && (
+                            <div className="lonkind-view-enter">
+                                <CreatorMatchingView
+                                    onOpenMessages={(convoId) => {
+                                        setInitialConversationId(convoId);
+                                        changeView('messages');
+                                    }}
+                                    onWatchLive={(hostUid) => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(hostUid.replace(/^live_/, ''));
+                                        changeView('live');
+                                    }}
+                                    onGoLive={() => {
+                                        setSelectedScheduledStream(null);
+                                        setSelectedLiveHostUid(null);
+                                        changeView('live');
+                                    }}
+                                />
+                            </div>
+                        )}
                         {/* Core Tab 5: Profile (Kept alive once visited for 0ms return) */}
                         {mountedCoreTabs.profile && currentUser && (
                             <div className={currentView === 'profile' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'profile'}>

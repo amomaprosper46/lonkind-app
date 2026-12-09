@@ -494,6 +494,82 @@ async function main() {
     assert.ok(rules.includes('match /promo_redemptions/{redemptionId}'), 'firestore.rules must lock promo_redemptions to server writes only');
   });
 
+  await runTest('24. Creator & Live Co-Host Matching Engine, API, Security Rules & Dashboard Integration', async () => {
+    const matchMod = loadTsModule('src/lib/creator-matching.ts');
+    const me = {
+      uid: 'creator_a',
+      name: 'Creator A',
+      handle: 'creator_a',
+      followersCount: 4200,
+      isLive: true,
+      isPro: true,
+      creatorMatchProfile: matchMod.sanitizeCreatorMatchProfile({
+        openToCollab: true,
+        niches: ['music', 'comedy'],
+        goals: ['live_pk', 'co_host'],
+        availability: 'evenings',
+        preferredAudienceRange: 'similar',
+        collabPitch: 'Afrobeats live sessions & PK battles!',
+      }),
+    };
+    const strongCandidate = {
+      uid: 'creator_b',
+      name: 'Creator B',
+      handle: 'creator_b',
+      followersCount: 5100,
+      isLive: true,
+      isPro: true,
+      creatorMatchProfile: matchMod.sanitizeCreatorMatchProfile({
+        openToCollab: true,
+        niches: ['music', 'comedy'],
+        goals: ['live_pk', 'co_host'],
+        availability: 'evenings',
+        preferredAudienceRange: 'similar',
+        collabPitch: 'Looking for high-energy PK opponents',
+      }),
+    };
+    const weakCandidate = {
+      uid: 'creator_c',
+      name: 'Creator C',
+      handle: 'creator_c',
+      followersCount: 150000,
+      isLive: false,
+      isPro: false,
+      creatorMatchProfile: matchMod.sanitizeCreatorMatchProfile({
+        openToCollab: true,
+        niches: ['business'],
+        goals: ['podcast_space'],
+        availability: 'weekends',
+        preferredAudienceRange: 'similar',
+        collabPitch: 'Morning market recaps',
+      }),
+    };
+
+    const strongScore = matchMod.computeCreatorMatchScore(me, strongCandidate);
+    const weakScore = matchMod.computeCreatorMatchScore(me, weakCandidate);
+    assert.ok(strongScore.score >= 85, `Expected strong creator match >= 85, got ${strongScore.score}`);
+    assert.ok(strongScore.score > weakScore.score + 30, 'Strong niche/goal/live match must far outrank mismatched creator');
+    assert.ok(strongScore.sharedNiches.includes('music'), 'Must report shared niches');
+    assert.ok(strongScore.sharedGoals.includes('live_pk'), 'Must report shared collab goals');
+    assert.strictEqual(matchMod.buildCreatorMatchId('uid_z', 'uid_a'), 'uid_a__uid_z', 'Match ID must be deterministic regardless of UID order');
+    assert.strictEqual(matchMod.buildCreatorSwipeId('uid_a', 'uid_z'), 'uid_a__uid_z');
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const apiRoute = read('src/app/api/creator-matching/route.ts');
+    const viewFile = read('src/components/social/creator-matching-view.tsx');
+    const pageFile = read('src/app/matching/page.tsx');
+    const dashboard = read('src/components/social/social-dashboard.tsx');
+    const preLive = read('src/components/social/pre-live-studio.tsx');
+    const rules = read('firestore.rules');
+
+    assert.ok(apiRoute.includes('adminAuth.verifyIdToken') && apiRoute.includes('checkRateLimit') && apiRoute.includes('creator_match_swipes') && apiRoute.includes('creator_matches') && apiRoute.includes('conversations'), 'API must enforce auth, rate limit, record swipes, and open mutual match DMs');
+    assert.ok(viewFile.includes('/api/creator-matching') && viewFile.includes('My Collab Card'), 'CreatorMatchingView must render discovery, matches & collab card editor');
+    assert.ok(pageFile.includes('CreatorMatchingView'), 'Standalone /matching route must render CreatorMatchingView');
+    assert.ok(dashboard.includes("import('./creator-matching-view')") && dashboard.includes("currentView === 'matching'"), 'SocialDashboard must lazy-load and route to CreatorMatchingView');
+    assert.ok(preLive.includes('href="/matching"'), 'PreLiveStudio must link hosts to /matching for co-host & PK discovery');
+    assert.ok(rules.includes('match /creator_match_swipes/{swipeId}') && rules.includes('match /creator_matches/{matchId}'), 'firestore.rules must lock creator matching collections to server writes only');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {
