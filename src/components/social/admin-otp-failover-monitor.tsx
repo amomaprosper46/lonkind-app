@@ -35,8 +35,9 @@ interface ProviderRow {
 
 interface WhatsAppGatewayInfo {
   configured: boolean;
-  mode: 'meta_cloud' | 'generic';
+  mode: 'infobip' | 'meta_cloud' | 'generic';
   endpointHost: string | null;
+  sender?: string | null;
   templateConfigured: boolean;
   webhookVerifyTokenConfigured: boolean;
   webhookCallbackUrl: string;
@@ -307,7 +308,13 @@ export function AdminOtpFailoverMonitor() {
                       }
                     >
                       {whatsappInfo.configured
-                        ? `Connected (${whatsappInfo.mode === 'meta_cloud' ? 'Meta Cloud API' : 'Custom REST'})`
+                        ? `Connected (${
+                            whatsappInfo.mode === 'infobip'
+                              ? 'Infobip WhatsApp + SMS'
+                              : whatsappInfo.mode === 'meta_cloud'
+                              ? 'Meta Cloud API'
+                              : 'Custom REST'
+                          })`
                         : 'Awaiting WHATSAPP_API_URL & WHATSAPP_API_KEY'}
                     </Badge>
                   </div>

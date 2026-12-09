@@ -4,7 +4,9 @@ import { adminDb } from '@/lib/firebase-admin';
 import { writeSecurityAuditLog } from '@/lib/security-shield';
 import {
   dispatchDirectWhatsAppOtp,
+  dispatchInfobipSmsOtp,
   isDirectWhatsAppConfigured,
+  isInfobipConfigured,
 } from '@/lib/whatsapp-otp-gateway';
 
 export type OtpProviderId = 'whatsapp' | 'firebase' | 'sendchamp' | 'backup_sms';
@@ -545,7 +547,10 @@ export async function sendMandatoryOtp(params: {
 
     const dispatchRes =
       provider.id === 'whatsapp'
-        ? await dispatchDirectWhatsAppOtp({ phoneE164, otpCode, ttlMinutes: 10 })
+        ? await dispatchDirectWhatsAppOtp({ phoneE164, otpCode, ttlMinutes: 10 }).then(async (wa) => {
+            if (wa.ok || !isInfobipConfigured()) return wa;
+            return dispatchInfobipSmsOtp({ phoneE164, otpCode, ttlMinutes: 10 });
+          })
         : provider.id === 'sendchamp'
         ? await dispatchViaSendChamp(phoneE164, otpCode)
         : await dispatchViaBackupSms(phoneE164, otpCode);
@@ -850,6 +855,28 @@ export async function sendPhoneAuthOtp(params: {
         expiresInSeconds: Math.floor(AUTH_OTP_TTL_MS / 1000),
         cooldownSeconds: 60,
       };
+    }
+
+    // Immediate Infobip SMS failover using the same Infobip balance if WhatsApp cannot reach recipient
+    if (isInfobipConfigured()) {
+      const infobipSmsRes = await dispatchInfobipSmsOtp({
+        phoneE164,
+        otpCode,
+        ttlMinutes: 5,
+      });
+      if (infobipSmsRes.ok) {
+        await docRef
+          .set({ providerUsed: 'whatsapp', channelUsed: 'sms' }, { merge: true })
+          .catch(() => {});
+        return {
+          ok: true,
+          phoneE164,
+          channelUsed: 'sms',
+          providerUsed: 'whatsapp',
+          expiresInSeconds: Math.floor(AUTH_OTP_TTL_MS / 1000),
+          cooldownSeconds: 60,
+        };
+      }
     }
 
     await markProviderFailedAndAlert({

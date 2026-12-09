@@ -19,13 +19,51 @@ const router = loadTsModule('src/services/otpFailoverRouter.ts', {
   },
 });
 
-let gatewayBehavior = { directWa: 'ok', whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
+let gatewayBehavior = { directWa: 'ok', infobipWa: 'ok', infobipSms: 'ok', whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
 const dispatched = [];
 
 globalThis.fetch = async (url, init) => {
   const u = String(url);
   const body = JSON.parse(init.body || '{}');
 
+  if (u.includes('api.infobip.com/whatsapp/1/message/template')) {
+    if (gatewayBehavior.infobipWa === 'fail') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          messages: [{ status: { groupName: 'REJECTED', description: 'Recipient not registered on WhatsApp' } }],
+        }),
+      };
+    }
+    const code = body?.messages?.[0]?.content?.templateData?.body?.placeholders?.[0] || '';
+    dispatched.push({ provider: 'infobip_whatsapp', text: code, authHeader: init?.headers?.Authorization, payload: body });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        messages: [{ messageId: 'ib_wa_1', status: { groupName: 'PENDING', name: 'PENDING_ENROUTE' } }],
+      }),
+    };
+  }
+  if (u.includes('api.infobip.com/sms/2/text/advanced')) {
+    if (gatewayBehavior.infobipSms === 'fail') {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ requestError: { serviceException: { text: 'Infobip SMS unavailable' } } }),
+      };
+    }
+    const text = body?.messages?.[0]?.text || '';
+    dispatched.push({ provider: 'infobip_sms', text, authHeader: init?.headers?.Authorization, payload: body });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        messages: [{ messageId: 'ib_sms_1', status: { groupName: 'PENDING', name: 'PENDING_ENROUTE' } }],
+      }),
+    };
+  }
   if (u.includes('graph.facebook.com')) {
     if (gatewayBehavior.directWa === 'fail') {
       return { ok: false, status: 503, json: async () => ({ error: { message: 'Meta WhatsApp rate limit' } }) };
@@ -256,6 +294,55 @@ async function main() {
     } finally {
       delete process.env.WHATSAPP_API_URL;
       delete process.env.WHATSAPP_API_KEY;
+    }
+  });
+
+  await runTest('8. Infobip WhatsApp authentication template (App auth) & instant Infobip SMS failover', async () => {
+    dispatched.length = 0;
+    process.env.WHATSAPP_API_URL = 'https://vyznpv.api.infobip.com';
+    process.env.WHATSAPP_API_KEY = 'ci-infobip-api-key';
+    process.env.WHATSAPP_SENDER = '447860088970';
+    process.env.WHATSAPP_OTP_TEMPLATE_NAME = 'authentication';
+    process.env.WHATSAPP_OTP_TEMPLATE_LANG = 'en';
+    process.env.INFOBIP_SMS_SENDER = '16017168752';
+    try {
+      gatewayBehavior = { directWa: 'ok', infobipWa: 'ok', infobipSms: 'ok', whatsapp: 'ok', sendchamp: 'ok', termii: 'ok' };
+      const sent = await router.sendPhoneAuthOtp({
+        rawPhone: '+2348022221111',
+        channel: 'sms',
+        ipAddress: '127.0.0.1',
+        userAgent: 'ci',
+      });
+      assert.strictEqual(sent.ok, true);
+      assert.strictEqual(sent.providerUsed, 'whatsapp');
+      assert.strictEqual(sent.channelUsed, 'whatsapp');
+      assert.strictEqual(dispatched[0].provider, 'infobip_whatsapp');
+      assert.strictEqual(dispatched[0].authHeader, 'App ci-infobip-api-key');
+      assert.strictEqual(dispatched[0].payload.messages[0].content.templateName, 'authentication');
+      const code = extractCode(dispatched[0]);
+      assert.strictEqual((await router.verifyPhoneAuthOtp({ rawPhone: '+2348022221111', code })).ok, true);
+
+      // Simulate WhatsApp REJECTED -> must auto-failover to Infobip SMS on same Infobip balance
+      dispatched.length = 0;
+      gatewayBehavior = { directWa: 'fail', infobipWa: 'fail', infobipSms: 'ok', whatsapp: 'fail', sendchamp: 'fail', termii: 'fail' };
+      const smsFallback = await router.sendPhoneAuthOtp({
+        rawPhone: '+2348022223333',
+        channel: 'sms',
+        ipAddress: '127.0.0.1',
+        userAgent: 'ci',
+      });
+      assert.strictEqual(smsFallback.ok, true);
+      assert.strictEqual(smsFallback.channelUsed, 'sms');
+      assert.strictEqual(dispatched[0].provider, 'infobip_sms');
+      const smsCode = extractCode(dispatched[0]);
+      assert.strictEqual((await router.verifyPhoneAuthOtp({ rawPhone: '+2348022223333', code: smsCode })).ok, true);
+    } finally {
+      delete process.env.WHATSAPP_API_URL;
+      delete process.env.WHATSAPP_API_KEY;
+      delete process.env.WHATSAPP_SENDER;
+      delete process.env.WHATSAPP_OTP_TEMPLATE_NAME;
+      delete process.env.WHATSAPP_OTP_TEMPLATE_LANG;
+      delete process.env.INFOBIP_SMS_SENDER;
     }
   });
 
