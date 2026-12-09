@@ -461,6 +461,39 @@ async function main() {
     assert.ok(supportPage.includes("fetch('/api/support/ticket'"), 'Settings support page must route through /api/support/ticket so alerts always fire');
   });
 
+  await runTest('23. Launchpact Promo Code (LAUNCHPACT30): 30% OFF, Strictly Once Per User & Server-Verified', async () => {
+    const proMembershipMod = loadTsModule('src/lib/pro-membership.ts');
+    const promoMod = loadTsModule('src/lib/promo-codes.ts', {
+      './pro-membership': proMembershipMod,
+    });
+    const promo = promoMod.lookupProPromoCode('  launchpact30 ');
+    assert.ok(promo && promo.code === 'LAUNCHPACT30' && promo.discountPercent === 30 && promo.onePerUser === true, 'LAUNCHPACT30 must resolve as 30% OFF once-per-user');
+    assert.strictEqual(promoMod.lookupProPromoCode('FAKECODE99'), null, 'Invalid promo code must return null');
+
+    const usdCalc = promoMod.calculateProPromoDiscount(79.99, 'USD', promo);
+    assert.strictEqual(usdCalc.finalAmount, 55.99);
+    assert.strictEqual(usdCalc.discountAmount, 24);
+
+    const ngnCalc = promoMod.calculateProPromoDiscount(120000, 'NGN', promo);
+    assert.strictEqual(ngnCalc.finalAmount, 84000);
+    assert.strictEqual(ngnCalc.discountAmount, 36000);
+
+    assert.strictEqual(promoMod.buildPromoRedemptionDocId('launchpact30', 'uid_founder_1'), 'LAUNCHPACT30__uid_founder_1');
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const validateRoute = read('src/app/api/pro/validate-promo/route.ts');
+    const subscribeRoute = read('src/app/api/pro/subscribe/route.ts');
+    const callbackRoute = read('src/app/api/pro/flutterwave/callback/route.ts');
+    const proView = read('src/components/social/pro-membership-view.tsx');
+    const rules = read('firestore.rules');
+
+    assert.ok(validateRoute.includes('promo_redemptions') && validateRoute.includes('alreadyRedeemed'), 'validate-promo must reject already-redeemed users with 409');
+    assert.ok(subscribeRoute.includes('calculateProPromoDiscount') && subscribeRoute.includes('promo_redemptions'), 'pro/subscribe must verify & apply discount server-side');
+    assert.ok(callbackRoute.includes('promo_redemptions') && callbackRoute.includes('tx.set(promoRedemptionRef'), 'pro callback must atomically lock 1-time redemption on payment');
+    assert.ok(proView.includes('/api/pro/validate-promo') && proView.includes('LAUNCHPACT30'), 'Pro checkout UI must include promo code input & validation');
+    assert.ok(rules.includes('match /promo_redemptions/{redemptionId}'), 'firestore.rules must lock promo_redemptions to server writes only');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

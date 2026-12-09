@@ -13,6 +13,12 @@ import {
   PRO_PLANS,
   type ProPlanId,
 } from '@/lib/pro-membership';
+import {
+  buildPromoRedemptionDocId,
+  calculateProPromoDiscount,
+  lookupProPromoCode,
+  normalizePromoCode,
+} from '@/lib/promo-codes';
 
 export const dynamic = 'force-dynamic';
 
@@ -92,7 +98,43 @@ export async function POST(req: NextRequest) {
       /^[A-Z]{3}$/.test(rawCurrency) && PRO_CURRENCY_RATES_FROM_USD[rawCurrency]
         ? rawCurrency
         : 'USD';
-    const expectedAmount = getProPlanPrice(plan, currency);
+    const originalAmount = getProPlanPrice(plan, currency);
+    let expectedAmount = originalAmount;
+    let appliedPromoCode: string | null = null;
+    let appliedDiscountPercent = 0;
+    let appliedDiscountAmount = 0;
+
+    const rawPromoInput = normalizePromoCode(body.promoCode);
+    if (rawPromoInput) {
+      const promo = lookupProPromoCode(rawPromoInput);
+      if (!promo) {
+        return NextResponse.json(
+          { error: 'Invalid or expired promo code. Please remove it or enter a valid code.' },
+          { status: 400 }
+        );
+      }
+      if (promo.onePerUser) {
+        const redemptionId = buildPromoRedemptionDocId(promo.code, uid);
+        const existingRedemption = await adminDb
+          .collection('promo_redemptions')
+          .doc(redemptionId)
+          .get();
+        if (existingRedemption.exists) {
+          return NextResponse.json(
+            {
+              error: `You have already redeemed ${promo.code} on this account (limit: 1 use per founder/member).`,
+              alreadyRedeemed: true,
+            },
+            { status: 409 }
+          );
+        }
+      }
+      const discountCalc = calculateProPromoDiscount(originalAmount, currency, promo);
+      expectedAmount = discountCalc.finalAmount;
+      appliedPromoCode = promo.code;
+      appliedDiscountPercent = discountCalc.discountPercent;
+      appliedDiscountAmount = discountCalc.discountAmount;
+    }
 
     const userSnap = await adminDb.collection('users').doc(uid).get();
     const userData = userSnap.exists ? userSnap.data()! : {};
@@ -116,7 +158,11 @@ export async function POST(req: NextRequest) {
       planName: plan.name,
       durationDays: plan.durationDays,
       paymentMethod: 'flutterwave',
+      originalAmount,
       expectedAmount,
+      promoCode: appliedPromoCode,
+      promoDiscountPercent: appliedDiscountPercent,
+      promoDiscountAmount: appliedDiscountAmount,
       currency,
       txRef,
       status: 'pending_payment',
@@ -151,10 +197,13 @@ export async function POST(req: NextRequest) {
           orderId: orderRef.id,
           uid,
           planId: plan.id,
+          promoCode: appliedPromoCode || '',
         },
         customizations: {
           title: 'Lonkind Pro Membership',
-          description: `${plan.name} (${plan.billingLabel}) — 20% Payout Fee & Priority Lonki AI`,
+          description: appliedPromoCode
+            ? `${plan.name} (${plan.billingLabel}) — ${appliedPromoCode} (${appliedDiscountPercent}% OFF)`
+            : `${plan.name} (${plan.billingLabel}) — 20% Payout Fee & Priority Lonki AI`,
           logo: 'https://lonkind.com/logo.png',
         },
       }),

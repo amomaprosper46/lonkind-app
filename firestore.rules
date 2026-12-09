@@ -795,6 +795,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Single-use checkout promo code redemptions (Server Admin SDK writes only — prevents reuse)
+    match /promo_redemptions/{redemptionId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
     // Ads Credit Wallet Top-Ups & Ledger (Server API writes only — isolated from Coins/Diamonds)
     match /ad_credit_topups/{topupId} {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);

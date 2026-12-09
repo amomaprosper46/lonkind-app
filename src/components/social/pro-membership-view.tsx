@@ -14,9 +14,12 @@ import {
   Globe,
   Lock,
   ArrowRight,
+  Tag,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -35,6 +38,11 @@ import {
   PRO_PLANS,
   type ProPlanId,
 } from '@/lib/pro-membership';
+import {
+  calculateProPromoDiscount,
+  lookupProPromoCode,
+  normalizePromoCode,
+} from '@/lib/promo-codes';
 import { cn } from '@/lib/utils';
 
 interface ProStatusResponse {
@@ -60,6 +68,14 @@ export function ProMembershipView() {
   const [selectedPlan, setSelectedPlan] = useState<ProPlanId>('pro_monthly');
   const [currency, setCurrency] = useState<string>('USD');
   const [submitting, setSubmitting] = useState(false);
+  const [promoInput, setPromoInput] = useState('');
+  const [applyingPromo, setApplyingPromo] = useState(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    label: string;
+    discountPercent: number;
+  } | null>(null);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -78,17 +94,96 @@ export function ProMembershipView() {
     }
   }, []);
 
+  const handleApplyPromo = useCallback(
+    async (overrideCode?: string, silent = false) => {
+      const codeToCheck = normalizePromoCode(overrideCode ?? promoInput);
+      if (!codeToCheck) {
+        setPromoError('Please enter a promo code.');
+        return;
+      }
+      setApplyingPromo(true);
+      setPromoError(null);
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) {
+          setPromoError('Please sign in first to apply your promo code.');
+          return;
+        }
+        const res = await fetch('/api/pro/validate-promo', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            promoCode: codeToCheck,
+            planId: selectedPlan,
+            currency,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.valid) {
+          setAppliedPromo(null);
+          setPromoError(data?.error || 'Invalid or already used promo code.');
+          return;
+        }
+        setPromoInput(data.code);
+        setAppliedPromo({
+          code: data.code,
+          label: data.label,
+          discountPercent: Number(data.discountPercent || 0),
+        });
+        if (!silent) {
+          toast({
+            title: `${data.code} Applied!`,
+            description: `${data.discountPercent}% OFF unlocked for your checkout (1-time founder perk).`,
+          });
+        }
+      } catch {
+        setPromoError('Could not verify promo code right now. Please try again.');
+      } finally {
+        setApplyingPromo(false);
+      }
+    },
+    [promoInput, selectedPlan, currency]
+  );
+
   useEffect(() => {
     const unsub = auth.onAuthStateChanged((u) => {
-      if (u) loadStatus();
-      else setLoading(false);
+      if (u) {
+        loadStatus();
+        // Auto-apply Launchpact share links like /settings/pro?promo=LAUNCHPACT30
+        if (typeof window !== 'undefined') {
+          const urlCode = new URLSearchParams(window.location.search).get('promo') ||
+            new URLSearchParams(window.location.search).get('code');
+          if (urlCode) {
+            const clean = normalizePromoCode(urlCode);
+            if (clean) {
+              setPromoInput(clean);
+              void handleApplyPromo(clean, true);
+            }
+          }
+        }
+      } else {
+        setLoading(false);
+      }
     });
     return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadStatus]);
 
   const activePlan = PRO_PLANS[selectedPlan];
   const activePrice = getProPlanPrice(activePlan, currency);
-  const formattedPrice = formatProCurrencyAmount(activePrice, currency);
+  const formattedOriginalPrice = formatProCurrencyAmount(activePrice, currency);
+  const promoConfig = appliedPromo ? lookupProPromoCode(appliedPromo.code) : null;
+  const discountBreakdown = promoConfig
+    ? calculateProPromoDiscount(activePrice, currency, promoConfig)
+    : null;
+  const finalCheckoutAmount = discountBreakdown ? discountBreakdown.finalAmount : activePrice;
+  const formattedPrice = formatProCurrencyAmount(finalCheckoutAmount, currency);
+  const formattedSavings = discountBreakdown
+    ? formatProCurrencyAmount(discountBreakdown.discountAmount, currency)
+    : null;
 
   const handleSubscribe = async () => {
     setSubmitting(true);
@@ -114,6 +209,7 @@ export function ProMembershipView() {
         body: JSON.stringify({
           planId: selectedPlan,
           currency,
+          promoCode: appliedPromo?.code || undefined,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -315,14 +411,97 @@ export function ProMembershipView() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-muted-foreground">Selected Membership</p>
-            <p className="text-base font-extrabold text-foreground">
-              {activePlan.name} ({activePlan.billingLabel}) — {formattedPrice} {currency}
-            </p>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <p className="text-base font-extrabold text-foreground">
+                {activePlan.name} ({activePlan.billingLabel}) — {formattedPrice} {currency}
+              </p>
+              {discountBreakdown && (
+                <span className="text-xs font-semibold text-muted-foreground line-through">
+                  {formattedOriginalPrice}
+                </span>
+              )}
+            </div>
+            {appliedPromo && formattedSavings && (
+              <p className="text-[11px] font-bold text-emerald-500 mt-0.5">
+                {appliedPromo.code} applied ({appliedPromo.discountPercent}% OFF • You save {formattedSavings})
+              </p>
+            )}
           </div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-500">
             <ShieldCheck className="h-4 w-4" />
             Instant activation after payment
           </div>
+        </div>
+
+        {/* Promo / Launchpact Founder Code Box */}
+        <div className="rounded-2xl border border-border/60 bg-background/70 p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+              <Tag className="h-3.5 w-3.5 text-indigo-400" />
+              Promo Code
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              1 redemption per account
+            </span>
+          </div>
+
+          {appliedPromo ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-emerald-500 truncate">
+                  {appliedPromo.code} • {appliedPromo.discountPercent}% OFF
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {appliedPromo.label}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  setAppliedPromo(null);
+                  setPromoInput('');
+                  setPromoError(null);
+                }}
+                aria-label="Remove promo code"
+                className="h-7 w-7 rounded-full text-muted-foreground hover:text-foreground shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Input
+                value={promoInput}
+                onChange={(e) => {
+                  setPromoInput(e.target.value.toUpperCase());
+                  if (promoError) setPromoError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleApplyPromo();
+                  }
+                }}
+                placeholder="Enter promo code (e.g. LAUNCHPACT30)"
+                className="h-10 rounded-xl text-xs font-bold uppercase tracking-wider"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={applyingPromo || !promoInput.trim()}
+                onClick={() => void handleApplyPromo()}
+                className="h-10 px-4 rounded-xl text-xs font-extrabold shrink-0"
+              >
+                {applyingPromo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Apply'}
+              </Button>
+            </div>
+          )}
+
+          {promoError && (
+            <p className="text-[11px] font-semibold text-rose-500">{promoError}</p>
+          )}
         </div>
 
         <Button

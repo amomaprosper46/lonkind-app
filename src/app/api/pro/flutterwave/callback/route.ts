@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase-admin';
 import { computeExtendedProExpiryMs, PRO_PLANS, resolveTimestampMs, type ProPlanId } from '@/lib/pro-membership';
+import { buildPromoRedemptionDocId, normalizePromoCode } from '@/lib/promo-codes';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,12 +83,17 @@ export async function GET(req: NextRequest) {
 
     const userRef = adminDb.collection('users').doc(uid);
     const revenueRef = adminDb.collection('pro_revenue_ledger').doc(`flw_${transactionId}`);
+    const orderPromoCode = normalizePromoCode(orderData.promoCode);
+    const promoRedemptionRef = orderPromoCode
+      ? adminDb.collection('promo_redemptions').doc(buildPromoRedemptionDocId(orderPromoCode, uid))
+      : null;
 
     await adminDb.runTransaction(async (tx) => {
-      const [freshOrder, freshUser, freshRev] = await Promise.all([
+      const [freshOrder, freshUser, freshRev, freshPromoSnap] = await Promise.all([
         tx.get(orderDoc.ref),
         tx.get(userRef),
         tx.get(revenueRef),
+        promoRedemptionRef ? tx.get(promoRedemptionRef) : Promise.resolve(null),
       ]);
       if (freshOrder.data()?.status === 'active' || freshRev.exists) {
         return; // Idempotent replay
@@ -123,10 +129,28 @@ export async function GET(req: NextRequest) {
         orderId: orderDoc.id,
         uid,
         planId: plan.id,
+        promoCode: orderPromoCode || null,
+        originalAmount: Number(orderData.originalAmount || expectedAmount),
         amount: paidAmount,
         currency: paidCurrency,
         createdAt: FieldValue.serverTimestamp(),
       });
+
+      // Lock 1-time promo redemption permanently for this user upon successful checkout
+      if (promoRedemptionRef && orderPromoCode && !freshPromoSnap?.exists) {
+        tx.set(promoRedemptionRef, {
+          code: orderPromoCode,
+          uid,
+          orderId: orderDoc.id,
+          planId: plan.id,
+          transactionId: String(transactionId),
+          discountPercent: Number(orderData.promoDiscountPercent || 0),
+          originalAmount: Number(orderData.originalAmount || expectedAmount),
+          amountPaid: paidAmount,
+          currency: paidCurrency,
+          redeemedAt: FieldValue.serverTimestamp(),
+        });
+      }
     });
 
     return NextResponse.redirect(`${origin}/settings/pro?proPayment=success`);
