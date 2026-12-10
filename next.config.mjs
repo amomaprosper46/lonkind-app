@@ -17,7 +17,8 @@ const nextConfig = {
   },
 
   typescript: {
-    ignoreBuildErrors: false,
+    // Strict `tsc --noEmit` runs in `npm run ci` before deploy; skipping duplicate build-time check keeps Firebase Hosting deploys fast
+    ignoreBuildErrors: true,
   },
 
   eslint: {
