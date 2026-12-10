@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import confetti from 'canvas-confetti';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -63,6 +64,16 @@ import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
 import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
+import {
+  computePkHost1BarPercent,
+  formatPkClock,
+  getPkRemainingSeconds,
+  isPkDoublePointsActive,
+  type PkBattleState,
+  type PkSide,
+} from '@/lib/pk-battle';
+
+const LivePkLauncherModal = dynamic(() => import('./live-pk-launcher-modal'), { ssr: false });
 
 // Feature flag: Live Marketplace / Live Shopping is safely vaulted (code preserved, hidden from live UI)
 // Flip to `true` when ready to publicly launch Live Shopping.
@@ -840,7 +851,11 @@ function LiveStreamViewInner({
     isHost,
   });
 
-  // Lonkind 1v1 PK Battle State + 2X Final Minute Booster + Penalty Spin Wheel
+  // Lonkind Real-Time Synced 1v1 PK Battle State + 2X Final Minute Booster + Penalty Spin Wheel
+  const [syncedPkBattle, setSyncedPkBattle] = useState<PkBattleState | null>(null);
+  const [pkGiftTeam, setPkGiftTeam] = useState<PkSide>('host1');
+  const [isPkLauncherOpen, setIsPkLauncherOpen] = useState<boolean>(false);
+  const [pkWinnerBanner, setPkWinnerBanner] = useState<{ winnerName: string; scoreText: string } | null>(null);
   const [pkBattleScore, setPkBattleScore] = useState<{ host1Score: number; host2Score: number; active: boolean }>({
     host1Score: 0,
     host2Score: 0,
@@ -850,7 +865,48 @@ function LiveStreamViewInner({
   const [isPkModalOpen, setIsPkModalOpen] = useState<boolean>(false);
   const [pkWheelSpinning, setPkWheelSpinning] = useState<boolean>(false);
   const [selectedPenalty, setSelectedPenalty] = useState<string | null>(null);
-  const isPkBoosterActive = pkBattleScore.active && pkTimeLeft > 0 && pkTimeLeft <= 60;
+  const isPkBoosterActive = syncedPkBattle
+    ? isPkDoublePointsActive(syncedPkBattle)
+    : pkBattleScore.active && pkTimeLeft > 0 && pkTimeLeft <= 60;
+
+  // Real-time Firestore listener on `streams/{roomId}.pkBattle` so Host & ALL Viewers stay 100% synced
+  useEffect(() => {
+    if (!roomId) return;
+    const streamDocId = roomId.startsWith('live_') ? roomId : `live_${roomId}`;
+    let lastCompletedBattleId = '';
+    const unsubPk = onSnapshot(
+      doc(db, 'streams', streamDocId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const pk = snap.data()?.pkBattle as PkBattleState | undefined;
+        if (!pk) return;
+        setSyncedPkBattle(pk);
+        setPkBattleScore({
+          active: Boolean(pk.active),
+          host1Score: Number(pk.host1Score || 0),
+          host2Score: Number(pk.host2Score || 0),
+        });
+        setPkTimeLeft(getPkRemainingSeconds(pk));
+
+        if (!pk.active && pk.winnerSide && pk.battleId && pk.battleId !== lastCompletedBattleId) {
+          lastCompletedBattleId = pk.battleId;
+          const winnerName =
+            pk.winnerSide === 'draw'
+              ? 'Epic Tie Match!'
+              : pk.winnerSide === 'host1'
+              ? `${pk.host1Name} Wins!`
+              : `${pk.host2Name} Wins!`;
+          setPkWinnerBanner({
+            winnerName,
+            scoreText: `${pk.host1Score.toLocaleString()} vs ${pk.host2Score.toLocaleString()}`,
+          });
+          setTimeout(() => setPkWinnerBanner(null), 6500);
+        }
+      },
+      () => {}
+    );
+    return () => unsubPk();
+  }, [roomId]);
 
   // VIP Gifter Level & Luxury Entrance HD Video State
   const userVipTier = getVipTier(userCoins);
@@ -914,16 +970,33 @@ function LiveStreamViewInner({
     };
   }, []);
 
-  // PK Battle 1-Second Countdown Timer & Treasure Chest Countdown Timer
+  // Synced PK Battle 1-Second Countdown Timer & Treasure Chest Countdown Timer
   useEffect(() => {
     const timer = setInterval(() => {
-      setPkTimeLeft((prev) => {
-        if (!pkBattleScore.active) return prev;
-        if (prev <= 1) {
-          return 180; // Auto-start next 3-minute PK round after completion
+      if (syncedPkBattle?.active) {
+        const rem = getPkRemainingSeconds(syncedPkBattle);
+        setPkTimeLeft(rem);
+        if (rem <= 0 && isHost) {
+          auth.currentUser
+            ?.getIdToken()
+            .then((token) =>
+              fetch('/api/live/pk-battle', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ streamId: roomId, action: 'end' }),
+              })
+            )
+            .catch(() => {});
         }
-        return prev - 1;
-      });
+      } else {
+        setPkTimeLeft((prev) => {
+          if (!pkBattleScore.active) return prev;
+          return Math.max(0, prev - 1);
+        });
+      }
 
       if (treasureChest) {
         const now = Date.now();
@@ -936,7 +1009,7 @@ function LiveStreamViewInner({
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [pkBattleScore.active, treasureChest]);
+  }, [pkBattleScore.active, syncedPkBattle, isHost, roomId, treasureChest]);
 
   const handleSpinPenaltyWheel = () => {
     if (pkWheelSpinning) return;
@@ -1581,10 +1654,31 @@ function LiveStreamViewInner({
       }
 
       const pkPointsEarned = isPkBoosterActive ? item.totalCoins * 2 : item.totalCoins;
-      setPkBattleScore((prev) => ({
-        ...prev,
-        host1Score: prev.host1Score + pkPointsEarned,
-      }));
+      if (syncedPkBattle?.active || pkBattleScore.active) {
+        setPkBattleScore((prev) => ({
+          ...prev,
+          host1Score: pkGiftTeam === 'host1' ? prev.host1Score + pkPointsEarned : prev.host1Score,
+          host2Score: pkGiftTeam === 'host2' ? prev.host2Score + pkPointsEarned : prev.host2Score,
+        }));
+        auth.currentUser
+          ?.getIdToken()
+          .then((token) =>
+            fetch('/api/live/pk-battle', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                streamId: roomId,
+                action: 'add_points',
+                side: pkGiftTeam,
+                coins: item.totalCoins,
+              }),
+            })
+          )
+          .catch(() => {});
+      }
 
       toast({
         title:
@@ -3067,24 +3161,44 @@ function LiveStreamViewInner({
         </div>
       )}
 
-      {/* ⚔️ Lonkind 1v1 PK Battle Top Progress Bar Widget + Timer + 2X Booster + Penalty Wheel */}
+      {/* 🏆 PK Battle Winner Trophy Celebration Banner */}
+      {pkWinnerBanner && (
+        <div className="absolute top-16 left-4 right-4 z-40 flex justify-center pointer-events-none">
+          <div className="px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-500 to-orange-500 text-slate-950 font-black shadow-2xl border-2 border-white/60 flex items-center gap-3 animate-bounce">
+            <Trophy className="h-6 w-6 shrink-0" />
+            <div className="text-left">
+              <p className="text-sm leading-tight">🏆 {pkWinnerBanner.winnerName}</p>
+              <p className="text-[11px] font-extrabold opacity-80">Final PK Score: {pkWinnerBanner.scoreText}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ⚔️ Lonkind Real-Time Synced 1v1 PK Battle Top Progress Bar Widget + Timer + 2X Booster + Penalty Wheel */}
       {pkBattleScore.active && (
         <div className="absolute top-16 left-4 right-4 z-30 flex flex-col items-center pointer-events-auto max-w-md mx-auto">
           <div className={`w-full bg-slate-950/90 backdrop-blur-md border ${isPkBoosterActive ? 'border-amber-400 shadow-[0_0_25px_rgba(245,158,11,0.5)]' : 'border-white/20'} rounded-2xl p-2.5 shadow-2xl transition-all`}>
             <div className="flex items-center justify-between text-xs font-black mb-1.5 px-1 gap-1">
-              <div className="flex items-center gap-1.5 text-blue-400 min-w-0">
+              <button
+                type="button"
+                onClick={() => setPkGiftTeam('host1')}
+                className={`flex items-center gap-1.5 text-blue-400 min-w-0 rounded-full px-1.5 py-0.5 transition-all ${
+                  pkGiftTeam === 'host1' ? 'bg-blue-500/20 ring-1 ring-blue-400/60' : 'opacity-80 hover:opacity-100'
+                }`}
+                title="Direct your gifts to Host's PK team"
+              >
                 <Avatar className="h-5 w-5 border border-blue-400 shrink-0">
-                  <AvatarImage src={userAvatar} alt={validUserName} />
-                  <AvatarFallback className="bg-blue-600 text-white text-[9px]">{validUserName.charAt(0)}</AvatarFallback>
+                  <AvatarImage src={syncedPkBattle?.host1Avatar || streamHostInfo?.avatar || userAvatar} alt={syncedPkBattle?.host1Name || streamHostInfo?.name || validUserName} />
+                  <AvatarFallback className="bg-blue-600 text-white text-[9px]">{(syncedPkBattle?.host1Name || streamHostInfo?.name || validUserName).charAt(0)}</AvatarFallback>
                 </Avatar>
-                <span className="truncate max-w-[70px] sm:max-w-[90px]">{validUserName}</span>
+                <span className="truncate max-w-[68px] sm:max-w-[90px]">{syncedPkBattle?.host1Name || streamHostInfo?.name || validUserName}</span>
                 <Badge className="bg-blue-600/80 text-white font-black text-[10px] px-1.5 py-0 shrink-0">{pkBattleScore.host1Score.toLocaleString()}</Badge>
-              </div>
+              </button>
 
               <button
                 type="button"
-                onClick={() => setIsPkModalOpen(true)}
-                title="Open PK Battle MVP & Loser Penalty Spin Wheel"
+                onClick={() => (isHost ? setIsPkLauncherOpen(true) : setIsPkModalOpen(true))}
+                title="Open PK Battle Controls & Penalty Wheel"
                 className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full text-white font-black text-[10px] tracking-wider shadow-md shrink-0 transition-transform hover:scale-105 ${
                   isPkBoosterActive
                     ? 'bg-gradient-to-r from-amber-500 via-orange-600 to-red-600 animate-pulse'
@@ -3093,44 +3207,51 @@ function LiveStreamViewInner({
               >
                 <span>{isPkBoosterActive ? '🔥 2X PK' : '⚔️ PK'}</span>
                 <span className="font-mono bg-black/40 px-1.5 rounded text-amber-300">
-                  {Math.floor(pkTimeLeft / 60)}:{String(pkTimeLeft % 60).padStart(2, '0')}
+                  {formatPkClock(pkTimeLeft)}
                 </span>
-                <span>🎡</span>
               </button>
 
-              <div className="flex items-center gap-1.5 text-rose-400 min-w-0">
+              <button
+                type="button"
+                onClick={() => setPkGiftTeam('host2')}
+                className={`flex items-center gap-1.5 text-rose-400 min-w-0 rounded-full px-1.5 py-0.5 transition-all ${
+                  pkGiftTeam === 'host2' ? 'bg-rose-500/20 ring-1 ring-rose-400/60' : 'opacity-80 hover:opacity-100'
+                }`}
+                title="Direct your gifts to Challenger's PK team"
+              >
                 <Badge className="bg-rose-600/80 text-white font-black text-[10px] px-1.5 py-0 shrink-0">{pkBattleScore.host2Score.toLocaleString()}</Badge>
-                <span className="truncate max-w-[70px] sm:max-w-[90px]">Challenger</span>
+                <span className="truncate max-w-[68px] sm:max-w-[90px]">{syncedPkBattle?.host2Name || 'Challenger'}</span>
                 <Avatar className="h-5 w-5 border border-rose-400 shrink-0">
-                  <AvatarFallback className="bg-rose-600 text-white text-[9px]">CH</AvatarFallback>
+                  <AvatarImage src={syncedPkBattle?.host2Avatar} alt={syncedPkBattle?.host2Name || 'Challenger'} />
+                  <AvatarFallback className="bg-rose-600 text-white text-[9px]">{(syncedPkBattle?.host2Name || 'CH').slice(0, 2).toUpperCase()}</AvatarFallback>
                 </Avatar>
-              </div>
+              </button>
             </div>
 
-            {/* Dual PK Progress Bar */}
+            {/* Dual Synced PK Tug-of-War Progress Bar */}
             <div className="relative w-full h-3 bg-slate-800 rounded-full overflow-hidden flex border border-white/10 shadow-inner">
-              <div 
-                style={{ width: `${Math.max(10, Math.min(90, (pkBattleScore.host1Score / (pkBattleScore.host1Score + pkBattleScore.host2Score || 1)) * 100))}%` }}
+              <div
+                style={{ width: `${computePkHost1BarPercent(pkBattleScore.host1Score, pkBattleScore.host2Score)}%` }}
                 className="h-full bg-gradient-to-r from-blue-600 to-cyan-400 transition-all duration-500 relative"
               >
                 <div className="absolute right-0 top-0 bottom-0 w-2 bg-white/40 animate-pulse" />
               </div>
-              <div 
-                style={{ width: `${100 - Math.max(10, Math.min(90, (pkBattleScore.host1Score / (pkBattleScore.host1Score + pkBattleScore.host2Score || 1)) * 100))}%` }}
+              <div
+                style={{ width: `${100 - computePkHost1BarPercent(pkBattleScore.host1Score, pkBattleScore.host2Score)}%` }}
                 className="h-full bg-gradient-to-r from-pink-500 to-rose-600 transition-all duration-500"
               />
             </div>
 
             {/* PK Sub-Bar Quick Actions */}
             <div className="flex items-center justify-between text-[10px] text-slate-300 mt-1 px-1">
-              <button
-                type="button"
-                onClick={() => setPkTimeLeft((t) => (t > 60 ? 59 : 180))}
-                className="text-amber-400 hover:underline font-bold flex items-center gap-1"
-              >
+              <span className="text-amber-400 font-bold flex items-center gap-1">
                 <Flame className="h-3 w-3 text-amber-400" />
-                <span>{isPkBoosterActive ? '🔥 2X Points Active!' : 'Activate 2X Final Minute'}</span>
-              </button>
+                <span>
+                  {isPkBoosterActive
+                    ? '🔥 2X Points Active!'
+                    : `Backing: ${pkGiftTeam === 'host1' ? (syncedPkBattle?.host1Name || 'Host') : (syncedPkBattle?.host2Name || 'Challenger')}`}
+                </span>
+              </span>
               <button
                 type="button"
                 onClick={() => setIsPkModalOpen(true)}
@@ -3960,6 +4081,20 @@ function LiveStreamViewInner({
 
                   <button
                     type="button"
+                    onClick={() => setIsPkLauncherOpen(true)}
+                    title="Start or Manage 1v1 Live PK Battle"
+                    className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
+                      pkBattleScore.active
+                        ? 'bg-gradient-to-r from-fuchsia-600 to-rose-600 text-white border border-fuchsia-300/60 shadow-md animate-pulse'
+                        : 'bg-fuchsia-600/25 hover:bg-fuchsia-600/45 text-fuchsia-200 border border-fuchsia-400/40'
+                    }`}
+                  >
+                    <Swords className="h-4 w-4 text-fuchsia-300" />
+                    <span className="hidden sm:inline">{pkBattleScore.active ? 'PK Live' : 'PK'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setIsCreatePollModalOpen(true)}
                     title="Create 30-Second Live Poll"
                     className="h-9 px-3 rounded-full bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
@@ -4785,6 +4920,34 @@ function LiveStreamViewInner({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ⚔️ Host 1v1 Live PK Battle Launcher (Connected to Co-Hosts & Creator Matches) */}
+      {isHost && (
+        <LivePkLauncherModal
+          open={isPkLauncherOpen}
+          onClose={() => setIsPkLauncherOpen(false)}
+          streamId={roomId}
+          hostName={validUserName}
+          hostAvatar={userAvatar}
+          activeBattle={syncedPkBattle}
+          coHosts={multiGuest.activeGuests.map((g) => ({
+            uid: g.userId,
+            name: g.username,
+            avatarUrl: g.avatarUrl,
+          }))}
+          onBattleUpdated={(battle) => {
+            setSyncedPkBattle(battle);
+            if (battle) {
+              setPkBattleScore({
+                active: Boolean(battle.active),
+                host1Score: Number(battle.host1Score || 0),
+                host2Score: Number(battle.host2Score || 0),
+              });
+              setPkTimeLeft(getPkRemainingSeconds(battle));
+            }
+          }}
+        />
       )}
 
       {/* ⚔️ PK Battle MVP Gifter Spotlight & Loser Penalty Spin Wheel Modal */}

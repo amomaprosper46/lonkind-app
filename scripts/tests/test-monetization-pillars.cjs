@@ -594,6 +594,50 @@ async function main() {
     assert.ok(docked.includes('isContactTyping') && docked.includes('read: true'), 'DockedChatWindow must also show typing indicator and mark messages read');
   });
 
+  await runTest('26. Phase 6 Daily Streaks/Missions, Synced Live PK Battle, Creator Media Kit & Unified FLW Webhook', async () => {
+    const streakMod = loadTsModule('src/lib/daily-streaks.ts');
+    const day1 = new Date('2026-12-10T10:00:00Z');
+    const day2 = new Date('2026-12-11T10:00:00Z');
+    const day4 = new Date('2026-12-13T10:00:00Z');
+
+    const r1 = streakMod.computeNextCheckInState(null, day1);
+    assert.strictEqual(r1.alreadyCheckedIn, false);
+    assert.strictEqual(r1.nextState.currentStreak, 1);
+    assert.strictEqual(r1.xpAwarded, 25);
+
+    const dup = streakMod.computeNextCheckInState(r1.nextState, day1);
+    assert.strictEqual(dup.alreadyCheckedIn, true);
+    assert.strictEqual(dup.xpAwarded, 0);
+
+    const r2 = streakMod.computeNextCheckInState(r1.nextState, day2);
+    assert.strictEqual(r2.nextState.currentStreak, 2);
+    assert.strictEqual(r2.xpAwarded, 40);
+
+    const reset = streakMod.computeNextCheckInState(r2.nextState, day4);
+    assert.strictEqual(reset.nextState.currentStreak, 1, 'Missing a day must reset streak cleanly to 1');
+
+    const pkMod = loadTsModule('src/lib/pk-battle.ts');
+    assert.strictEqual(pkMod.computePkPoints(500, false), 500);
+    assert.strictEqual(pkMod.computePkPoints(500, true), 1000, '2X booster must double PK points');
+    assert.strictEqual(pkMod.computePkHost1BarPercent(750, 250), 75);
+    assert.strictEqual(pkMod.determinePkWinner(900, 400), 'host1');
+    assert.strictEqual(pkMod.determinePkWinner(300, 300), 'draw');
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const streakApi = read('src/app/api/retention/streak/route.ts');
+    const pkApi = read('src/app/api/live/pk-battle/route.ts');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const profileView = read('src/components/social/profile-view.tsx');
+    const flwWebhook = read('src/app/api/flutterwave/webhook/route.ts');
+    const rules = read('firestore.rules');
+
+    assert.ok(streakApi.includes('user_retention') && streakApi.includes('runTransaction'), 'Streak API must atomically record 1-per-day check-ins');
+    assert.ok(pkApi.includes('pkBattle') && pkApi.includes('add_points') && liveView.includes('LivePkLauncherModal'), 'Synced Live PK Battle API and launcher must be wired');
+    assert.ok(profileView.includes('CreatorMediaKitModal') && profileView.includes('Media Kit'), 'ProfileView must wire CreatorMediaKitModal');
+    assert.ok(flwWebhook.includes("verifiedTxRef.startsWith('LONKIND_AD_')") && flwWebhook.includes('verifyAndActivateFlutterwaveAdPayment'), 'Main Flutterwave webhook must also settle LONKIND_AD_ payments');
+    assert.ok(rules.includes('match /user_retention/{userId}'), 'firestore.rules must lock user_retention to server-only writes');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

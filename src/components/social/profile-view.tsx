@@ -46,7 +46,9 @@ import ProfileRoast from './profile-roast';
 import AvatarGenerator from './avatar-generator';
 import { ProfileShopTab } from './profile-shop-tab';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import LikesView from './likes-view';
+const CreatorMediaKitModal = dynamic(() => import('./creator-media-kit-modal'), { ssr: false });
 import type { CurrentUser } from './social-dashboard';
 import UnifiedReportDialog from './unified-report-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -175,6 +177,7 @@ const ProfileView = ({
   onStartScheduledLive,
 }: ProfileViewProps) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isMediaKitOpen, setIsMediaKitOpen] = useState(false);
   const [isFriendsDialogOpen, setIsFriendsDialogOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [friendsList, setFriendsList] = useState<any[]>([]);
@@ -488,6 +491,16 @@ const ProfileView = ({
                 </Button>
               )}
 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsMediaKitOpen(true)}
+                className="rounded-xl gap-1.5 font-semibold border-amber-500/35 text-amber-500 hover:bg-amber-500/10"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Media Kit</span>
+              </Button>
+
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -592,6 +605,21 @@ const ProfileView = ({
           </div>
         </CardContent>
       </Card>
+
+      <CreatorMediaKitModal
+        open={isMediaKitOpen}
+        onOpenChange={setIsMediaKitOpen}
+        name={user.name}
+        handle={user.handle}
+        avatarUrl={user.avatarUrl}
+        bio={user.bio}
+        isVerified={Boolean(user.isProfessional)}
+        postsCount={posts.length}
+        friendsCount={liveFriendsCount}
+        reactionsCount={totalReactionsReceived}
+        streakDays={Number((user as any)?.streakDays || 0)}
+        creatorLevelTitle={(user as any)?.creatorLevelTitle || undefined}
+      />
 
       {currentUser && !isCurrentUser && (
         <UnifiedReportDialog

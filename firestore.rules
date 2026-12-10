@@ -841,6 +841,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Phase 6: Daily Check-In Streaks, Creator XP & Missions (Server Admin SDK writes only)
+    match /user_retention/{userId} {
+      allow read: if isSuperAdmin() || isOwner(userId);
+      allow write: if false;
+    }
+
     // Ads Credit Wallet Top-Ups & Ledger (Server API writes only — isolated from Coins/Diamonds)
     match /ad_credit_topups/{topupId} {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);

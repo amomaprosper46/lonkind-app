@@ -19,12 +19,15 @@ import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { Badge } from '../ui/badge';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { compressImage } from '@/lib/image-compression';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
+const DailyStreakWidget = dynamic(() => import('./daily-streak-widget'), { ssr: false });
 import { SponsoredAdCard } from './sponsored-ad-card';
 import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
+import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 
 interface NewPostMedia {
     file: File;
@@ -389,6 +392,17 @@ export default function HomeFeed({
         setIsCreatingPost(true);
 
         try {
+            // Proactive Pre-Publish AI Content Safety Check
+            const safetyCheck = await runPrePublishSafetyCheck('post', newPostContent, Boolean(newPostMedia));
+            if (!safetyCheck.allowed) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Post Blocked by Content Safety',
+                    description: safetyCheck.reason || 'This post violates Lonkind Community Guidelines.',
+                });
+                return;
+            }
+
             let mediaUrl: string | undefined;
             let mediaType: 'image' | 'video' | undefined;
             let geohash: string | undefined;
@@ -471,6 +485,9 @@ export default function HomeFeed({
 
             postData.hashtags = hashtags;
             postData.searchKeywords = searchKeywords;
+            if (safetyCheck.flaggedForReview) {
+                postData.aiModerationFlagged = true;
+            }
             // ─────────────────────────────────────────────────────────────
 
             const newPostRef = await addDoc(collection(db, 'posts'), postData);
@@ -601,6 +618,9 @@ export default function HomeFeed({
                     </Button>
                 </div>
             ) : null}
+
+            {/* Phase 6: Daily Check-In Streak & Creator Missions */}
+            <DailyStreakWidget onGoLive={onGoLive} />
 
             {/* Upcoming Scheduled Lives Horizontal Row */}
             <UpcomingLivesBanner

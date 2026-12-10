@@ -19,6 +19,7 @@ import {
   verifyWebhookSignatureTimingSafe,
   writeSecurityAuditLog,
 } from '@/lib/security-shield';
+import { verifyAndActivateFlutterwaveAdPayment } from '@/lib/ad-flutterwave-verify';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 const FLW_WEBHOOK_HASH =
@@ -97,6 +98,20 @@ export async function POST(req: NextRequest) {
       const paidAmount = Number(verifiedData.amount || 0);
       const paidCurrency = String(verifiedData.currency || 'NGN').toUpperCase();
       const flwTxId = String(verifiedData.id || data.id);
+
+      // ── 1-AD. Direct Flutterwave Ad Campaign (`LONKIND_AD_*`) unified routing ──
+      if (verifiedTxRef.startsWith('LONKIND_AD_')) {
+        const adResult = await verifyAndActivateFlutterwaveAdPayment(flwTxId, verifiedTxRef);
+        if (!adResult.success) {
+          return NextResponse.json({ error: adResult.error }, { status: adResult.status });
+        }
+        return NextResponse.json({
+          received: true,
+          processed: 'direct_ad_campaign',
+          campaignId: adResult.campaignId,
+          alreadyProcessed: adResult.alreadyProcessed,
+        });
+      }
 
       // ── 1A. Lonkind Pro Membership fallback settlement ─────────────────────
       if (verifiedTxRef.startsWith('LONKIND_PRO_')) {
