@@ -9,7 +9,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { X, Minus, Send, Loader2, Mic, Square } from 'lucide-react';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs, doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { cn } from '@/lib/utils';
 import { useDockedChat, DockedChat } from './docked-chat-context';
@@ -25,6 +25,7 @@ interface Message {
     audioUrl?: string;
     imageUrl?: string;
     type: 'text' | 'audio' | 'image';
+    read?: boolean;
     timestamp: any;
 }
 
@@ -39,8 +40,11 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
     const [newMessage, setNewMessage] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [isContactTyping, setIsContactTyping] = useState(false);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastTypingWriteRef = useRef<number>(0);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -70,7 +74,22 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
         findConversation();
     }, [user, chat.contactId]);
 
-    // Listen to messages
+    // Listen to conversation typingIndicator (works even when chat is minimized!)
+    useEffect(() => {
+        if (!conversationId) return;
+        const convoRef = doc(db, 'conversations', conversationId);
+        const unsub = onSnapshot(convoRef, (snap) => {
+            if (!snap.exists()) return;
+            const d = snap.data();
+            const active = Boolean(d?.typingIndicator?.[chat.contactId]);
+            const updatedAt = d?.typingUpdatedAt?.[chat.contactId];
+            const fresh = typeof updatedAt !== 'number' || Date.now() - updatedAt < 8000;
+            setIsContactTyping(active && fresh);
+        });
+        return () => unsub();
+    }, [conversationId, chat.contactId]);
+
+    // Listen to messages & mark incoming unread messages as read whenever window is open
     useEffect(() => {
         if (!conversationId) return;
 
@@ -78,12 +97,29 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
         const q = query(messagesRef, orderBy('timestamp', 'asc'));
 
         const unsubscribe = onSnapshot(q, (querySnapshot) => {
-            const msgs = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Message));
+            const msgs = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() } as Message));
             setMessages(msgs);
+
+            if (user && !chat.isMinimized && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+                const unreadIncoming = msgs.filter((m) => m.senderId && m.senderId !== user.uid && m.read !== true);
+                if (unreadIncoming.length > 0) {
+                    const batch = writeBatch(db);
+                    unreadIncoming.slice(-100).forEach((m) => {
+                        batch.update(doc(db, 'conversations', conversationId, 'messages', m.id), {
+                            read: true,
+                            readAt: serverTimestamp(),
+                        });
+                    });
+                    batch.commit().catch(() => {});
+                    updateDoc(doc(db, 'conversations', conversationId), {
+                        'lastMessage.read': true,
+                    }).catch(() => {});
+                }
+            }
         });
 
         return () => unsubscribe();
-    }, [conversationId]);
+    }, [conversationId, user, chat.isMinimized]);
 
     const ensureConversation = async (): Promise<string | null> => {
         if (conversationId) return conversationId;
@@ -112,8 +148,21 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                 senderId: user.uid,
                 text: newMessage,
                 type: 'text',
+                read: false,
                 timestamp: serverTimestamp(),
             });
+            await updateDoc(doc(db, 'conversations', currentConvoId), {
+                lastMessage: {
+                    text: newMessage.trim().slice(0, 140),
+                    senderId: user.uid,
+                    type: 'text',
+                    read: false,
+                    timestamp: serverTimestamp(),
+                },
+                [`typingIndicator.${user.uid}`]: false,
+            }).catch(() => {});
+            if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+            lastTypingWriteRef.current = 0;
             
             setNewMessage('');
             
@@ -199,7 +248,12 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                             <AvatarImage src={contactAvatar} />
                             <AvatarFallback>{contactName.charAt(0)}</AvatarFallback>
                         </Avatar>
-                        <span className="font-semibold text-sm truncate">{contactName}</span>
+                        <div className="flex flex-col min-w-0">
+                            <span className="font-semibold text-sm truncate">{contactName}</span>
+                            {isContactTyping && (
+                                <span className="text-[10px] font-bold text-emerald-500 animate-pulse">Typing...</span>
+                            )}
+                        </div>
                     </div>
                     <div className="flex items-center gap-1">
                         <Button variant="ghost" size="icon" className="h-6 w-6 text-slate-500 hover:text-foreground" onClick={(e) => { e.stopPropagation(); closeChat(chat.contactId); }}>
@@ -223,7 +277,12 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                         </Avatar>
                         <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-green-500 border-2 border-background" />
                     </div>
-                    <span className="font-semibold text-sm truncate hover:underline cursor-pointer">{contactName}</span>
+                    <div className="flex flex-col min-w-0">
+                        <span className="font-semibold text-sm truncate hover:underline cursor-pointer">{contactName}</span>
+                        {isContactTyping && (
+                            <span className="text-[10px] font-bold text-emerald-500 animate-pulse">Typing...</span>
+                        )}
+                    </div>
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <CallButton
@@ -269,10 +328,27 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                                         ) : (
                                             msg.text
                                         )}
+                                        {isMine && (
+                                            <div className="text-[10px] text-right mt-0.5 opacity-80">
+                                                <span
+                                                    className={msg.read ? 'text-sky-300 font-extrabold tracking-tighter' : 'text-primary-foreground/70'}
+                                                    title={msg.read ? 'Seen' : 'Sent'}
+                                                >
+                                                    {msg.read ? '✓✓' : '✓'}
+                                                </span>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             );
                         })}
+                        {isContactTyping && (
+                            <div className="flex justify-start">
+                                <div className="bg-muted text-emerald-500 text-xs font-semibold px-3 py-1.5 rounded-2xl rounded-bl-sm animate-pulse">
+                                    Typing...
+                                </div>
+                            </div>
+                        )}
                         <div ref={messagesEndRef} />
                     </div>
                 </ScrollArea>
@@ -285,7 +361,32 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                             disabled={isRecording || isSending}
                             className="rounded-full bg-muted/50 border-transparent focus-visible:ring-0 h-9 text-xs"
                             value={newMessage}
-                            onChange={(e) => setNewMessage(e.target.value)}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setNewMessage(val);
+                                if (!conversationId || !user) return;
+                                if (!val.trim()) {
+                                    updateDoc(doc(db, 'conversations', conversationId), {
+                                        [`typingIndicator.${user.uid}`]: false,
+                                    }).catch(() => {});
+                                    return;
+                                }
+                                const now = Date.now();
+                                if (now - lastTypingWriteRef.current > 1200) {
+                                    lastTypingWriteRef.current = now;
+                                    updateDoc(doc(db, 'conversations', conversationId), {
+                                        [`typingIndicator.${user.uid}`]: true,
+                                        [`typingUpdatedAt.${user.uid}`]: now,
+                                    }).catch(() => {});
+                                }
+                                if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                                typingTimeoutRef.current = setTimeout(() => {
+                                    lastTypingWriteRef.current = 0;
+                                    updateDoc(doc(db, 'conversations', conversationId), {
+                                        [`typingIndicator.${user.uid}`]: false,
+                                    }).catch(() => {});
+                                }, 2500);
+                            }}
                         />
                         <Button
                             type="button"

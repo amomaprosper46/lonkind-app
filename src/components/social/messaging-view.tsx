@@ -11,7 +11,7 @@ import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { formatDistanceToNow } from 'date-fns';
-import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, arrayUnion, writeBatch } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 // duplicate arrayUnion import removed
 import { CallButton } from '@/components/social/CallButton';
@@ -23,53 +23,106 @@ import { MessageActionMenu } from '@/components/social/MessageActionMenu';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 
+function isParticipantTyping(convo: Conversation | null | undefined, uid?: string): boolean {
+    if (!convo || !uid) return false;
+    if (!convo.typingIndicator?.[uid]) return false;
+    const updatedAt = convo.typingUpdatedAt?.[uid];
+    if (typeof updatedAt === 'number' && Date.now() - updatedAt > 8000) {
+        return false;
+    }
+    return true;
+}
+
 function ConversationListItem({
     convo,
     otherUser,
+    currentUserUid,
     isSelected,
     onSelect,
     lastMessageText,
 }: {
     convo: Conversation;
     otherUser: { uid: string; name: string; avatarUrl: string; handle?: string; isProfessional?: boolean; badges?: string[] };
+    currentUserUid?: string;
     isSelected: boolean;
     onSelect: (convo: Conversation) => void;
     lastMessageText: (convo: Conversation) => string;
 }) {
     const liveOther = useLiveUserProfile(otherUser.uid, otherUser.avatarUrl, otherUser.name, otherUser.handle);
     const displayHandle = liveOther.handle !== 'member' ? liveOther.handle : otherUser.handle;
+    const typingNow = isParticipantTyping(convo, otherUser.uid);
+    const lastIsOwn = Boolean(currentUserUid && convo.lastMessage?.senderId === currentUserUid);
+    const hasUnreadIncoming = Boolean(
+        currentUserUid &&
+        convo.lastMessage &&
+        convo.lastMessage.senderId &&
+        convo.lastMessage.senderId !== currentUserUid &&
+        convo.lastMessage.read !== true
+    );
 
     return (
         <div
             className={`flex items-center p-4 cursor-pointer border-b border-border/50 hover:bg-accent/50 transition-colors ${isSelected ? 'bg-accent' : ''}`}
             onClick={() => onSelect(convo)}
         >
-            <Avatar className="h-12 w-12">
-                <AvatarImage src={liveOther.avatarUrl} alt={liveOther.name || 'User'} />
-                <AvatarFallback>{liveOther.name?.charAt(0) || '?'}</AvatarFallback>
-            </Avatar>
+            <div className="relative shrink-0">
+                <Avatar className="h-12 w-12">
+                    <AvatarImage src={liveOther.avatarUrl} alt={liveOther.name || 'User'} />
+                    <AvatarFallback>{liveOther.name?.charAt(0) || '?'}</AvatarFallback>
+                </Avatar>
+                {typingNow && (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-emerald-500 border-2 border-background animate-pulse" title="Typing..." />
+                )}
+            </div>
             <div className="ml-4 flex-1 overflow-hidden">
-                <div className="flex justify-between items-center select-none">
+                <div className="flex justify-between items-center select-none gap-2">
                     <div className="flex items-center gap-1 overflow-hidden">
                         {displayHandle ? (
-                            <Link href={`/profile/${displayHandle}`} className="font-semibold truncate hover:underline" onClick={(e) => e.stopPropagation()}>
+                            <Link href={`/profile/${displayHandle}`} className={cn("truncate hover:underline", hasUnreadIncoming ? "font-extrabold text-foreground" : "font-semibold")} onClick={(e) => e.stopPropagation()}>
                                 {liveOther.name || 'Unknown'}
                             </Link>
                         ) : (
-                            <p className="font-semibold truncate">{liveOther.name || 'Unknown'}</p>
+                            <p className={cn("truncate", hasUnreadIncoming ? "font-extrabold text-foreground" : "font-semibold")}>{liveOther.name || 'Unknown'}</p>
                         )}
                         {(liveOther.isProfessional || otherUser.isProfessional || displayHandle === 'admin_lonkind') && (
                             <BadgeCheck className="h-4 w-4 text-primary shrink-0" />
                         )}
                     </div>
-                    {convo.lastMessage?.timestamp && (
-                        <p className="text-xs text-muted-foreground whitespace-nowrap">
+                    {convo.lastMessage?.timestamp?.toDate && (
+                        <p className={cn("text-xs whitespace-nowrap", hasUnreadIncoming ? "text-emerald-500 font-semibold" : "text-muted-foreground")}>
                             {formatDistanceToNow(convo.lastMessage.timestamp.toDate(), { addSuffix: true })}
                         </p>
                     )}
                 </div>
-                <div className="flex justify-between items-center">
-                    <p className="text-sm text-muted-foreground truncate">{lastMessageText(convo)}</p>
+                <div className="flex justify-between items-center gap-2 mt-0.5">
+                    {typingNow ? (
+                        <div className="flex items-center gap-1.5 text-sm font-semibold text-emerald-500 truncate">
+                            <span>Typing</span>
+                            <span className="inline-flex items-center gap-0.5">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '0ms' }} />
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '150ms' }} />
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+                            </span>
+                        </div>
+                    ) : (
+                        <p className={cn("text-sm truncate flex items-center gap-1", hasUnreadIncoming ? "text-foreground font-semibold" : "text-muted-foreground")}>
+                            {lastIsOwn && (
+                                <span
+                                    className={cn(
+                                        "text-xs font-extrabold tracking-tighter shrink-0",
+                                        convo.lastMessage?.read ? "text-sky-400" : "text-muted-foreground/70"
+                                    )}
+                                    title={convo.lastMessage?.read ? 'Seen' : 'Sent'}
+                                >
+                                    {convo.lastMessage?.read ? '✓✓' : '✓'}
+                                </span>
+                            )}
+                            <span className="truncate">{lastMessageText(convo)}</span>
+                        </p>
+                    )}
+                    {hasUnreadIncoming && !typingNow && (
+                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shrink-0" title="Unread message" />
+                    )}
                 </div>
             </div>
         </div>
@@ -79,10 +132,12 @@ function ConversationListItem({
 function ActiveChatHeader({
     otherUser,
     conversationId,
+    isOtherTyping,
     onBack,
 }: {
     otherUser?: { uid: string; name: string; avatarUrl: string; handle?: string; isProfessional?: boolean; badges?: string[] };
     conversationId?: string;
+    isOtherTyping?: boolean;
     onBack: () => void;
 }) {
     const liveOther = useLiveUserProfile(otherUser?.uid, otherUser?.avatarUrl, otherUser?.name, otherUser?.handle);
@@ -123,7 +178,11 @@ function ActiveChatHeader({
                             <BadgeCheck className="h-4 w-4 text-primary shrink-0" />
                         )}
                     </div>
-                    <span className="text-[11px] text-emerald-500 font-medium">Audio & Video Call Ready</span>
+                    {isOtherTyping ? (
+                        <span className="text-[11px] text-emerald-500 font-bold animate-pulse">Typing...</span>
+                    ) : (
+                        <span className="text-[11px] text-emerald-500 font-medium">Audio & Video Call Ready</span>
+                    )}
                 </div>
             </div>
             <CallButton
@@ -142,10 +201,17 @@ export interface Conversation {
     id: string;
     participants: { uid: string; name: string; avatarUrl: string; handle?: string; isProfessional?: boolean; badges?: string[]; }[];
     participantUids: string[];
-    lastMessage: { text?: string; type: 'text' | 'audio', timestamp: any;
-    deletedFor?: string[]; } | null;
-    unreadCount?: number; 
+    lastMessage: {
+        text?: string;
+        type: 'text' | 'audio' | 'image';
+        timestamp: any;
+        senderId?: string;
+        read?: boolean;
+        deletedFor?: string[];
+    } | null;
+    unreadCount?: number;
     typingIndicator?: { [key: string]: boolean };
+    typingUpdatedAt?: { [key: string]: number };
 }
 
 interface Message {
@@ -157,6 +223,8 @@ interface Message {
     audioDurationSec?: number;
     type: 'text' | 'audio' | 'image';
     timestamp: any;
+    read?: boolean;
+    readAt?: any;
     deletedFor?: string[];
 }
 
@@ -262,9 +330,9 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
           <p className={`text-xs mt-1 text-right flex items-center justify-end gap-1 ${isOwn ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
             <span>{new Date(msg.timestamp.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             {isOwn && (
-              <span className="ml-1 inline-flex items-center" title={msg.read ? 'Read' : 'Delivered'}>
+              <span className="ml-1 inline-flex items-center" title={msg.read ? 'Seen' : 'Sent'}>
                 {msg.read ? (
-                  <span className="text-emerald-400 font-extrabold text-xs tracking-tighter">✓✓</span>
+                  <span className="text-sky-300 font-extrabold text-xs tracking-tighter">✓✓</span>
                 ) : (
                   <span className="text-primary-foreground/70 text-xs">✓</span>
                 )}
@@ -315,6 +383,21 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
     
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const lastTypingWriteRef = useRef<number>(0);
+    const selectedConvoIdRef = useRef<string | null>(null);
+
+    // Always read live conversation metadata (typingIndicator, lastMessage.read) instead of a stale snapshot
+    const activeConversation = selectedConversation
+        ? conversations.find((c) => c.id === selectedConversation.id) || selectedConversation
+        : null;
+    selectedConvoIdRef.current = activeConversation?.id || null;
+
+    // Periodic 3-second tick so stale typing indicators (>8s) automatically clear in UI even if peer closed tab
+    const [, setTypingTick] = useState(0);
+    useEffect(() => {
+        const iv = setInterval(() => setTypingTick((t) => t + 1), 3000);
+        return () => clearInterval(iv);
+    }, []);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -327,31 +410,58 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
     useEffect(() => {
         if (!user) return;
 
-        if (user) {
         initUserKeys(user.uid, db).catch(console.error);
-      }
         const q = query(conversationsRef, where('participantUids', 'array-contains', user.uid));
 
-        let messageUnsubscribes: (() => void)[] = [];
+        // Keep persistent maps across conversation metadata updates so typingIndicator changes NEVER tear down message listeners!
+        const convosMap = new Map<string, Conversation>();
+        const lastMsgUnsubs = new Map<string, () => void>();
+        const participantsCache = new Map<string, Conversation['participants']>();
+        let didAutoSelectInitial = false;
+
+        const publishSorted = () => {
+            const list = Array.from(convosMap.values()).sort((a, b) => {
+                const timeA = a.lastMessage?.timestamp?.toMillis?.() || 0;
+                const timeB = b.lastMessage?.timestamp?.toMillis?.() || 0;
+                return timeB - timeA;
+            });
+            setConversations(list);
+            if (!didAutoSelectInitial && initialConversationId) {
+                const match = list.find((c) => c.id === initialConversationId);
+                if (match) {
+                    didAutoSelectInitial = true;
+                    setSelectedConversation(match);
+                }
+            }
+            setIsLoading(false);
+        };
 
         const unsubscribe = onSnapshot(q, async (querySnapshot) => {
-            messageUnsubscribes.forEach(unsub => unsub());
-            messageUnsubscribes = [];
-
             if (querySnapshot.empty) {
+                lastMsgUnsubs.forEach((unsub) => unsub());
+                lastMsgUnsubs.clear();
+                convosMap.clear();
                 setConversations([]);
                 setIsLoading(false);
                 return;
             }
 
-            const convosMap = new Map<string, Conversation>();
-            let pendingUpdates = querySnapshot.docs.length;
+            const activeIds = new Set(querySnapshot.docs.map((d) => d.id));
+            // Clean up listeners for any deleted conversations
+            for (const [id, unsub] of lastMsgUnsubs.entries()) {
+                if (!activeIds.has(id)) {
+                    unsub();
+                    lastMsgUnsubs.delete(id);
+                    convosMap.delete(id);
+                }
+            }
 
             for (const docSnap of querySnapshot.docs) {
                 const data = docSnap.data();
-                
-                let participants = data.participants || [];
+
+                let participants = data.participants || participantsCache.get(docSnap.id) || [];
                 if (participants.length === 0 && data.participantUids) {
+                    participants = [];
                     for (const uid of data.participantUids) {
                         if (uid === user.uid) {
                             participants.push({ uid, name: user.displayName || 'You', avatarUrl: user.photoURL || '' });
@@ -370,88 +480,118 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
                         }
                     }
                 }
+                participantsCache.set(docSnap.id, participants);
 
-                const convoBase: Conversation = {
+                const prev = convosMap.get(docSnap.id);
+                const convoUpdated: Conversation = {
                     id: docSnap.id,
                     participants,
-                    participantUids: data.participantUids,
-                    lastMessage: null,
+                    participantUids: data.participantUids || [],
+                    lastMessage: prev?.lastMessage || data.lastMessage || null,
                     typingIndicator: data.typingIndicator || {},
+                    typingUpdatedAt: data.typingUpdatedAt || {},
                 };
-                convosMap.set(docSnap.id, convoBase);
+                convosMap.set(docSnap.id, convoUpdated);
 
-                const lastMessageQuery = query(collection(db, 'conversations', docSnap.id, 'messages'), orderBy('timestamp', 'desc'), limit(1));
-                
-                const unsubMsg = onSnapshot(lastMessageQuery, (lastMessageSnapshot) => {
-                    const lastMessage = lastMessageSnapshot.empty ? null : lastMessageSnapshot.docs[0].data();
-                    
-                    const updatedConvo: Conversation = {
-                        ...convosMap.get(docSnap.id)!,
-                        lastMessage: lastMessage ? { 
-                            text: lastMessage.text, 
-                            type: lastMessage.type || 'text', 
-                            timestamp: lastMessage.timestamp 
-                        } : { text: 'No messages yet', type: 'text', timestamp: null },
-                    };
-                    
-                    convosMap.set(docSnap.id, updatedConvo);
-                    
-                    const newConversationsList = Array.from(convosMap.values()).sort((a, b) => {
-                        const timeA = a.lastMessage?.timestamp?.toMillis() || 0;
-                        const timeB = b.lastMessage?.timestamp?.toMillis() || 0;
-                        return timeB - timeA;
-                    });
-                    
-                    setConversations(newConversationsList);
-
-                    if (pendingUpdates > 0) {
-                        pendingUpdates--;
-                        if (pendingUpdates === 0) {
-                            if (initialConversationId) {
-                                const convoToSelect = newConversationsList.find(c => c.id === initialConversationId);
-                                if (convoToSelect) {
-                                    setSelectedConversation(convoToSelect);
-                                }
-                            }
+                // Attach per-conversation last-message listener ONCE per conversation ID
+                if (!lastMsgUnsubs.has(docSnap.id)) {
+                    const lastMessageQuery = query(
+                        collection(db, 'conversations', docSnap.id, 'messages'),
+                        orderBy('timestamp', 'desc'),
+                        limit(1)
+                    );
+                    const unsubMsg = onSnapshot(
+                        lastMessageQuery,
+                        (lastMessageSnapshot) => {
+                            const lastMsgDoc = lastMessageSnapshot.empty ? null : lastMessageSnapshot.docs[0].data();
+                            const cur = convosMap.get(docSnap.id);
+                            if (!cur) return;
+                            convosMap.set(docSnap.id, {
+                                ...cur,
+                                lastMessage: lastMsgDoc
+                                    ? {
+                                          text: lastMsgDoc.text,
+                                          type: lastMsgDoc.type || 'text',
+                                          timestamp: lastMsgDoc.timestamp,
+                                          senderId: lastMsgDoc.senderId,
+                                          read: Boolean(lastMsgDoc.read),
+                                      }
+                                    : { text: 'No messages yet', type: 'text', timestamp: null },
+                            });
+                            publishSorted();
+                        },
+                        (error) => {
+                            console.error('Error fetching last message:', error);
                             setIsLoading(false);
                         }
-                    }
-                }, (error) => {
-                    console.error('Error fetching last message:', error);
-                    if (pendingUpdates > 0) {
-                        pendingUpdates--;
-                        if (pendingUpdates === 0) {
-                            setIsLoading(false);
-                        }
-                    }
-                });
-
-                messageUnsubscribes.push(unsubMsg);
+                    );
+                    lastMsgUnsubs.set(docSnap.id, unsubMsg);
+                }
             }
+
+            publishSorted();
         });
 
         return () => {
             unsubscribe();
-            messageUnsubscribes.forEach(unsub => unsub());
+            lastMsgUnsubs.forEach((unsub) => unsub());
+            lastMsgUnsubs.clear();
         };
     }, [user, initialConversationId]);
 
-    // Duplicate long‑press state removed – already defined earlier
+    // Decrypt incoming messages & immediately mark unread incoming messages as SEEN (read: true)
+    const activeConvoId = activeConversation?.id || null;
+    const activeParticipantUidsKey = activeConversation?.participantUids?.join(',') || '';
 
-    // Decrypt incoming messages
     useEffect(() => {
-        if (!selectedConversation) return;
-        const messagesRef = collection(db, 'conversations', selectedConversation.id, 'messages');
+        if (!activeConvoId || !user) return;
+        const participantUids = activeParticipantUidsKey.split(',').filter(Boolean);
+        const messagesRef = collection(db, 'conversations', activeConvoId, 'messages');
         const q = query(messagesRef, orderBy('timestamp', 'asc'));
 
+        const markUnreadAsSeen = async (docsToCheck: { id: string; data: any }[]) => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            const unreadIncoming = docsToCheck.filter(
+                (m) => m.data.senderId && m.data.senderId !== user.uid && m.data.read !== true
+            );
+            if (unreadIncoming.length === 0) return;
+
+            try {
+                // Batch-mark incoming messages as read (chunks of 400 max for Firestore safety)
+                const batch = writeBatch(db);
+                unreadIncoming.slice(-100).forEach((m) => {
+                    batch.update(doc(db, 'conversations', activeConvoId, 'messages', m.id), {
+                        read: true,
+                        readAt: serverTimestamp(),
+                    });
+                });
+                await batch.commit();
+                // Also sync conversation lastMessage.read flag for instant inbox badge clearing
+                await updateDoc(doc(db, 'conversations', activeConvoId), {
+                    'lastMessage.read': true,
+                }).catch(() => {});
+            } catch (err) {
+                console.warn('Could not mark messages as read:', err);
+            }
+        };
+
+        let latestRawDocs: { id: string; data: any }[] = [];
+
         const unsubscribe = onSnapshot(q, async (querySnapshot) => {
-            const rawMsgs = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Message));
+            latestRawDocs = querySnapshot.docs.map((d) => ({ id: d.id, data: d.data() }));
+            const rawMsgs = latestRawDocs.map((d) => ({ id: d.id, ...d.data } as Message));
+
+            // Immediately mark incoming unread messages as read when receiver has this chat open
+            markUnreadAsSeen(latestRawDocs);
+
             // Decrypt text messages
             const decryptedMsgs = await Promise.all(
                 rawMsgs.map(async (msg) => {
                     if (msg.type === 'text' && msg.text) {
                         try {
-                            const otherUid = msg.senderId === user?.uid ? selectedConversation.participantUids.find(id => id !== user?.uid) : msg.senderId;
+                            const otherUid = msg.senderId === user.uid
+                                ? participantUids.find((id) => id !== user.uid)
+                                : msg.senderId;
                             const pubKey = otherUid ? await getPublicKey(otherUid, db) : null;
                             const plain = await decryptMessage(msg.text, pubKey);
                             return { ...msg, text: plain };
@@ -466,28 +606,72 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
             setMessages(decryptedMsgs);
         });
 
-        return () => unsubscribe();
-    }, [selectedConversation, user]);
+        const handleVisible = () => {
+            if (document.visibilityState === 'visible') {
+                markUnreadAsSeen(latestRawDocs);
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisible);
+
+        return () => {
+            unsubscribe();
+            document.removeEventListener('visibilitychange', handleVisible);
+        };
+    }, [activeConvoId, activeParticipantUidsKey, user]);
+
+    // Clear own typing indicator cleanly on unmount or conversation switch
+    useEffect(() => {
+        return () => {
+            if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+            if (user?.uid && selectedConvoIdRef.current) {
+                updateDoc(doc(db, 'conversations', selectedConvoIdRef.current), {
+                    [`typingIndicator.${user.uid}`]: false,
+                }).catch(() => {});
+            }
+        };
+    }, [activeConvoId, user?.uid]);
 
     const handleSelectConversation = (conversation: Conversation) => {
         setSelectedConversation(conversation);
     };
-    
-    const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setNewMessage(e.target.value);
-        if (!selectedConversation || !user) return;
 
-        updateDoc(doc(db, 'conversations', selectedConversation.id), {
-            [`typingIndicator.${user.uid}`]: true
-        }).catch(console.error);
+    const clearMyTyping = (convoId: string) => {
+        if (!user) return;
+        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+        lastTypingWriteRef.current = 0;
+        updateDoc(doc(db, 'conversations', convoId), {
+            [`typingIndicator.${user.uid}`]: false,
+        }).catch(() => {});
+    };
+
+    const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const val = e.target.value;
+        setNewMessage(val);
+        if (!activeConversation || !user) return;
+
+        if (!val.trim()) {
+            clearMyTyping(activeConversation.id);
+            return;
+        }
+
+        const now = Date.now();
+        if (now - lastTypingWriteRef.current > 1200) {
+            lastTypingWriteRef.current = now;
+            updateDoc(doc(db, 'conversations', activeConversation.id), {
+                [`typingIndicator.${user.uid}`]: true,
+                [`typingUpdatedAt.${user.uid}`]: now,
+            }).catch(() => {});
+        }
 
         if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
+        const targetConvoId = activeConversation.id;
         typingTimeoutRef.current = setTimeout(() => {
-            updateDoc(doc(db, 'conversations', selectedConversation.id), {
-                [`typingIndicator.${user.uid}`]: false
-            }).catch(console.error);
-        }, 2000);
+            lastTypingWriteRef.current = 0;
+            updateDoc(doc(db, 'conversations', targetConvoId), {
+                [`typingIndicator.${user.uid}`]: false,
+            }).catch(() => {});
+        }, 2500);
     };
 
     
@@ -540,15 +724,24 @@ const handleSendMessage = async () => {
                     senderId: user.uid,
                     text: encryptedText,
                     type: 'text',
+                    read: false,
                     timestamp: serverTimestamp(),
                 });
+                await updateDoc(doc(db, 'conversations', selectedConversation.id), {
+                    lastMessage: {
+                        text: newMessage.trim().slice(0, 140),
+                        senderId: user.uid,
+                        type: 'text',
+                        read: false,
+                        timestamp: serverTimestamp(),
+                    },
+                    [`typingIndicator.${user.uid}`]: false,
+                }).catch(() => {});
             }
             
             // Clear typing state immediately
             if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-            updateDoc(doc(db, 'conversations', selectedConversation.id), {
-                [`typingIndicator.${user.uid}`]: false
-            }).catch(console.error);
+            lastTypingWriteRef.current = 0;
 
             setNewMessage('');
             
@@ -585,8 +778,18 @@ const handleSendMessage = async () => {
                 audioUrl: downloadURL,
                 audioDurationSec: durationSec ?? recordingSeconds,
                 type: 'audio',
+                read: false,
                 timestamp: serverTimestamp(),
             });
+            await updateDoc(doc(db, 'conversations', selectedConversation.id), {
+                lastMessage: {
+                    text: '🎙️ Voice note',
+                    senderId: user.uid,
+                    type: 'audio',
+                    read: false,
+                    timestamp: serverTimestamp(),
+                },
+            }).catch(() => {});
 
             setAudioBlob(null);
             setRecordingSeconds(0);
@@ -627,8 +830,18 @@ const handleSendMessage = async () => {
                 imageUrl: downloadURL,
                 text: newMessage.trim() || undefined,
                 type: 'image',
+                read: false,
                 timestamp: serverTimestamp(),
             });
+            await updateDoc(doc(db, 'conversations', selectedConversation.id), {
+                lastMessage: {
+                    text: newMessage.trim() || '📷 Sent a photo',
+                    senderId: user.uid,
+                    type: 'image',
+                    read: false,
+                    timestamp: serverTimestamp(),
+                },
+            }).catch(() => {});
 
             setNewMessage('');
         } catch (err) {
@@ -788,7 +1001,8 @@ const handleSendMessage = async () => {
                                         key={convo.id}
                                         convo={convo}
                                         otherUser={otherUser}
-                                        isSelected={selectedConversation?.id === convo.id}
+                                        currentUserUid={user?.uid}
+                                        isSelected={activeConversation?.id === convo.id}
                                         onSelect={handleSelectConversation}
                                         lastMessageText={lastMessageText}
                                     />
@@ -799,12 +1013,13 @@ const handleSendMessage = async () => {
                 </div>
 
                 {/* Chat Window */}
-                <div className={cn("flex flex-col bg-secondary/30 transition-all", selectedConversation ? "w-full md:w-2/3" : "hidden md:flex md:w-2/3")}>
-                    {selectedConversation ? (
+                <div className={cn("flex flex-col bg-secondary/30 transition-all", activeConversation ? "w-full md:w-2/3" : "hidden md:flex md:w-2/3")}>
+                    {activeConversation ? (
                         <>
                             <ActiveChatHeader
-                                otherUser={getOtherParticipant(selectedConversation)}
-                                conversationId={selectedConversation.id}
+                                otherUser={getOtherParticipant(activeConversation)}
+                                conversationId={activeConversation.id}
+                                isOtherTyping={isParticipantTyping(activeConversation, getOtherParticipant(activeConversation)?.uid)}
                                 onBack={() => setSelectedConversation(null)}
                             />
                             <ScrollArea className="flex-1 p-4">
@@ -859,12 +1074,12 @@ const handleSendMessage = async () => {
                         setActionMenuOpen(false);
                       }}
                     />
-                                {selectedConversation && user && getOtherParticipant(selectedConversation) && selectedConversation.typingIndicator?.[getOtherParticipant(selectedConversation)!.uid] && (
-                                     <div className="flex items-center gap-2 text-muted-foreground p-3 max-w-[80px] bg-background shadow-sm rounded-xl">
+                                {activeConversation && user && isParticipantTyping(activeConversation, getOtherParticipant(activeConversation)?.uid) && (
+                                     <div className="flex items-center gap-2 text-muted-foreground p-3 max-w-[96px] bg-background shadow-sm rounded-xl">
                                          <div className="flex space-x-1 mx-auto">
-                                           <div className="w-2 h-2 bg-muted-foreground/50 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                                           <div className="w-2 h-2 bg-muted-foreground/50 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                                           <div className="w-2 h-2 bg-muted-foreground/50 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                                           <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                                           <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                                           <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
                                          </div>
                                      </div>
                                  )}

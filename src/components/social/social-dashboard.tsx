@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords } from 'lucide-react';
+import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords, Volume2, VolumeX } from 'lucide-react';
 import type { Post, ReactionType } from './post-card';
 import { Input } from '@/components/ui/input';
 import { db, storage, auth } from '@/lib/firebase';
@@ -14,7 +14,16 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { type User as FirebaseUser, updateProfile, deleteUser } from 'firebase/auth';
 import Link from 'next/link';
 import { requestNotificationPermission, setupForegroundMessageListener } from '@/lib/fcm';
+import {
+    initNotificationAudioUnlock,
+    playNotificationSound,
+    isNotificationSoundMuted,
+    setNotificationSoundMuted,
+    subscribeNotificationSoundPref,
+} from '@/lib/notification-sound';
 import { sendPushNotification } from '@/app/actions/sendNotification';
+import { NotificationPermission } from '@/components/NotificationPermission';
+import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 import Image from 'next/image';
 import { toast } from '@/hooks/use-toast';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -38,8 +47,11 @@ import { DockedChatProvider, useDockedChat } from './docked-chat-context';
 
 // Dynamically code-split heavy overlays & secondary screens so initial Home Feed paints fast
 const SuperGiftOverlay = dynamic(() => import('./super-gift-overlay'), { ssr: false });
+const DeviceApprovalPrompt = dynamic(
+  () => import('./device-approval-prompt').then((m) => m.DeviceApprovalPrompt),
+  { ssr: false }
+);
 const DockedChatContainer = dynamic(() => import('./docked-chat-container'), { ssr: false });
-const IncomingCallOverlay = dynamic(() => import('./incoming-call-overlay'), { ssr: false });
 const AccountSecurityDialog = dynamic(
   () => import('./account-security-dialog').then((m) => m.AccountSecurityDialog),
   { ssr: false }
@@ -441,6 +453,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>('unsupported');
+  const [notifSoundMuted, setNotifSoundMuted] = useState(false);
+
+  useEffect(() => {
+    initNotificationAudioUnlock();
+    setNotifSoundMuted(isNotificationSoundMuted());
+    return subscribeNotificationSoundPref(setNotifSoundMuted);
+  }, []);
   
   const [selectedPostForComments, setSelectedPostForComments] = useState<Post | null>(null);
   const [sentFriendRequests, setSentFriendRequests] = useState<Set<string>>(new Set());
@@ -728,10 +747,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             setPushPermission('unsupported');
         }
 
-        const notifTimer = setTimeout(() => {
+        let unsubForeground: (() => void) | null = null;
+        const notifTimer = setTimeout(async () => {
             if (!cancelled && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
                 requestNotificationPermission(currentUser.uid);
-                setupForegroundMessageListener((title, body) => {
+                unsubForeground = await setupForegroundMessageListener((title, body) => {
                     toast({ title, description: body });
                 });
             }
@@ -740,10 +760,65 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         // Keep only truly live-changing collections (notifications & friend requests) on real-time listeners.
         const notifsRef = collection(db, 'users', currentUser.uid, 'notifications');
         const q = query(notifsRef, orderBy('timestamp', 'desc'), limit(20));
+        let isInitialNotifsSnapshot = true;
         const unsubNotifs = onSnapshot(q, (snapshot) => {
             const notifs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Notification));
             setNotifications(notifs);
             setUnreadNotifications(notifs.filter(n => !n.read).length);
+
+            if (isInitialNotifsSnapshot) {
+                isInitialNotifsSnapshot = false;
+                return;
+            }
+
+            // Play Lonkind's custom notification chime & show a toast for newly arrived unread alerts
+            const newlyAdded = snapshot
+                .docChanges()
+                .filter((change) => change.type === 'added')
+                .map((change) => ({ id: change.doc.id, ...change.doc.data() } as Notification))
+                .filter((n) => !n.read);
+
+            if (newlyAdded.length > 0) {
+                const latest = newlyAdded[0];
+                const actor = latest.fromUser?.name || 'Lonkind';
+                let title = 'New Notification';
+                let description = latest.message || 'You have a new update on Lonkind.';
+
+                if (latest.type === 'new_reaction') {
+                    title = 'New Reaction';
+                    description = `${actor} reacted to your post.`;
+                } else if (latest.type === 'new_comment') {
+                    title = `${actor} commented`;
+                    description = latest.commentText ? `"${latest.commentText.slice(0, 70)}"` : 'Commented on your post.';
+                } else if (latest.type === 'new_follower') {
+                    title = 'New Follower';
+                    description = `${actor} started following you.`;
+                } else if (latest.type === 'friend_request') {
+                    title = 'Friend Request';
+                    description = `${actor} sent you a friend request.`;
+                } else if (latest.type === 'friend_request_accepted' || latest.type === 'follow_request_accepted') {
+                    title = 'Request Accepted';
+                    description = `${actor} accepted your request.`;
+                } else if (latest.type === 'new_message') {
+                    title = `New message from ${actor}`;
+                    description = latest.messageSnippet ? `"${latest.messageSnippet.slice(0, 70)}"` : 'Sent you a message.';
+                } else if (latest.type === 'payout_approved') {
+                    title = 'Payout Approved';
+                    description = `Your payout of ${latest.currency || 'NGN'} ${latest.amount?.toLocaleString() || ''} has been processed.`;
+                } else if (latest.type === 'payout_rejected') {
+                    title = 'Payout Update';
+                    description = latest.reason || 'Your payout request could not be processed.';
+                } else if (latest.type === 'scheduled_live_started') {
+                    title = `${actor} is LIVE now`;
+                    description = latest.streamTitle || 'Tap to join the broadcast!';
+                } else if (latest.type === 'group_post') {
+                    title = latest.groupName || 'Group Update';
+                    description = `${actor} posted in ${latest.groupName || 'your group'}.`;
+                }
+
+                void playNotificationSound({ dedupeKey: latest.id });
+                toast({ title, description });
+            }
         });
 
         const friendRequestsRef = collection(db, 'users', currentUser.uid, 'friendRequests');
@@ -827,6 +902,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             clearTimeout(notifTimer);
             clearTimeout(userStateTimer);
             clearTimeout(sidebarTimer);
+            if (unsubForeground) unsubForeground();
             unsubNotifs();
             unsubRequests();
         };
@@ -972,6 +1048,18 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   
     const handleComment = async (postId: string, commentText: string) => {
        if (!currentUser) return false;
+
+       // Proactive Pre-Publish AI Content Safety Check for comments
+       const safetyCheck = await runPrePublishSafetyCheck('comment', commentText, false);
+       if (!safetyCheck.allowed) {
+           toast({
+               variant: 'destructive',
+               title: 'Comment Blocked by Content Safety',
+               description: safetyCheck.reason || 'This comment violates Lonkind Community Guidelines.',
+           });
+           return false;
+       }
+
        const postDoc = await getDoc(doc(db, 'posts', postId));
        if(!postDoc.exists()) return false;
        const postData = postDoc.data() as Post;
@@ -1503,6 +1591,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 />
             )}
             <SuperGiftOverlay />
+            <DeviceApprovalPrompt uid={currentUser?.uid} />
             {/* Mobile Fullscreen Header (Only shows when in a feature like Messages, Profile, Settings) */}
             {isMobileFullscreenFeature && (
                 <div className="md:hidden sticky top-0 z-50 w-full bg-background/95 backdrop-blur-xl border-b border-border/60 flex items-center h-14 px-4 shadow-sm">
@@ -1668,8 +1757,33 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 }}
                             >
                                 <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/60 mb-1">
-                                    <span className="font-semibold text-sm">Notifications</span>
-                                    {unreadNotifications > 0 && <span className="text-xs text-indigo-400 font-medium">{unreadNotifications} new</span>}
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-semibold text-sm">Notifications</span>
+                                        {unreadNotifications > 0 && <span className="text-xs text-indigo-400 font-medium">{unreadNotifications} new</span>}
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        title={notifSoundMuted ? 'Unmute notification sound' : 'Mute notification sound'}
+                                        onClick={() => {
+                                            const nextMuted = !notifSoundMuted;
+                                            setNotificationSoundMuted(nextMuted);
+                                            setNotifSoundMuted(nextMuted);
+                                            if (!nextMuted) {
+                                                void playNotificationSound({ force: true });
+                                            }
+                                            toast({
+                                                title: nextMuted ? 'Notification Sound Muted' : 'Notification Sound On',
+                                                description: nextMuted
+                                                    ? 'In-app alerts will arrive silently.'
+                                                    : 'Lonkind chime will play for new notifications.',
+                                            });
+                                        }}
+                                        className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                    >
+                                        {notifSoundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5 text-indigo-400" />}
+                                    </Button>
                                 </div>
                                 {pushPermission === 'default' && currentUser?.uid && (
                                     <div className="mx-1 mb-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between gap-2">
@@ -1684,10 +1798,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                 if (typeof window !== 'undefined' && 'Notification' in window) {
                                                     setPushPermission(Notification.permission);
                                                     if (Notification.permission === 'granted') {
-                                                        setupForegroundMessageListener((title, body) => {
+                                                        await setupForegroundMessageListener((title, body) => {
                                                             toast({ title, description: body });
                                                         });
-                                                        toast({ title: 'Push alerts enabled', description: 'You will now receive Lonkind notifications.' });
+                                                        void playNotificationSound({ force: true });
+                                                        toast({ title: 'Push alerts enabled', description: 'You will now receive Lonkind notifications with custom sound.' });
                                                     }
                                                 }
                                             }}
@@ -1816,6 +1931,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     </div>
                 </div>
             </header>
+
+            <NotificationPermission onPermissionChange={setPushPermission} />
 
             {/* Dashboard Core Body Space Layout wrapper (pb-24 on mobile so content never hides behind bottom bar) */}
             <div className="flex-1 container max-w-7xl mx-auto px-4 pt-6 pb-24 md:pb-8 grid grid-cols-12 gap-6 items-start">
@@ -2310,7 +2427,6 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             )}
 
             {/* Micro-Overlay Global Drawer Shell for Post Discussions Comments sheet thread views */}
-            <IncomingCallOverlay currentUserUid={currentUser?.uid} currentUserName={currentUser?.name} />
             <AccountSecurityDialog
                 open={isAccountSecurityOpen}
                 onOpenChange={setIsAccountSecurityOpen}

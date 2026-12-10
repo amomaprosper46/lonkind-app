@@ -2,10 +2,28 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { db } from '@/lib/firebase';
-import { collection, doc, onSnapshot, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  serverTimestamp,
+  updateDoc,
+} from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { AlertTriangle, PhoneOff, Mic, MicOff, Video, VideoOff, RefreshCw, Loader2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  PhoneOff,
+  Mic,
+  MicOff,
+  Video,
+  VideoOff,
+  RefreshCw,
+  Loader2,
+} from 'lucide-react';
+import { toast } from '@/hooks/use-toast';
 
 interface UserProfile {
   uid: string;
@@ -20,17 +38,43 @@ interface CallViewProps {
   userName: string;
   callType: 'audio' | 'video';
   callTargetUser: UserProfile;
+  /** Explicit WebRTC role: caller passes true, receiver who tapped Answer passes false */
+  isInitiator?: boolean;
+  /** Optional incomingCalls doc reference to sync ringing / accepted / declined / ended live */
+  callDocPath?: { targetUserId: string; callDocId: string };
   onEndCall: () => void;
 }
 
-const FREE_RTC_CONFIG: RTCConfiguration = {
+const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
+  iceCandidatePoolSize: 6,
 };
+
+function formatCallDuration(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 export default function CallView({
   roomId,
@@ -38,22 +82,128 @@ export default function CallView({
   userName,
   callType,
   callTargetUser,
+  isInitiator,
+  callDocPath,
   onEndCall,
 }: CallViewProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
+  const endedOnceRef = useRef(false);
+  const onEndCallRef = useRef(onEndCall);
+  onEndCallRef.current = onEndCall;
 
   const [authError, setAuthError] = useState<string | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
+  const [callStatus, setCallStatus] = useState<'ringing' | 'connecting' | 'connected'>(
+    isInitiator === false ? 'connecting' : 'ringing'
+  );
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(callType === 'video');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
+  const isConnected = callStatus === 'connected';
   const signalingRoomId = `call_${roomId.replace(/[^a-zA-Z0-9_]/g, '_')}`;
-  const isPoliteCaller = userId < (callTargetUser?.uid || '');
+  const isCaller = typeof isInitiator === 'boolean' ? isInitiator : userId < (callTargetUser?.uid || '');
 
+  const finishCallOnce = (reasonToast?: string) => {
+    if (endedOnceRef.current) return;
+    endedOnceRef.current = true;
+    if (reasonToast) {
+      toast({ title: reasonToast });
+    }
+    onEndCallRef.current();
+  };
+
+  // Call duration timer once connected
+  useEffect(() => {
+    if (callStatus !== 'connected') return;
+    setElapsedSec(0);
+    const iv = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(iv);
+  }, [callStatus]);
+
+  // Outgoing telephone ringback tone (440Hz + 480Hz standard cadence) on caller side while ringing
+  useEffect(() => {
+    if (!isCaller || callStatus !== 'ringing' || typeof window === 'undefined') return;
+    let ctx: AudioContext | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const playRingbackBurst = () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!ctx) ctx = new AudioCtx();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.06, now + 0.04);
+        gain.gain.setValueAtTime(0.06, now + 1.15);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.3);
+        gain.connect(ctx.destination);
+
+        [440, 480].forEach((freq) => {
+          if (!ctx) return;
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 1.32);
+        });
+      } catch (_) {}
+    };
+
+    playRingbackBurst();
+    timer = setInterval(playRingbackBurst, 3200);
+
+    return () => {
+      if (timer) clearInterval(timer);
+      if (ctx) ctx.close().catch(() => {});
+    };
+  }, [isCaller, callStatus]);
+
+  // Listen to incomingCalls status document so Decline / Answer / Remote Hangup sync instantly
+  useEffect(() => {
+    if (!callDocPath?.targetUserId || !callDocPath?.callDocId) return;
+    const callRef = doc(db, 'users', callDocPath.targetUserId, 'incomingCalls', callDocPath.callDocId);
+    let sawAccepted = false;
+
+    const unsub = onSnapshot(
+      callRef,
+      (snap) => {
+        if (!snap.exists()) {
+          // If caller cancelled or remote ended and deleted doc, close cleanly
+          if (!isCaller || sawAccepted) {
+            finishCallOnce('Call ended');
+          }
+          return;
+        }
+        const data = snap.data();
+        if (data?.status === 'accepted') {
+          sawAccepted = true;
+          setCallStatus((prev) => (prev === 'ringing' ? 'connecting' : prev));
+        } else if (data?.status === 'declined') {
+          finishCallOnce(`${callTargetUser?.name || 'User'} declined the call`);
+        } else if (data?.status === 'ended') {
+          finishCallOnce('Call ended');
+        }
+      },
+      () => {}
+    );
+
+    return () => unsub();
+  }, [callDocPath?.targetUserId, callDocPath?.callDocId, callTargetUser?.name, isCaller]);
+
+  // Core WebRTC Peer Connection + Deterministic Firestore Signaling
   useEffect(() => {
     let isCancelled = false;
     let unsub: (() => void) | null = null;
@@ -63,15 +213,23 @@ export default function CallView({
       let stream: MediaStream | null = null;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: callType === 'video' ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false,
-          audio: true,
+          video:
+            callType === 'video'
+              ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+              : false,
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
         });
-      } catch (err) {
+      } catch {
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
-        } catch (audioErr: any) {
+          setIsCamOn(false);
+        } catch {
           if (!isCancelled) {
-            setAuthError('Please allow microphone/camera permissions to join the call.');
+            setAuthError('Please allow microphone/camera permissions in your browser to join the call.');
           }
           return;
         }
@@ -88,7 +246,7 @@ export default function CallView({
         localVideoRef.current.play().catch(() => {});
       }
 
-      const pc = new RTCPeerConnection(FREE_RTC_CONFIG);
+      const pc = new RTCPeerConnection(RTC_CONFIG);
       peerRef.current = pc;
 
       stream.getTracks().forEach((track) => {
@@ -98,90 +256,183 @@ export default function CallView({
       const remoteStream = new MediaStream();
       pc.ontrack = (event) => {
         if (event.streams?.[0]) {
-          event.streams[0].getTracks().forEach((t) => remoteStream.addTrack(t));
+          event.streams[0].getTracks().forEach((t) => {
+            if (!remoteStream.getTracks().some((existing) => existing.id === t.id)) {
+              remoteStream.addTrack(t);
+            }
+          });
         } else if (event.track) {
-          remoteStream.addTrack(event.track);
+          if (!remoteStream.getTracks().some((existing) => existing.id === event.track.id)) {
+            remoteStream.addTrack(event.track);
+          }
         }
-        setIsConnected(true);
+
+        setCallStatus('connected');
+
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = remoteStream;
+          remoteAudioRef.current.play().catch(() => {});
+        }
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = remoteStream;
           remoteVideoRef.current.play().catch(() => {});
         }
       };
 
-      const myCandidates: any[] = [];
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          myCandidates.push(event.candidate.toJSON());
-          setDoc(myDocRef, { candidates: myCandidates }, { merge: true }).catch(() => {});
+      let iceRestarted = false;
+      pc.oniceconnectionstatechange = () => {
+        if (isCancelled) return;
+        const st = pc.iceConnectionState;
+        if (st === 'connected' || st === 'completed') {
+          setCallStatus('connected');
+        } else if (st === 'failed' && !iceRestarted && isCaller) {
+          iceRestarted = true;
+          try {
+            pc.restartIce();
+          } catch (_) {}
+        } else if (st === 'closed') {
+          finishCallOnce('Call ended');
         }
       };
 
-      await setDoc(
-        myDocRef,
-        {
-          uid: userId,
-          name: userName,
-          joinedAt: serverTimestamp(),
-          candidates: [],
-        },
-        { merge: true }
-      );
+      pc.onconnectionstatechange = () => {
+        if (isCancelled) return;
+        if (pc.connectionState === 'connected') {
+          setCallStatus('connected');
+        } else if (pc.connectionState === 'closed') {
+          finishCallOnce('Call ended');
+        }
+      };
+
+      const myCandidates: RTCIceCandidateInit[] = [];
+      let candFlushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushMyCandidates = () => {
+        if (isCancelled || myCandidates.length === 0) return;
+        setDoc(myDocRef, { candidates: [...myCandidates] }, { merge: true }).catch(() => {});
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          myCandidates.push(event.candidate.toJSON());
+          if (!candFlushTimer) {
+            candFlushTimer = setTimeout(() => {
+              candFlushTimer = null;
+              flushMyCandidates();
+            }, 120);
+          }
+        } else {
+          flushMyCandidates();
+        }
+      };
+
+      // Write clean initial signaling doc (wiping any stale offer/answer/ended flags)
+      await setDoc(myDocRef, {
+        uid: userId,
+        name: userName,
+        role: isCaller ? 'caller' : 'callee',
+        ended: false,
+        joinedAt: serverTimestamp(),
+        candidates: [],
+      });
+
+      // Deterministic Caller Offer: caller creates offer immediately so receiver answers instantly on tap!
+      if (isCaller) {
+        try {
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: callType === 'video',
+          });
+          await pc.setLocalDescription(offer);
+          await setDoc(
+            myDocRef,
+            { offer: { type: offer.type, sdp: offer.sdp } },
+            { merge: true }
+          );
+        } catch (e) {
+          console.warn('Error creating call offer:', e);
+        }
+      }
 
       let addedRemoteCands = 0;
-      let hasCreatedOffer = false;
+      const pendingRemoteCands: RTCIceCandidateInit[] = [];
+      let remotePeerSeen = false;
+      let hasAnswered = false;
+
+      const drainPendingCandidates = async () => {
+        while (pendingRemoteCands.length > 0 && pc.remoteDescription) {
+          const next = pendingRemoteCands.shift();
+          if (!next) continue;
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(next));
+          } catch (_) {}
+        }
+      };
 
       const viewersCol = collection(db, 'live_streams', signalingRoomId, 'viewers');
       unsub = onSnapshot(viewersCol, async (snapshot) => {
         if (isCancelled) return;
 
-        for (const docSnap of snapshot.docs) {
-          if (docSnap.id === userId) continue;
-          const remoteData = docSnap.data();
-
-          // Create offer if we are the deterministic initiator or if remote joined without an offer
-          if (isPoliteCaller && !hasCreatedOffer && !remoteData.offer && !pc.localDescription) {
-            hasCreatedOffer = true;
-            try {
-              const offer = await pc.createOffer();
-              await pc.setLocalDescription(offer);
-              await setDoc(myDocRef, { offer: { type: offer.type, sdp: offer.sdp } }, { merge: true });
-            } catch (e) {
-              console.warn('Error creating call offer:', e);
-            }
+        const remoteDoc = snapshot.docs.find((d) => d.id !== userId);
+        if (!remoteDoc) {
+          // If the remote peer previously joined and now deleted their doc, they hung up
+          if (remotePeerSeen) {
+            finishCallOnce('Call ended');
           }
+          return;
+        }
 
-          // If remote posted an offer and we haven't set remote description yet
-          if (remoteData.offer && !pc.currentRemoteDescription) {
-            try {
-              await pc.setRemoteDescription(new RTCSessionDescription(remoteData.offer));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              await setDoc(myDocRef, { answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
-            } catch (e) {
-              console.warn('Error answering call offer:', e);
-            }
+        remotePeerSeen = true;
+        const remoteData = remoteDoc.data();
+
+        if (remoteData.ended === true) {
+          finishCallOnce('Call ended');
+          return;
+        }
+
+        // Callee receives Caller's offer -> sets remote desc -> posts answer
+        if (!isCaller && remoteData.offer && !hasAnswered && !pc.currentRemoteDescription) {
+          hasAnswered = true;
+          setCallStatus('connecting');
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(remoteData.offer));
+            await drainPendingCandidates();
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await setDoc(
+              myDocRef,
+              { answer: { type: answer.type, sdp: answer.sdp } },
+              { merge: true }
+            );
+          } catch (e) {
+            hasAnswered = false;
+            console.warn('Error answering call offer:', e);
           }
+        }
 
-          // If remote posted an answer to our offer
-          if (remoteData.answer && pc.signalingState === 'have-local-offer') {
-            try {
-              await pc.setRemoteDescription(new RTCSessionDescription(remoteData.answer));
-            } catch (e) {
-              console.warn('Error setting call remote answer:', e);
-            }
+        // Caller receives Callee's answer -> sets remote desc
+        if (isCaller && remoteData.answer && pc.signalingState === 'have-local-offer') {
+          setCallStatus('connecting');
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(remoteData.answer));
+            await drainPendingCandidates();
+          } catch (e) {
+            console.warn('Error setting call remote answer:', e);
           }
+        }
 
-          // Add remote ICE candidates
-          const remoteCands = Array.isArray(remoteData.candidates) ? remoteData.candidates : [];
-          if (remoteCands.length > addedRemoteCands && pc.remoteDescription) {
-            for (let i = addedRemoteCands; i < remoteCands.length; i++) {
+        // Queue or immediately apply any new remote ICE candidates
+        const remoteCands = Array.isArray(remoteData.candidates) ? remoteData.candidates : [];
+        if (remoteCands.length > addedRemoteCands) {
+          for (let i = addedRemoteCands; i < remoteCands.length; i++) {
+            if (pc.remoteDescription) {
               try {
                 await pc.addIceCandidate(new RTCIceCandidate(remoteCands[i]));
               } catch (_) {}
+            } else {
+              pendingRemoteCands.push(remoteCands[i]);
             }
-            addedRemoteCands = remoteCands.length;
           }
+          addedRemoteCands = remoteCands.length;
         }
       });
     };
@@ -191,7 +442,10 @@ export default function CallView({
     return () => {
       isCancelled = true;
       if (unsub) unsub();
-      deleteDoc(myDocRef).catch(() => {});
+      setDoc(myDocRef, { ended: true }, { merge: true }).catch(() => {});
+      setTimeout(() => {
+        deleteDoc(myDocRef).catch(() => {});
+      }, 600);
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
@@ -203,7 +457,18 @@ export default function CallView({
         peerRef.current = null;
       }
     };
-  }, [signalingRoomId, userId, userName, callType, isPoliteCaller]);
+  }, [signalingRoomId, userId, userName, callType, isCaller]);
+
+  const handleHangUpClick = async () => {
+    if (callDocPath?.targetUserId && callDocPath?.callDocId) {
+      const callRef = doc(db, 'users', callDocPath.targetUserId, 'incomingCalls', callDocPath.callDocId);
+      await updateDoc(callRef, { status: 'ended', endedAt: serverTimestamp() }).catch(() => {});
+      setTimeout(() => {
+        deleteDoc(callRef).catch(() => {});
+      }, 1000);
+    }
+    finishCallOnce();
+  };
 
   const toggleMic = () => {
     const next = !isMicOn;
@@ -250,14 +515,17 @@ export default function CallView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center overflow-hidden select-none">
+    <div className="fixed inset-0 z-[100] bg-slate-950 flex flex-col items-center justify-center overflow-hidden select-none">
+      {/* Dedicated remote audio element guarantees crisp voice playback on iOS/Android/Desktop */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
       {authError ? (
         <div className="max-w-md w-full mx-4 p-6 bg-slate-900/95 border border-red-500/40 rounded-2xl text-center shadow-2xl text-white">
           <AlertTriangle className="h-12 w-12 text-rose-500 mx-auto mb-3" />
           <h3 className="text-lg font-bold mb-2">Call Permission Required</h3>
           <p className="text-sm text-slate-300 mb-6">{authError}</p>
           <Button
-            onClick={onEndCall}
+            onClick={handleHangUpClick}
             className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-6 py-2 rounded-full flex items-center gap-2 mx-auto"
           >
             <PhoneOff className="h-4 w-4" /> End Call
@@ -265,11 +533,12 @@ export default function CallView({
         </div>
       ) : (
         <>
-          {/* Remote Video / Audio Avatar Stage */}
+          {/* Remote Video Stage */}
           <video
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            muted={callType === 'audio'}
             className={`w-full h-full object-cover ${
               callType === 'video' && isConnected ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
@@ -278,7 +547,9 @@ export default function CallView({
           {(callType === 'audio' || !isConnected) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-indigo-950/60 via-slate-950 to-black p-6 text-center">
               <div className="relative flex items-center justify-center mb-5">
-                <div className="absolute h-36 w-36 rounded-full bg-indigo-500/20 animate-ping" />
+                {!isConnected && (
+                  <div className="absolute h-36 w-36 rounded-full bg-indigo-500/20 animate-ping" />
+                )}
                 <Avatar className="h-28 w-28 border-4 border-indigo-400 shadow-2xl">
                   <AvatarImage src={callTargetUser?.avatarUrl} alt={callTargetUser?.name} />
                   <AvatarFallback className="bg-indigo-600 text-white text-3xl font-bold">
@@ -286,11 +557,28 @@ export default function CallView({
                   </AvatarFallback>
                 </Avatar>
               </div>
-              <h2 className="text-xl font-black text-white mb-1">{callTargetUser?.name || 'Lonkind User'}</h2>
+              <h2 className="text-xl font-black text-white mb-1">
+                {callTargetUser?.name || 'Lonkind User'}
+              </h2>
               <div className="flex items-center gap-2 text-xs text-indigo-300 font-semibold">
                 {!isConnected && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{isConnected ? 'Connected · HD Voice' : 'Calling...'}</span>
+                <span>
+                  {callStatus === 'connected'
+                    ? `Connected · ${formatCallDuration(elapsedSec)}`
+                    : callStatus === 'connecting'
+                    ? 'Connecting audio & video…'
+                    : 'Ringing…'}
+                </span>
               </div>
+            </div>
+          )}
+
+          {/* Top Connected Duration Pill for Video Calls */}
+          {callType === 'video' && isConnected && (
+            <div className="absolute top-6 left-4 z-20 px-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-xs font-bold text-white flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{callTargetUser?.name}</span>
+              <span className="text-slate-300 font-mono">{formatCallDuration(elapsedSec)}</span>
             </div>
           )}
 
@@ -302,59 +590,64 @@ export default function CallView({
                 autoPlay
                 playsInline
                 muted
-                className={`w-full h-full object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${
-                  isCamOn ? 'opacity-100' : 'opacity-0'
+                className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''} ${
+                  isCamOn ? 'opacity-100' : 'opacity-20'
                 }`}
               />
             </div>
           )}
 
           {/* Bottom Call Controls */}
-          <div className="absolute bottom-8 left-0 right-0 z-30 flex items-center justify-center gap-4">
-            <button
-              type="button"
+          <div className="absolute bottom-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-4 px-6 py-3.5 rounded-full bg-slate-900/90 backdrop-blur-xl border border-white/15 shadow-2xl">
+            <Button
+              size="icon"
+              variant="ghost"
               onClick={toggleMic}
-              className={`h-12 w-12 rounded-full flex items-center justify-center border shadow-xl transition-all ${
+              className={`h-12 w-12 rounded-full ${
                 isMicOn
-                  ? 'bg-slate-900/90 text-white border-white/20'
-                  : 'bg-rose-600 text-white border-rose-400'
+                  ? 'bg-slate-800 text-white hover:bg-slate-700'
+                  : 'bg-rose-600 text-white hover:bg-rose-500'
               }`}
+              title={isMicOn ? 'Mute Mic' : 'Unmute Mic'}
             >
               {isMicOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
-            </button>
+            </Button>
 
             {callType === 'video' && (
               <>
-                <button
-                  type="button"
+                <Button
+                  size="icon"
+                  variant="ghost"
                   onClick={toggleCam}
-                  className={`h-12 w-12 rounded-full flex items-center justify-center border shadow-xl transition-all ${
+                  className={`h-12 w-12 rounded-full ${
                     isCamOn
-                      ? 'bg-slate-900/90 text-white border-white/20'
-                      : 'bg-rose-600 text-white border-rose-400'
+                      ? 'bg-slate-800 text-white hover:bg-slate-700'
+                      : 'bg-rose-600 text-white hover:bg-rose-500'
                   }`}
+                  title={isCamOn ? 'Turn Off Camera' : 'Turn On Camera'}
                 >
                   {isCamOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
-                </button>
-
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
                   onClick={flipCam}
-                  className="h-12 w-12 rounded-full bg-slate-900/90 text-white border border-white/20 flex items-center justify-center shadow-xl"
+                  className="h-12 w-12 rounded-full bg-slate-800 text-white hover:bg-slate-700"
+                  title="Flip Camera"
                 >
                   <RefreshCw className="h-5 w-5" />
-                </button>
+                </Button>
               </>
             )}
 
-            <button
-              type="button"
-              onClick={onEndCall}
-              className="h-12 px-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex items-center gap-2 shadow-2xl border border-rose-400/50"
+            <Button
+              size="icon"
+              onClick={handleHangUpClick}
+              className="h-12 w-12 rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/40"
+              title="End Call"
             >
               <PhoneOff className="h-5 w-5" />
-              <span>End</span>
-            </button>
+            </Button>
           </div>
         </>
       )}

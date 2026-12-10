@@ -8,7 +8,11 @@
 
 const DEFAULT_ADMIN_ALERT_EMAIL = 'amomaprosper2525@gmail.com';
 
-export type AdminAlertKind = 'support_ticket' | 'user_report' | 'moderation_appeal';
+export type AdminAlertKind =
+  | 'support_ticket'
+  | 'user_report'
+  | 'moderation_appeal'
+  | 'ad_review_escalated';
 
 export interface AdminAlertEmailParams {
   kind: AdminAlertKind;
@@ -49,12 +53,16 @@ export async function sendAdminAlertEmail(
       ? 'SUPPORT MESSAGE'
       : params.kind === 'moderation_appeal'
       ? 'MODERATION APPEAL'
+      : params.kind === 'ad_review_escalated'
+      ? 'AD APPROVAL NEEDED'
       : 'USER REPORT';
   const badgeColor =
     params.kind === 'support_ticket'
       ? '#4F46E5'
       : params.kind === 'moderation_appeal'
       ? '#D97706'
+      : params.kind === 'ad_review_escalated'
+      ? '#7C3AED'
       : '#DC2626';
 
   const safeHeadline = escapeHtml(params.headline);

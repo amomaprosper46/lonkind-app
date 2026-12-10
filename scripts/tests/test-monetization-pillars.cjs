@@ -570,6 +570,30 @@ async function main() {
     assert.ok(rules.includes('match /creator_match_swipes/{swipeId}') && rules.includes('match /creator_matches/{matchId}'), 'firestore.rules must lock creator matching collections to server writes only');
   });
 
+  await runTest('25. Real-Time Calling, Receiver Ringing, Pre-Open Typing Indicator & Read Receipts', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const rules = read('firestore.rules');
+    const callView = read('src/components/social/call-view.tsx');
+    const callBtn = read('src/components/social/CallButton.tsx');
+    const incoming = read('src/components/social/incoming-call-overlay.tsx');
+    const layout = read('src/app/layout.tsx');
+    const messaging = read('src/components/social/messaging-view.tsx');
+    const docked = read('src/components/social/docked-chat-window.tsx');
+
+    // 1. Firestore rules permit incomingCalls signaling & receiver read-receipt updates
+    assert.ok(rules.includes('match /incomingCalls/{callId}') && rules.includes('request.resource.data.callerUid == request.auth.uid'), 'firestore.rules must allow caller to ring receiver via incomingCalls');
+    assert.ok(rules.includes("affectedKeys().hasOnly(['read', 'readAt'])") && rules.includes('resource.data.senderId != request.auth.uid'), 'firestore.rules must allow receiver to mark incoming messages read: true');
+
+    // 2. Deterministic WebRTC calling + TURN relay + remote audio + global ringing
+    assert.ok(callView.includes('isInitiator') && callView.includes('remoteAudioRef') && callView.includes('turn:openrelay.metered.ca'), 'CallView must support explicit initiator role, TURN relay, and dedicated remote audio element');
+    assert.ok(callBtn.includes('isInitiator={true}') && incoming.includes('isInitiator={false}') && incoming.includes('call-ringtone.mp3'), 'CallButton & IncomingCallOverlay must pair explicit initiator/callee roles and real ringtone');
+    assert.ok(layout.includes('GlobalCallListener'), 'RootLayout must mount GlobalCallListener so calls ring across all pages');
+
+    // 3. Pre-open inbox typing indicator & live read receipt batching
+    assert.ok(messaging.includes('isParticipantTyping') && messaging.includes('writeBatch') && messaging.includes('read: true') && messaging.includes("'lastMessage.read': true"), 'MessagingView must show typing in inbox list before opening chat and mark incoming messages read: true');
+    assert.ok(docked.includes('isContactTyping') && docked.includes('read: true'), 'DockedChatWindow must also show typing indicator and mark messages read');
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

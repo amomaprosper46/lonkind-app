@@ -200,6 +200,12 @@ service cloud.firestore {
         allow create: if isSignedIn();
       }
 
+      // Cross-device sign-in & recovery prompts (Readable ONLY by signed-in owner; Admin SDK writes only)
+      match /deviceApprovalRequests/{requestId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
       /* Social Graph & Appointed Live Moderators */
       match /friends/{friendId} {
         allow read, write: if isSignedIn() &&
@@ -236,6 +242,20 @@ service cloud.firestore {
         allow read: if true;
         allow create, update: if isSignedIn() && request.auth.uid == followerId && isNotVelocityThrottled();
         allow delete: if isSignedIn() && (request.auth.uid == followerId || isOwner(userId));
+      }
+
+      // Real-time Incoming Audio & Video Call Signaling (allows caller to ring receiver, both sides to accept/decline/end)
+      match /incomingCalls/{callId} {
+        allow read: if isSignedIn() && (
+          request.auth.uid == userId ||
+          resource.data.callerUid == request.auth.uid
+        );
+        allow create: if isSignedIn() &&
+          request.resource.data.callerUid == request.auth.uid;
+        allow update, delete: if isSignedIn() && (
+          request.auth.uid == userId ||
+          resource.data.callerUid == request.auth.uid
+        );
       }
     }
 
@@ -593,8 +613,14 @@ service cloud.firestore {
           (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
             request.resource.data.deletedFor.toSet() == resource.data.get('deletedFor', []).toSet().union([request.auth.uid].toSet()) &&
             request.resource.data.text == resource.data.text &&
-            request.resource.data.type == resource.data.type)
+            request.resource.data.type == resource.data.type) ||
+          (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
+            resource.data.senderId != request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']) &&
+            request.resource.data.read == true)
         );
+
+        allow delete: if isSignedIn() && resource.data.senderId == request.auth.uid;
       }
     }
 
@@ -878,6 +904,16 @@ service cloud.firestore {
 
     // Server-only abnormal follow-spike & engagement velocity tracker (Admin SDK only)
     match /engagement_velocity/{uid} {
+      allow read, write: if false;
+    }
+
+    // Server-only cross-device login approval challenge vault (Admin SDK only)
+    match /security_device_approvals/{requestId} {
+      allow read, write: if false;
+    }
+
+    // Server-only proactive pre-publish AI moderation audit logs (Admin SDK only)
+    match /moderation_precheck_logs/{logId} {
       allow read, write: if false;
     }
 

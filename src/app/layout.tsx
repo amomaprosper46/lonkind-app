@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import ConnectivityProvider from '@/components/connectivity-provider';
 import PwaInstaller from '@/components/pwa-installer';
+import GlobalCallListener from '@/components/social/global-call-listener';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
@@ -120,6 +121,7 @@ export default function RootLayout({
           <ConnectivityProvider>
             <div className="min-h-screen flex flex-col bg-background text-foreground">
               <PwaInstaller />
+              <GlobalCallListener />
               {children}
             </div>
           </ConnectivityProvider>
