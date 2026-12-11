@@ -6,13 +6,16 @@
  * or Moderation Appeal. Never throws or blocks user actions if email delivery fails.
  */
 
+import { defangLinksForAdminEmail } from '@/lib/link-safety';
+
 const DEFAULT_ADMIN_ALERT_EMAIL = 'amomaprosper2525@gmail.com';
 
 export type AdminAlertKind =
   | 'support_ticket'
   | 'user_report'
   | 'moderation_appeal'
-  | 'ad_review_escalated';
+  | 'ad_review_escalated'
+  | 'payout_security_alert';
 
 export interface AdminAlertEmailParams {
   kind: AdminAlertKind;
@@ -55,6 +58,8 @@ export async function sendAdminAlertEmail(
       ? 'MODERATION APPEAL'
       : params.kind === 'ad_review_escalated'
       ? 'AD APPROVAL NEEDED'
+      : params.kind === 'payout_security_alert'
+      ? 'PAYOUT SECURITY ALERT'
       : 'USER REPORT';
   const badgeColor =
     params.kind === 'support_ticket'
@@ -63,14 +68,59 @@ export async function sendAdminAlertEmail(
       ? '#D97706'
       : params.kind === 'ad_review_escalated'
       ? '#7C3AED'
+      : params.kind === 'payout_security_alert'
+      ? '#B91C1C'
       : '#DC2626';
 
+  // Defang untrusted external links & strip click-tracking parameters on user-submitted content
+  // so clicking/opening admin alerts can never leak founder IP or telemetry to external senders.
+  const isUserSubmittedAlert = params.kind !== 'payout_security_alert';
+  let totalExternalLinksDefanged = 0;
+  let totalTrackingParamsStripped = 0;
+  const securityIndicators = new Set<string>();
+
+  const sanitizedFields = params.fields.map((f) => {
+    if (!isUserSubmittedAlert) return f;
+    const inspected = defangLinksForAdminEmail(String(f.value || ''));
+    totalExternalLinksDefanged += inspected.externalUrlsDefanged;
+    totalTrackingParamsStripped += inspected.trackingParamsStripped;
+    for (const ind of inspected.suspiciousIndicators) securityIndicators.add(ind);
+    return { ...f, value: inspected.sanitizedText };
+  });
+
+  const bodyInspection = isUserSubmittedAlert
+    ? defangLinksForAdminEmail(params.bodyText)
+    : {
+        externalUrlsDefanged: 0,
+        trackingParamsStripped: 0,
+        suspiciousIndicators: [] as string[],
+        sanitizedText: params.bodyText,
+      };
+  totalExternalLinksDefanged += bodyInspection.externalUrlsDefanged;
+  totalTrackingParamsStripped += bodyInspection.trackingParamsStripped;
+  for (const ind of bodyInspection.suspiciousIndicators) securityIndicators.add(ind);
+
+  const linkWarningText =
+    totalExternalLinksDefanged > 0 || totalTrackingParamsStripped > 0
+      ? `LINK SHIELD ACTIVE: Neutralized ${totalExternalLinksDefanged} untrusted external link(s) and stripped ${totalTrackingParamsStripped} tracking parameter(s).${
+          securityIndicators.size > 0
+            ? ` Flags: ${Array.from(securityIndicators).join(', ')}.`
+            : ''
+        } Never copy/open untrusted links.`
+      : '';
+
+  const linkWarningHtml = linkWarningText
+    ? `<div style="margin-bottom:14px;padding:10px 14px;border-radius:10px;background:#451A03;border:1px solid #D97706;color:#FDE68A;font-size:12px;font-weight:700;">&#128737; ${escapeHtml(
+        linkWarningText
+      )}</div>`
+    : '';
+
   const safeHeadline = escapeHtml(params.headline);
-  const safeBody = escapeHtml(params.bodyText).replace(/\n/g, '<br />');
+  const safeBody = escapeHtml(bodyInspection.sanitizedText).replace(/\n/g, '<br />');
   const actionUrl = params.actionUrl || 'https://lonkind.com/?view=admin';
   const actionLabel = escapeHtml(params.actionLabel || 'Open Lonkind Admin Dashboard');
 
-  const rowsHtml = params.fields
+  const rowsHtml = sanitizedFields
     .filter((f) => f.value && String(f.value).trim().length > 0)
     .map(
       (f) => `
@@ -91,6 +141,7 @@ export async function sendAdminAlertEmail(
       <h2 style="margin:12px 0 0 0;font-size:19px;font-weight:800;color:#FFFFFF;">${safeHeadline}</h2>
     </div>
     <div style="padding:20px 24px;">
+      ${linkWarningHtml}
       <table style="width:100%;border-collapse:collapse;background:#020617;border-radius:10px;overflow:hidden;margin-bottom:18px;">
         ${rowsHtml}
       </table>
@@ -110,11 +161,12 @@ export async function sendAdminAlertEmail(
 
   const textLines = [
     `[${badgeLabel}] ${params.headline}`,
+    ...(linkWarningText ? ['', linkWarningText] : []),
     '',
-    ...params.fields.filter((f) => f.value).map((f) => `${f.label}: ${f.value}`),
+    ...sanitizedFields.filter((f) => f.value).map((f) => `${f.label}: ${f.value}`),
     '',
     'Message / Details:',
-    params.bodyText,
+    bodyInspection.sanitizedText,
     '',
     `Admin Dashboard: ${actionUrl}`,
   ];

@@ -638,6 +638,88 @@ async function main() {
     assert.ok(rules.includes('match /user_retention/{userId}'), 'firestore.rules must lock user_retention to server-only writes');
   });
 
+  await runTest('27. Tracking-Link Defanging, Bank-Grade Payout Guard, Legacy Action Lock & CSP', async () => {
+    const linkSafety = loadTsModule('src/lib/link-safety.ts');
+    const tracked = linkSafety.defangLinksForAdminEmail(
+      'Check https://evil-phish.example/claim?utm_source=tracker&fbclid=123 and https://bit.ly/free and https://lonkind.com/?utm_medium=social'
+    );
+    assert.strictEqual(tracked.totalUrlsFound, 3);
+    assert.strictEqual(tracked.externalUrlsDefanged, 2);
+    assert.strictEqual(tracked.trackingParamsStripped, 3);
+    assert.ok(tracked.sanitizedText.includes('hxxps://evil-phish[.]example/claim'));
+    assert.ok(tracked.sanitizedText.includes('[UNTRUSTED-EXTERNAL-LINK]'));
+    assert.ok(tracked.sanitizedText.includes('https://lonkind.com/') && !tracked.sanitizedText.includes('utm_medium'));
+    assert.ok(tracked.suspiciousIndicators.includes('url_shortener_redirect'));
+
+    const payoutGuard = loadTsModule('src/lib/payout-risk-policy.ts');
+    const bankHash = payoutGuard.computeBankBeneficiaryHash('NG', '044', '0123456789');
+    assert.strictEqual(bankHash.length, 64);
+
+    const frozenDecision = payoutGuard.evaluatePayoutRiskPolicy({
+      payoutsFrozen: true,
+      userData: {},
+      verifiedBankHashes: [bankHash],
+      bankBeneficiaryHash: bankHash,
+      equivalentUsd: 20,
+    });
+    assert.strictEqual(frozenDecision.allowed, false);
+    assert.strictEqual(frozenDecision.errorCode, 'PAYOUTS_FROZEN');
+
+    const bannedDecision = payoutGuard.evaluatePayoutRiskPolicy({
+      payoutsFrozen: false,
+      userData: { isBanned: true },
+      verifiedBankHashes: [bankHash],
+      bankBeneficiaryHash: bankHash,
+      equivalentUsd: 20,
+    });
+    assert.strictEqual(bannedDecision.allowed, false);
+    assert.strictEqual(bannedDecision.errorCode, 'WITHDRAWALS_LOCKED');
+
+    const newBankDecision = payoutGuard.evaluatePayoutRiskPolicy({
+      payoutsFrozen: false,
+      userData: {},
+      verifiedBankHashes: [],
+      bankBeneficiaryHash: bankHash,
+      equivalentUsd: 20,
+    });
+    assert.strictEqual(newBankDecision.allowed, true);
+    assert.strictEqual(newBankDecision.forceManualReview, true);
+    assert.strictEqual(newBankDecision.isNewBeneficiary, true);
+
+    const knownSmallBankDecision = payoutGuard.evaluatePayoutRiskPolicy({
+      payoutsFrozen: false,
+      userData: {},
+      verifiedBankHashes: [bankHash],
+      bankBeneficiaryHash: bankHash,
+      equivalentUsd: 50,
+    });
+    assert.strictEqual(knownSmallBankDecision.allowed, true);
+    assert.strictEqual(knownSmallBankDecision.forceManualReview, false);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const flwPayout = read('src/app/api/flutterwave/payout/route.ts');
+    const psPayout = read('src/app/api/paystack/payout/route.ts');
+    const flwResolve = read('src/app/api/flutterwave/resolve-account/route.ts');
+    const psResolve = read('src/app/api/paystack/resolve-account/route.ts');
+    const legacyPayout = read('src/ai/flows/request-payout.ts');
+    const legacyCoins = read('src/ai/flows/purchase-coins.ts');
+    const legacyTip = read('src/ai/flows/send-tip.ts');
+    const legacyReset = read('src/ai/flows/reset-admin-password.ts');
+    const alertEmail = read('src/lib/admin-alert-email.ts');
+    const mw = read('src/middleware.ts');
+    const controls = read('src/app/api/admin/platform-controls/route.ts');
+    const rules = read('firestore.rules');
+
+    assert.ok(flwPayout.includes('verifyAppCheckRequest') && flwPayout.includes('evaluatePayoutSecurity'));
+    assert.ok(psPayout.includes('verifyAppCheckRequest') && psPayout.includes('evaluatePayoutSecurity'));
+    assert.ok(flwResolve.includes('verifyAppCheckRequest') && psResolve.includes('verifyAppCheckRequest'));
+    assert.ok(legacyPayout.includes('permanently disabled') && legacyCoins.includes('permanently disabled') && legacyTip.includes('permanently disabled') && legacyReset.includes('permanently disabled'));
+    assert.ok(alertEmail.includes('defangLinksForAdminEmail') && alertEmail.includes('LINK SHIELD ACTIVE'));
+    assert.ok(mw.includes("frame-ancestors 'none'") && mw.includes('X-Permitted-Cross-Domain-Policies'));
+    assert.ok(controls.includes("action === 'set_payout_freeze'"));
+    assert.ok(rules.includes('match /payout_security_profiles/{userId}'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

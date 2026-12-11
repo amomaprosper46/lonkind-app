@@ -13,6 +13,7 @@ import {
   rateLimitExceededResponse,
   writeSecurityAuditLog,
 } from '@/lib/security-shield';
+import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,9 +25,10 @@ async function verifyLonkindAdmin(req: NextRequest): Promise<{ uid: string; emai
 
 export async function GET() {
   try {
-    const [eventsSnap, giftOverridesSnap] = await Promise.all([
+    const [eventsSnap, giftOverridesSnap, payoutControlsSnap] = await Promise.all([
       adminDb.collection('platform_settings').doc('events').get(),
       adminDb.collection('platform_settings').doc('gift_overrides').get(),
+      adminDb.collection('platform_settings').doc('payout_controls').get(),
     ]);
 
     return NextResponse.json({
@@ -39,6 +41,12 @@ export async function GET() {
         freeGiftDailyLimit: 1,
       },
       giftOverrides: giftOverridesSnap.exists ? giftOverridesSnap.data() : {},
+      payoutControls: payoutControlsSnap.exists
+        ? {
+            payoutsFrozen: Boolean(payoutControlsSnap.data()?.payoutsFrozen),
+            freezeReason: payoutControlsSnap.data()?.freezeReason || '',
+          }
+        : { payoutsFrozen: false, freezeReason: '' },
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Failed to load platform controls' }, { status: 500 });
@@ -65,9 +73,18 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { action } = body;
 
-    // Require 2FA step-up for high-risk role/balance mutations
-    const highRiskActions = new Set(['grant_event_reward', 'update_user_role', 'set_user_role']);
-    if (highRiskActions.has(String(action || ''))) {
+    // Require 2FA step-up for high-risk role/balance mutations and UNFREEZING payouts
+    // (Instant emergency freeze with verified Super-Admin is allowed so an attack can be halted in 1 click).
+    const highRiskActions = new Set([
+      'grant_event_reward',
+      'update_user_role',
+      'set_user_role',
+      'set_payout_freeze',
+    ]);
+    const requires2fa =
+      highRiskActions.has(String(action || '')) &&
+      !(action === 'set_payout_freeze' && body.payoutsFrozen === true);
+    if (requires2fa) {
       const stepUp = await checkAdminStepUpSession(req, adminUser.uid);
       if (!stepUp.verified) {
         await writeSecurityAuditLog({
@@ -398,6 +415,46 @@ export async function POST(req: NextRequest) {
         },
         { status: 202 }
       );
+    }
+
+    if (action === 'set_payout_freeze') {
+      const frozen = Boolean(body.payoutsFrozen);
+      const freezeReason = String(body.reason || (frozen ? 'Founder emergency freeze triggered' : 'Payouts resumed by founder')).slice(0, 240);
+
+      await adminDb.collection('platform_settings').doc('payout_controls').set(
+        {
+          payoutsFrozen: frozen,
+          freezeReason,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: adminUser.uid,
+        },
+        { merge: true }
+      );
+
+      await sendAdminAlertEmail({
+        kind: 'payout_security_alert',
+        subject: frozen
+          ? '[URGENT] Lonkind Global Bank Payouts FROZEN by Admin'
+          : '[Lonkind Security] Global Bank Payout Freeze Lifted',
+        headline: frozen ? 'GLOBAL PAYOUT KILL SWITCH ACTIVATED' : 'GLOBAL PAYOUT KILL SWITCH LIFTED',
+        fields: [
+          { label: 'Admin UID', value: adminUser.uid },
+          { label: 'Status', value: frozen ? 'ALL BANK PAYOUTS FROZEN' : 'PAYOUTS ACTIVE' },
+          { label: 'Reason', value: freezeReason },
+        ],
+        bodyText: frozen
+          ? 'All automated and queued Flutterwave and Paystack withdrawals are blocked immediately.'
+          : '2FA-verified Super-Admin lifted the global payout freeze.',
+      }).catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        payoutsFrozen: frozen,
+        freezeReason,
+        message: frozen
+          ? 'EMERGENCY PAYOUT FREEZE ENABLED: All bank withdrawals are immediately paused.'
+          : 'Payout freeze lifted: verified creator withdrawals can resume.',
+      });
     }
 
     return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });

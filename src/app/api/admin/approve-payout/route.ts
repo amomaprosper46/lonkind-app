@@ -18,6 +18,10 @@ import {
   commitDoubleEntryJournalInTx,
   DoubleEntryLeg,
 } from '@/lib/ledger';
+import {
+  computeBankBeneficiaryHash,
+  markBankBeneficiaryVerified,
+} from '@/lib/payout-security-guard';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
@@ -360,6 +364,20 @@ export async function POST(req: NextRequest) {
         });
       });
 
+      const settledBank = await resolveRawBankDetails(payoutId, payoutData).catch(() => null);
+      if (settledBank?.bankCode && settledBank?.accountNumber) {
+        const settledCountry =
+          settledBank.currency === 'NGN'
+            ? 'NG'
+            : payoutData.country || settledBank.currency;
+        const hash = computeBankBeneficiaryHash(
+          settledCountry,
+          settledBank.bankCode,
+          settledBank.accountNumber
+        );
+        await markBankBeneficiaryVerified(payoutData.userId, hash);
+      }
+
       return NextResponse.json({
         success: true,
         message: `Payout of ${payoutData.currency} ${payoutData.amount.toLocaleString()} marked as settled.`,
@@ -421,6 +439,16 @@ export async function POST(req: NextRequest) {
         timestamp: FieldValue.serverTimestamp(),
         ip: `admin:${verifiedAdminUid}`,
       }),
+      markBankBeneficiaryVerified(
+        payoutData.userId,
+        computeBankBeneficiaryHash(
+          bankDetails.currency === 'NGN'
+            ? 'NG'
+            : payoutData.country || bankDetails.currency,
+          bankDetails.bankCode,
+          bankDetails.accountNumber
+        )
+      ),
     ]);
 
     return NextResponse.json({

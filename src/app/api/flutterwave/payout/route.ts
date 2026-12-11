@@ -15,6 +15,12 @@ import {
   rateLimitExceededResponse,
   sanitizePlainText,
 } from '@/lib/security-shield';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import {
+  evaluatePayoutSecurity,
+  markBankBeneficiaryVerified,
+  sendPayoutSecurityAlert,
+} from '@/lib/payout-security-guard';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
@@ -243,6 +249,11 @@ export async function POST(req: NextRequest) {
       return rateLimitExceededResponse(rl.retryAfterSeconds);
     }
 
+    const appCheck = await verifyAppCheckRequest(req, 'flutterwave_payout');
+    if (!appCheck.ok) {
+      return appCheck.response;
+    }
+
     // Require verified email, 18+ age, and verified unique phone number before unlocking creator payouts
     const [verificationGate, ageGate, phoneGate] = await Promise.all([
       assertEmailVerifiedForAction(userId, 'creator payouts'),
@@ -318,6 +329,25 @@ export async function POST(req: NextRequest) {
     const equivalentUsd = Number((diamondAmount * DIAMOND_PAYOUT_RATE['USD'] * keepRate).toFixed(2));
     const equivalentNaira = cleanCurrency === 'NGN' ? amountPaid : Number((diamondAmount * 15 * keepRate).toFixed(2));
 
+    // ── Bank-Grade Security Guard: Global Kill Switch, Standing Lock, & New-Beneficiary Check ──
+    const reqIp = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    const securityEval = await evaluatePayoutSecurity({
+      uid: userId,
+      userData,
+      country: cleanCurrency === 'NGN' ? 'NG' : region.country || cleanCurrency,
+      bankCode: String(bankCode),
+      accountNumber,
+      equivalentUsd,
+      provider: 'flutterwave',
+      ip: reqIp,
+    });
+    if (!securityEval.allowed) {
+      return NextResponse.json(
+        { error: securityEval.errorMessage, code: securityEval.errorCode },
+        { status: securityEval.httpStatus || 403 }
+      );
+    }
+
     // ── Guard 1: Account age (resolve from Firestore createdAt OR Firebase Auth creationTime) ──
     let accountCreatedMs = 0;
     if (userData.createdAt?.toDate) {
@@ -388,11 +418,15 @@ export async function POST(req: NextRequest) {
       }, { status: 429 });
     }
 
-    // ── Guard 4: Internal Compliance Review & Corridor Settlement Mode ───────
+    // ── Guard 4: Internal Compliance Review, Security Guard & Corridor Mode ──
     const recentGains = userData.diamondsGainedLast24h || 0;
     const isVelocityFlagged = recentGains > VELOCITY_THRESHOLD;
     const isManualCorridor = region.payoutMode !== 'automated';
-    const needsManualReview = isManualCorridor || isVelocityFlagged || equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD;
+    const needsManualReview =
+      isManualCorridor ||
+      isVelocityFlagged ||
+      equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD ||
+      securityEval.forceManualReview;
     const payoutStatus = isVelocityFlagged
       ? 'flagged_velocity'
       : needsManualReview
@@ -576,17 +610,34 @@ export async function POST(req: NextRequest) {
             payoutRef.update(dispatchPatch),
             mirrorRef.update(dispatchPatch).catch(() => {}),
           ]);
-          await auditRef.set({
-            userId,
-            type: 'payout_auto_dispatched',
-            delta: 0,
-            currency: 'diamonds',
-            reference,
-            gatewayRef: String(transferData.data.id),
-            payoutMethod: 'flutterwave',
-            timestamp: FieldValue.serverTimestamp(),
-            ip: clientIp,
-          });
+          await Promise.all([
+            auditRef.set({
+              userId,
+              type: 'payout_auto_dispatched',
+              delta: 0,
+              currency: 'diamonds',
+              reference,
+              gatewayRef: String(transferData.data.id),
+              payoutMethod: 'flutterwave',
+              timestamp: FieldValue.serverTimestamp(),
+              ip: clientIp,
+            }),
+            markBankBeneficiaryVerified(userId, securityEval.bankBeneficiaryHash),
+            sendPayoutSecurityAlert({
+              uid: userId,
+              handle: userData.handle,
+              provider: 'flutterwave',
+              payoutId: reference,
+              mode: 'auto_dispatched',
+              diamondsDeducted: diamondAmount,
+              netLocalAmount: amountPaid,
+              localCurrency: cleanCurrency,
+              equivalentUsd,
+              bankName,
+              maskedAccount,
+              holdReasons: securityEval.holdReasons,
+            }),
+          ]);
 
           return NextResponse.json({
             success: true,
@@ -604,6 +655,20 @@ export async function POST(req: NextRequest) {
           await Promise.all([
             payoutRef.update(reviewPatch),
             mirrorRef.update(reviewPatch).catch(() => {}),
+            sendPayoutSecurityAlert({
+              uid: userId,
+              handle: userData.handle,
+              provider: 'flutterwave',
+              payoutId: reference,
+              mode: 'dispatch_failed',
+              diamondsDeducted: diamondAmount,
+              netLocalAmount: amountPaid,
+              localCurrency: cleanCurrency,
+              equivalentUsd,
+              bankName,
+              maskedAccount,
+              holdReasons: [...securityEval.holdReasons, 'gateway_dispatch_error'],
+            }),
           ]);
         }
       } catch (autoErr: any) {
@@ -618,6 +683,25 @@ export async function POST(req: NextRequest) {
         ]);
       }
     }
+
+    await sendPayoutSecurityAlert({
+      uid: userId,
+      handle: userData.handle,
+      provider: 'flutterwave',
+      payoutId: reference,
+      mode: 'held_for_review',
+      diamondsDeducted: diamondAmount,
+      netLocalAmount: amountPaid,
+      localCurrency: cleanCurrency,
+      equivalentUsd,
+      bankName,
+      maskedAccount,
+      holdReasons: [
+        ...securityEval.holdReasons,
+        ...(isVelocityFlagged ? ['velocity_spike_24h'] : []),
+        ...(isManualCorridor ? [`manual_corridor_${cleanCurrency}`] : []),
+      ],
+    });
 
     return NextResponse.json({
       success: true,

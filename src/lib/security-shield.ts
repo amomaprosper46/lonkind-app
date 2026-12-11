@@ -208,7 +208,8 @@ export type SecurityAuditAction =
   | 'password_reset_completed'
   | 'email_change_completed'
   | 'abnormal_follow_spike'
-  | 'unauthorized_automation_blocked';
+  | 'unauthorized_automation_blocked'
+  | 'payout_security_blocked';
 
 /**
  * Appends an immutable entry to `security_audit_logs` (Admin SDK server-only).

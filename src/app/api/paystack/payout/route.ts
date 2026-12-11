@@ -13,6 +13,12 @@ import {
   RATE_LIMIT_PRESETS,
   rateLimitExceededResponse,
 } from '@/lib/security-shield';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
+import {
+  evaluatePayoutSecurity,
+  markBankBeneficiaryVerified,
+  sendPayoutSecurityAlert,
+} from '@/lib/payout-security-guard';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
 
@@ -175,6 +181,11 @@ export async function POST(req: NextRequest) {
       return rateLimitExceededResponse(rl.retryAfterSeconds);
     }
 
+    const appCheck = await verifyAppCheckRequest(req, 'paystack_payout');
+    if (!appCheck.ok) {
+      return appCheck.response;
+    }
+
     const computedDiamonds = Number(diamondAmount || Math.ceil(amountNaira / rate));
     const requiredDiamonds = parseStrictPositiveInt(computedDiamonds, 10_000_000);
     if (requiredDiamonds === null) {
@@ -209,6 +220,25 @@ export async function POST(req: NextRequest) {
     const equivalentUsd = Number((requiredDiamonds * DIAMOND_PAYOUT_RATE['USD'] * keepRate).toFixed(2));
     const equivalentNaira = cleanCurrency === 'NGN' ? amountPaid : Number((requiredDiamonds * 15 * keepRate).toFixed(2));
 
+    // ── Bank-Grade Security Guard: Global Kill Switch, Standing Lock, & New-Beneficiary Check ──
+    const reqIp = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    const securityEval = await evaluatePayoutSecurity({
+      uid: userId,
+      userData,
+      country: 'NG',
+      bankCode: String(bankCode),
+      accountNumber,
+      equivalentUsd,
+      provider: 'paystack',
+      ip: reqIp,
+    });
+    if (!securityEval.allowed) {
+      return NextResponse.json(
+        { error: securityEval.errorMessage, code: securityEval.errorCode },
+        { status: securityEval.httpStatus || 403 }
+      );
+    }
+
     let accountCreatedMs = 0;
     if (userData.createdAt?.toDate) {
       accountCreatedMs = userData.createdAt.toDate().getTime();
@@ -224,8 +254,12 @@ export async function POST(req: NextRequest) {
       }, { status: 403 });
     }
 
-    // ── Guard 2: Email fallback check against Firestore ───────────
-    if (!decodedToken.email_verified && !userData.emailVerified) {
+    // ── Guard 2: Email verification check (Auth claim, Auth user record, or Firestore flag) ──
+    const isEmailVerified =
+      Boolean(decodedToken.email_verified) ||
+      Boolean(authUserRecord?.emailVerified) ||
+      Boolean(userData.emailVerified);
+    if (!isEmailVerified) {
       return NextResponse.json({
         error: 'Please verify your email address before requesting a payout.',
       }, { status: 403 });
@@ -263,10 +297,13 @@ export async function POST(req: NextRequest) {
       }, { status: 429 });
     }
 
-    // ── Guard 4: High-Value ($1,000+) Manual Review & Velocity Soft-Flag ───────
+    // ── Guard 4: High-Value Review, Velocity Soft-Flag & Security Guard Hold ───────
     const recentGains = userData.diamondsGainedLast24h || 0;
     const isVelocityFlagged = recentGains > VELOCITY_THRESHOLD;
-    const needsManualReview = isVelocityFlagged || equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD;
+    const needsManualReview =
+      isVelocityFlagged ||
+      equivalentUsd >= MANUAL_REVIEW_THRESHOLD_USD ||
+      securityEval.forceManualReview;
     const payoutStatus = isVelocityFlagged
       ? 'flagged_velocity'
       : needsManualReview
@@ -464,17 +501,34 @@ export async function POST(req: NextRequest) {
               payoutRef.update(dispatchPatch),
               mirrorRef.update(dispatchPatch).catch(() => {}),
             ]);
-            await auditRef.set({
-              userId,
-              type: 'payout_auto_dispatched',
-              delta: 0,
-              currency: 'diamonds',
-              reference,
-              gatewayRef: String(transferData.data.transfer_code || ''),
-              payoutMethod: 'paystack',
-              timestamp: FieldValue.serverTimestamp(),
-              ip: clientIp,
-            });
+            await Promise.all([
+              auditRef.set({
+                userId,
+                type: 'payout_auto_dispatched',
+                delta: 0,
+                currency: 'diamonds',
+                reference,
+                gatewayRef: String(transferData.data.transfer_code || ''),
+                payoutMethod: 'paystack',
+                timestamp: FieldValue.serverTimestamp(),
+                ip: clientIp,
+              }),
+              markBankBeneficiaryVerified(userId, securityEval.bankBeneficiaryHash),
+              sendPayoutSecurityAlert({
+                uid: userId,
+                handle: userData.handle,
+                provider: 'paystack',
+                payoutId: reference,
+                mode: 'auto_dispatched',
+                diamondsDeducted: requiredDiamonds,
+                netLocalAmount: amountPaid,
+                localCurrency: cleanCurrency,
+                equivalentUsd,
+                bankName,
+                maskedAccount,
+                holdReasons: securityEval.holdReasons,
+              }),
+            ]);
 
             return NextResponse.json({
               success: true,
@@ -491,6 +545,20 @@ export async function POST(req: NextRequest) {
             await Promise.all([
               payoutRef.update(reviewPatch),
               mirrorRef.update(reviewPatch).catch(() => {}),
+              sendPayoutSecurityAlert({
+                uid: userId,
+                handle: userData.handle,
+                provider: 'paystack',
+                payoutId: reference,
+                mode: 'dispatch_failed',
+                diamondsDeducted: requiredDiamonds,
+                netLocalAmount: amountPaid,
+                localCurrency: cleanCurrency,
+                equivalentUsd,
+                bankName,
+                maskedAccount,
+                holdReasons: [...securityEval.holdReasons, 'gateway_dispatch_error'],
+              }),
             ]);
           }
         } else {
@@ -516,6 +584,24 @@ export async function POST(req: NextRequest) {
         ]);
       }
     }
+
+    await sendPayoutSecurityAlert({
+      uid: userId,
+      handle: userData.handle,
+      provider: 'paystack',
+      payoutId: reference,
+      mode: 'held_for_review',
+      diamondsDeducted: requiredDiamonds,
+      netLocalAmount: amountPaid,
+      localCurrency: cleanCurrency,
+      equivalentUsd,
+      bankName,
+      maskedAccount,
+      holdReasons: [
+        ...securityEval.holdReasons,
+        ...(isVelocityFlagged ? ['velocity_spike_24h'] : []),
+      ],
+    });
 
     return NextResponse.json({
       success: true,

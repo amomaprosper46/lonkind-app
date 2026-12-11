@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import {
   checkRateLimit,
+  getClientIp,
   RATE_LIMIT_PRESETS,
   rateLimitExceededResponse,
 } from '@/lib/security-shield';
+import { verifyAppCheckRequest } from '@/lib/app-check-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,6 +49,21 @@ export async function GET(req: NextRequest) {
     });
     if (!rl.allowed) {
       return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
+    const ipRl = checkRateLimit({
+      namespace: 'resolve_bank_account_ip',
+      key: getClientIp(req),
+      maxRequests: 20,
+      windowMs: 60_000,
+    });
+    if (!ipRl.allowed) {
+      return rateLimitExceededResponse(ipRl.retryAfterSeconds);
+    }
+
+    const appCheck = await verifyAppCheckRequest(req, 'flutterwave_resolve_account');
+    if (!appCheck.ok) {
+      return appCheck.response;
     }
 
     const { searchParams } = new URL(req.url);

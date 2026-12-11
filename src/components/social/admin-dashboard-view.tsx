@@ -42,6 +42,8 @@ interface PayoutRequest {
 export default function AdminDashboardView() {
     const [reports, setReports] = useState<Report[]>([]);
     const [payouts, setPayouts] = useState<PayoutRequest[]>([]);
+    const [payoutsFrozen, setPayoutsFrozen] = useState(false);
+    const [isTogglingFreeze, setIsTogglingFreeze] = useState(false);
     const [autoExecutedCount, setAutoExecutedCount] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingPayouts, setIsLoadingPayouts] = useState(false);
@@ -89,15 +91,21 @@ export default function AdminDashboardView() {
         setIsLoadingPayouts(true);
         try {
             const idToken = await auth.currentUser?.getIdToken();
-            const res = await fetch('/api/admin/approve-payout', {
-                headers: { Authorization: `Bearer ${idToken}` },
-            });
+            const [res, controlsRes] = await Promise.all([
+                fetch('/api/admin/approve-payout', {
+                    headers: { Authorization: `Bearer ${idToken}` },
+                }),
+                fetch('/api/admin/platform-controls'),
+            ]);
             const data = await res.json();
             if (!res.ok) throw new Error(data.error);
             setPayouts(data.requests || []);
             setAutoExecutedCount(data.autoExecuted || 0);
-            if (data.autoExecuted > 0) {
-                toast({ title: `⚡ Auto-Processed ${data.autoExecuted} Payout(s)`, description: 'Old pending payouts were automatically dispatched.' });
+            if (controlsRes.ok) {
+                const cData = await controlsRes.json().catch(() => null);
+                if (cData?.payoutControls) {
+                    setPayoutsFrozen(Boolean(cData.payoutControls.payoutsFrozen));
+                }
             }
         } catch (error: any) {
             toast({ variant: 'destructive', title: 'Error', description: error.message || 'Failed to load payout requests.' });
@@ -105,6 +113,46 @@ export default function AdminDashboardView() {
             setIsLoadingPayouts(false);
         }
     }, []);
+
+    const handleTogglePayoutFreeze = async () => {
+        const nextFrozen = !payoutsFrozen;
+        setIsTogglingFreeze(true);
+        try {
+            const idToken = await auth.currentUser?.getIdToken();
+            const res = await fetch('/api/admin/platform-controls', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${idToken}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    action: 'set_payout_freeze',
+                    payoutsFrozen: nextFrozen,
+                    reason: nextFrozen
+                        ? 'Founder 1-click emergency security freeze'
+                        : 'Founder lifted payout freeze after review',
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(
+                    data.code === 'ADMIN_2FA_REQUIRED'
+                        ? 'Unlock the Super-Admin 2FA Security Shield at the top first to unfreeze bank payouts.'
+                        : data.error || 'Failed to update emergency payout freeze.'
+                );
+            }
+            setPayoutsFrozen(Boolean(data.payoutsFrozen));
+            toast({
+                variant: nextFrozen ? 'destructive' : 'default',
+                title: nextFrozen ? '🛑 Bank Payouts Frozen' : '✅ Bank Payouts Resumed',
+                description: data.message,
+            });
+        } catch (error: any) {
+            toast({ variant: 'destructive', title: 'Security Control Error', description: error.message });
+        } finally {
+            setIsTogglingFreeze(false);
+        }
+    };
 
     const handlePayoutAction = async (payoutId: string, action: 'approve' | 'reject', rejectReason?: string) => {
         setProcessingId(payoutId);
@@ -294,10 +342,40 @@ export default function AdminDashboardView() {
                 {/* ── Payouts Tab ── */}
                 <TabsContent value="payouts">
                     <div className="space-y-4">
+                        <Card className={payoutsFrozen ? 'border-red-500/70 bg-red-950/30' : 'border-amber-500/40 bg-amber-950/20'}>
+                            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                        <ShieldAlert className={`h-4 w-4 ${payoutsFrozen ? 'text-red-400' : 'text-amber-400'}`} />
+                                        <span className="font-bold text-sm">
+                                            {payoutsFrozen ? 'EMERGENCY PAYOUT FREEZE ACTIVE' : 'Bank Payout Kill Switch (Armed)'}
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">
+                                        {payoutsFrozen
+                                            ? 'All Flutterwave and Paystack withdrawals are blocked immediately. Lifting the freeze requires 2FA verification.'
+                                            : 'Freeze all outgoing Flutterwave/Paystack bank transfers in 1 tap if suspicious activity is detected.'}
+                                    </p>
+                                </div>
+                                <Button
+                                    onClick={handleTogglePayoutFreeze}
+                                    disabled={isTogglingFreeze}
+                                    variant={payoutsFrozen ? 'outline' : 'destructive'}
+                                    size="sm"
+                                    className="shrink-0 font-bold"
+                                >
+                                    {isTogglingFreeze ? (
+                                        <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                                    ) : null}
+                                    {payoutsFrozen ? 'Lift Freeze (Requires 2FA)' : 'Emergency Freeze All Bank Payouts'}
+                                </Button>
+                            </CardContent>
+                        </Card>
+
                         <div className="flex items-center justify-between">
                             <div>
                                 <h3 className="text-lg font-bold">Pending Payout Requests</h3>
-                                <p className="text-sm text-muted-foreground">Requests older than 26 hours are auto-processed when you open this tab.</p>
+                                <p className="text-sm text-muted-foreground">New or changed bank accounts and withdrawals ≥ $150 are held here until approved with Admin 2FA.</p>
                             </div>
                             <Button onClick={fetchPayouts} disabled={isLoadingPayouts} variant="outline" size="sm">
                                 {isLoadingPayouts ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Refresh'}
