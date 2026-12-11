@@ -720,6 +720,52 @@ async function main() {
     assert.ok(rules.includes('match /payout_security_profiles/{userId}'));
   });
 
+  await runTest('28. Dual Admin Alerts, Support Away-Mode Auto-Responder & Anti-Loop/Backscatter Safety', async () => {
+    const linkSafetyMod = loadTsModule('src/lib/link-safety.ts');
+    const autoresponder = loadTsModule('src/lib/support-autoresponder-policy.ts', {
+      '@/lib/link-safety': linkSafetyMod,
+    });
+    assert.strictEqual(autoresponder.isAutoReplyEligibleEmail('creator@gmail.com'), true);
+    assert.strictEqual(autoresponder.isAutoReplyEligibleEmail('support@lonkind.com'), false, 'Must block self auto-reply loops');
+    assert.strictEqual(autoresponder.isAutoReplyEligibleEmail('noreply@example.com'), false, 'Must block noreply loop addresses');
+    assert.strictEqual(autoresponder.isAutoReplyEligibleEmail('mailer-daemon@google.com'), false);
+
+    const awayReply = autoresponder.resolveSupportAutoresponderReply(
+      {
+        enabled: true,
+        awayMode: true,
+        standardSubject: 'Standard',
+        standardMessage: 'Standard message',
+        awaySubject: 'Away Notice',
+        awayMessage: 'Currently away https://evil-phish.test/track?utm_source=x',
+      },
+      { ticketId: 'tkt_123', category: 'Account' }
+    );
+    assert.strictEqual(awayReply.shouldSend, true);
+    assert.strictEqual(awayReply.isAway, true);
+    assert.ok(awayReply.subject.includes('Away Notice [Ref: tkt_123]'));
+    assert.ok(!awayReply.bodyText.includes('https://evil-phish.test'), 'Custom text must also defang external links');
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const alertEmail = read('src/lib/admin-alert-email.ts');
+    const ticketApi = read('src/app/api/support/ticket/route.ts');
+    const controls = read('src/app/api/admin/platform-controls/route.ts');
+    const adminDash = read('src/components/social/admin-dashboard-view.tsx');
+
+    assert.ok(
+      alertEmail.includes("'support@lonkind.com'") && alertEmail.includes("'amomaprosper2525@gmail.com'"),
+      'Admin alert dispatcher must route alerts to both support@lonkind.com and amomaprosper2525@gmail.com'
+    );
+    assert.ok(
+      ticketApi.includes('sendSupportAutoReplyEmail') && ticketApi.includes('support_ticket_ip'),
+      '/api/support/ticket must rate-limit spam and dispatch Away/Standard auto-reply emails'
+    );
+    assert.ok(
+      controls.includes("action === 'set_support_autoresponder'") && adminDash.includes('Support Auto-Reply'),
+      'Admin controls API and Dashboard must toggle Support Away Mode'
+    );
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

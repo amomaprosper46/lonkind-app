@@ -45,6 +45,12 @@ export default function AdminDashboardView() {
     const [payoutsFrozen, setPayoutsFrozen] = useState(false);
     const [isTogglingFreeze, setIsTogglingFreeze] = useState(false);
     const [autoExecutedCount, setAutoExecutedCount] = useState(0);
+    const [autoReplyEnabled, setAutoReplyEnabled] = useState(true);
+    const [awayMode, setAwayMode] = useState(false);
+    const [awayMessage, setAwayMessage] = useState(
+        'Thank you for contacting Lonkind Support. Our founder/support desk is currently away, so replies may take a little longer than usual (typically within 24-48 hours). Account security, payouts, and automated protections remain active 24/7. Please never share your OTP codes, password, or bank PIN with anyone.'
+    );
+    const [isSavingAutoReply, setIsSavingAutoReply] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingPayouts, setIsLoadingPayouts] = useState(false);
     const [processingId, setProcessingId] = useState<string | null>(null);
@@ -85,7 +91,54 @@ export default function AdminDashboardView() {
 
     useEffect(() => {
         fetchReports();
+        fetch('/api/admin/platform-controls')
+            .then((r) => (r.ok ? r.json() : null))
+            .then((cData) => {
+                if (cData?.payoutControls) {
+                    setPayoutsFrozen(Boolean(cData.payoutControls.payoutsFrozen));
+                }
+                if (cData?.supportAutoresponder) {
+                    setAutoReplyEnabled(cData.supportAutoresponder.enabled !== false);
+                    setAwayMode(Boolean(cData.supportAutoresponder.awayMode));
+                    if (cData.supportAutoresponder.awayMessage) {
+                        setAwayMessage(String(cData.supportAutoresponder.awayMessage));
+                    }
+                }
+            })
+            .catch(() => {});
     }, []);
+
+    const handleSaveSupportAutoresponder = async (nextEnabled: boolean, nextAwayMode: boolean) => {
+        setIsSavingAutoReply(true);
+        try {
+            const idToken = await auth.currentUser?.getIdToken();
+            const res = await fetch('/api/admin/platform-controls', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${idToken}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    action: 'set_support_autoresponder',
+                    enabled: nextEnabled,
+                    awayMode: nextAwayMode,
+                    awayMessage,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to update support auto-responder.');
+            setAutoReplyEnabled(nextEnabled);
+            setAwayMode(nextAwayMode);
+            toast({
+                title: nextAwayMode ? '🌙 Support Away Mode ON' : '✅ Support Auto-Reply Updated',
+                description: data.message,
+            });
+        } catch (error: any) {
+            toast({ variant: 'destructive', title: 'Update Failed', description: error.message });
+        } finally {
+            setIsSavingAutoReply(false);
+        }
+    };
 
     const fetchPayouts = useCallback(async () => {
         setIsLoadingPayouts(true);
@@ -331,7 +384,70 @@ export default function AdminDashboardView() {
 
                 {/* ── Reports Tab ── */}
                 <TabsContent value="reports">
-                    <AdminModerationDashboard />
+                    <div className="space-y-4">
+                        <Card className={awayMode ? 'border-amber-500/60 bg-amber-950/20' : 'border-indigo-500/30 bg-slate-900/60'}>
+                            <CardContent className="p-4 space-y-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="space-y-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <Clock className={`h-4 w-4 ${awayMode ? 'text-amber-400' : 'text-indigo-400'}`} />
+                                            <span className="font-bold text-sm">
+                                                Support Auto-Reply &amp; Away Mode (support@lonkind.com)
+                                            </span>
+                                            <Badge variant={awayMode ? 'destructive' : 'secondary'}>
+                                                {awayMode ? 'AWAY MODE ON' : autoReplyEnabled ? 'STANDARD AUTO-REPLY ON' : 'PAUSED'}
+                                            </Badge>
+                                        </div>
+                                        <p className="text-xs text-muted-foreground">
+                                            Automatically replies to support tickets &amp; contact messages, and sends alerts to both support@lonkind.com and amomaprosper2525@gmail.com.
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <Button
+                                            size="sm"
+                                            variant={awayMode ? 'outline' : 'default'}
+                                            disabled={isSavingAutoReply}
+                                            onClick={() => handleSaveSupportAutoresponder(true, !awayMode)}
+                                        >
+                                            {isSavingAutoReply ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                                            {awayMode ? 'Turn Away Mode OFF' : 'Turn Away Mode ON'}
+                                        </Button>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={isSavingAutoReply}
+                                            onClick={() => handleSaveSupportAutoresponder(!autoReplyEnabled, awayMode)}
+                                        >
+                                            {autoReplyEnabled ? 'Pause Auto-Reply' : 'Enable Auto-Reply'}
+                                        </Button>
+                                    </div>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold text-muted-foreground">
+                                        Away Message Sent to Users While Away
+                                    </label>
+                                    <textarea
+                                        value={awayMessage}
+                                        onChange={(e) => setAwayMessage(e.target.value)}
+                                        rows={3}
+                                        maxLength={1200}
+                                        className="w-full rounded-lg border border-border bg-background/80 p-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                    <div className="flex justify-end">
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            disabled={isSavingAutoReply}
+                                            onClick={() => handleSaveSupportAutoresponder(autoReplyEnabled, awayMode)}
+                                        >
+                                            Save Away Message
+                                        </Button>
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+                        <AdminModerationDashboard />
+                    </div>
                 </TabsContent>
                 
                 {/* ── Users Tab ── */}

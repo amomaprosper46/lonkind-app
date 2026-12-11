@@ -8,7 +8,11 @@
 
 import { defangLinksForAdminEmail } from '@/lib/link-safety';
 
-const DEFAULT_ADMIN_ALERT_EMAIL = 'amomaprosper2525@gmail.com';
+const DEFAULT_ADMIN_ALERT_RECIPIENTS = [
+  'support@lonkind.com',
+  'amomaprosper2525@gmail.com',
+];
+const DEFAULT_ADMIN_ALERT_EMAIL = DEFAULT_ADMIN_ALERT_RECIPIENTS.join(',');
 
 export type AdminAlertKind =
   | 'support_ticket'
@@ -37,16 +41,25 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function getAdminAlertRecipients(): string[] {
+  const raw = (process.env.ADMIN_ALERT_EMAIL || DEFAULT_ADMIN_ALERT_EMAIL).trim();
+  const parsed = raw
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.includes('@'));
+  return parsed.length > 0 ? Array.from(new Set(parsed)) : [...DEFAULT_ADMIN_ALERT_RECIPIENTS];
+}
+
 export function getAdminAlertRecipient(): string {
-  return (process.env.ADMIN_ALERT_EMAIL || DEFAULT_ADMIN_ALERT_EMAIL).trim();
+  return getAdminAlertRecipients()[0] || 'support@lonkind.com';
 }
 
 export async function sendAdminAlertEmail(
   params: AdminAlertEmailParams
 ): Promise<{ ok: boolean; status: number; id?: string }> {
   const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  const to = getAdminAlertRecipient();
-  if (!apiKey || !to || !to.includes('@')) {
+  const recipients = getAdminAlertRecipients();
+  if (!apiKey || recipients.length === 0) {
     return { ok: false, status: 503 };
   }
 
@@ -174,7 +187,7 @@ export async function sendAdminAlertEmail(
   try {
     const payload: Record<string, unknown> = {
       from,
-      to: [to],
+      to: recipients,
       subject: params.subject,
       html,
       text: textLines.join('\n'),

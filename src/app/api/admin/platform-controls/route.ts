@@ -14,6 +14,10 @@ import {
   writeSecurityAuditLog,
 } from '@/lib/security-shield';
 import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
+import {
+  DEFAULT_SUPPORT_AUTORESPONDER_CONFIG,
+  getSupportAutoresponderConfig,
+} from '@/lib/support-autoresponder';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,11 +29,13 @@ async function verifyLonkindAdmin(req: NextRequest): Promise<{ uid: string; emai
 
 export async function GET() {
   try {
-    const [eventsSnap, giftOverridesSnap, payoutControlsSnap] = await Promise.all([
-      adminDb.collection('platform_settings').doc('events').get(),
-      adminDb.collection('platform_settings').doc('gift_overrides').get(),
-      adminDb.collection('platform_settings').doc('payout_controls').get(),
-    ]);
+    const [eventsSnap, giftOverridesSnap, payoutControlsSnap, supportAutoresponder] =
+      await Promise.all([
+        adminDb.collection('platform_settings').doc('events').get(),
+        adminDb.collection('platform_settings').doc('gift_overrides').get(),
+        adminDb.collection('platform_settings').doc('payout_controls').get(),
+        getSupportAutoresponderConfig(),
+      ]);
 
     return NextResponse.json({
       success: true,
@@ -47,6 +53,7 @@ export async function GET() {
             freezeReason: payoutControlsSnap.data()?.freezeReason || '',
           }
         : { payoutsFrozen: false, freezeReason: '' },
+      supportAutoresponder,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Failed to load platform controls' }, { status: 500 });
@@ -454,6 +461,60 @@ export async function POST(req: NextRequest) {
         message: frozen
           ? 'EMERGENCY PAYOUT FREEZE ENABLED: All bank withdrawals are immediately paused.'
           : 'Payout freeze lifted: verified creator withdrawals can resume.',
+      });
+    }
+
+    if (action === 'set_support_autoresponder') {
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+      const awayMode = Boolean(body.awayMode);
+      const standardSubject =
+        String(body.standardSubject || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.standardSubject)
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 140) || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.standardSubject;
+      const standardMessage =
+        String(body.standardMessage || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.standardMessage)
+          .trim()
+          .slice(0, 1200) || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.standardMessage;
+      const awaySubject =
+        String(body.awaySubject || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.awaySubject)
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 140) || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.awaySubject;
+      const awayMessage =
+        String(body.awayMessage || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.awayMessage)
+          .trim()
+          .slice(0, 1200) || DEFAULT_SUPPORT_AUTORESPONDER_CONFIG.awayMessage;
+
+      await adminDb.collection('platform_settings').doc('support_autoresponder').set(
+        {
+          enabled,
+          awayMode,
+          standardSubject,
+          standardMessage,
+          awaySubject,
+          awayMessage,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: adminUser.uid,
+        },
+        { merge: true }
+      );
+
+      return NextResponse.json({
+        success: true,
+        supportAutoresponder: {
+          enabled,
+          awayMode,
+          standardSubject,
+          standardMessage,
+          awaySubject,
+          awayMessage,
+        },
+        message: awayMode
+          ? 'Support Away Mode ON: visitors and users submitting tickets now receive your automated Away message.'
+          : enabled
+          ? 'Support Auto-Responder ON: users receive instant confirmation replies.'
+          : 'Support Auto-Responder disabled.',
       });
     }
 

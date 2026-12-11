@@ -3,6 +3,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
+import { sendSupportAutoReplyEmail } from '@/lib/support-autoresponder';
+import { checkRateLimit, getClientIp, rateLimitExceededResponse } from '@/lib/security-shield';
 
 const TicketPayloadSchema = z.object({
   email: z.string().email('Please provide a valid email address.'),
@@ -18,6 +20,16 @@ const TicketPayloadSchema = z.object({
  */
 export async function POST(req: NextRequest) {
   try {
+    const ipRl = checkRateLimit({
+      namespace: 'support_ticket_ip',
+      key: getClientIp(req),
+      maxRequests: 5,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!ipRl.allowed) {
+      return rateLimitExceededResponse(ipRl.retryAfterSeconds);
+    }
+
     const raw = await req.json().catch(() => null);
     const parsed = TicketPayloadSchema.safeParse(raw);
     if (!parsed.success) {
@@ -55,27 +67,35 @@ export async function POST(req: NextRequest) {
       createdAt: FieldValue.serverTimestamp(),
     });
 
-    // Notify Lonkind admin immediately via Resend (Reply-To set to user's email for 1-click reply)
-    await sendAdminAlertEmail({
-      kind: 'support_ticket',
-      subject: `[Lonkind Support] ${cleanCategory}: ${cleanSubject}`,
-      headline: cleanSubject,
-      replyTo: cleanEmail,
-      fields: [
-        { label: 'Ticket ID', value: docRef.id },
-        { label: 'From Email', value: cleanEmail },
-        { label: 'Category', value: cleanCategory },
-        { label: 'User ID', value: userId || 'Public Visitor (Signed Out)' },
-      ],
-      bodyText: cleanMessage,
-      actionUrl: 'https://lonkind.com/?view=admin',
-      actionLabel: 'Open Lonkind Admin Dashboard',
-    });
+    const [, autoReplyResult] = await Promise.all([
+      sendAdminAlertEmail({
+        kind: 'support_ticket',
+        subject: `[Lonkind Support] ${cleanCategory}: ${cleanSubject}`,
+        headline: cleanSubject,
+        replyTo: cleanEmail,
+        fields: [
+          { label: 'Ticket ID', value: docRef.id },
+          { label: 'From Email', value: cleanEmail },
+          { label: 'Category', value: cleanCategory },
+          { label: 'User ID', value: userId || 'Public Visitor (Signed Out)' },
+        ],
+        bodyText: cleanMessage,
+        actionUrl: 'https://lonkind.com/?view=admin',
+        actionLabel: 'Open Lonkind Admin Dashboard',
+      }),
+      sendSupportAutoReplyEmail({
+        toEmail: cleanEmail,
+        ticketId: docRef.id,
+        category: cleanCategory,
+      }),
+    ]);
 
     return NextResponse.json({
       success: true,
       ticketId: docRef.id,
       status: 'OPEN',
+      autoReplySent: autoReplyResult.sent,
+      awayMode: autoReplyResult.awayMode,
     });
   } catch (err) {
     console.error('[POST /api/support/ticket] Error:', err);

@@ -11,6 +11,8 @@ import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
 import { adminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
+import { sendSupportAutoReplyEmail } from '@/lib/support-autoresponder';
 
 const SubmitSupportTicketInputSchema = z.object({
   name: z.string().min(2, 'Name is required').describe('The name of the user submitting the ticket.'),
@@ -52,6 +54,28 @@ const submitSupportTicketFlow = ai.defineFlow(
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
+
+      await Promise.all([
+        sendAdminAlertEmail({
+          kind: 'support_ticket',
+          subject: `[Lonkind Support] ${subject}`,
+          headline: subject,
+          replyTo: email,
+          fields: [
+            { label: 'Ticket ID', value: ticketRef.id },
+            { label: 'From Name', value: name },
+            { label: 'From Email', value: email },
+          ],
+          bodyText: message,
+          actionUrl: 'https://lonkind.com/?view=admin',
+          actionLabel: 'Open Lonkind Admin Dashboard',
+        }).catch(() => {}),
+        sendSupportAutoReplyEmail({
+          toEmail: email,
+          ticketId: ticketRef.id,
+          category: 'Account Settings Support',
+        }).catch(() => {}),
+      ]);
 
       console.log(`Support ticket ${ticketRef.id} successfully created for ${email}`);
 
