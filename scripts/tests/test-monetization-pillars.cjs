@@ -766,6 +766,102 @@ async function main() {
     );
   });
 
+  await runTest('29. Infobip WhatsApp Webhook HMAC-SHA256, All 6 Event Schemas, Dedup & Privacy Masking', async () => {
+    const crypto = require('crypto');
+    const ib = loadTsModule('src/lib/infobip-webhook.ts');
+    const secret = 'test-infobip-hmac-key';
+
+    const dlrPayload = JSON.stringify({
+      results: [
+        {
+          messageId: 'msg-001',
+          to: '+2348012345678',
+          sentAt: '2026-12-11T09:00:00.000+0000',
+          doneAt: '2026-12-11T09:00:02.000+0000',
+          status: { groupId: 3, groupName: 'DELIVERED', id: 5, name: 'DELIVERED_TO_HANDSET', description: 'Message delivered' },
+          error: { groupId: 0, groupName: 'OK', id: 0, name: 'NO_ERROR', description: 'No Error' },
+        },
+      ],
+    });
+
+    const hexSig = crypto.createHmac('sha256', secret).update(dlrPayload, 'utf8').digest('hex');
+    const b64Sig = crypto.createHmac('sha256', secret).update(dlrPayload, 'utf8').digest('base64');
+
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload, signatureHeader: hexSig, secret }), true);
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload, signatureHeader: `sha256=${hexSig}`, secret }), true);
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload, signatureHeader: b64Sig, secret }), true);
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload + ' ', signatureHeader: hexSig, secret }), false, 'Tampered body must fail');
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload, signatureHeader: hexSig, secret: 'wrong-key' }), false, 'Wrong secret must fail');
+    assert.strictEqual(ib.verifyInfobipHmacSignature({ rawBody: dlrPayload, signatureHeader: '', secret }), false, 'Missing signature must fail');
+
+    // Parse & verify privacy across all 6 Infobip WhatsApp event categories
+    const parsedDlr = ib.parseAndValidateInfobipPayload(JSON.parse(dlrPayload));
+    assert.strictEqual(parsedDlr.valid, true);
+    assert.strictEqual(parsedDlr.events[0].category, 'delivery_report');
+    assert.ok(!JSON.stringify(parsedDlr.events[0]).includes('8012345678'), 'Must mask raw recipient phone');
+
+    const inbound = ib.parseAndValidateInfobipPayload({
+      results: [
+        {
+          from: '+2348099988877',
+          to: '447860099299',
+          integrationType: 'WHATSAPP',
+          receivedAt: '2026-12-11T09:05:00.000+0000',
+          messageId: 'inb-999',
+          message: { type: 'TEXT', text: 'My OTP is 654321 and Bearer secretToken123456789' },
+        },
+      ],
+    });
+    assert.strictEqual(inbound.valid, true);
+    assert.strictEqual(inbound.events[0].category, 'inbound_message');
+    assert.ok(!inbound.events[0].redactedPreview.includes('654321'), 'Must scrub OTP codes');
+    assert.ok(!inbound.events[0].redactedPreview.includes('secretToken123456789'), 'Must scrub bearer secrets');
+
+    const seen = ib.parseAndValidateInfobipPayload({
+      results: [{ messageId: 'msg-001', from: '447860099299', to: '2348012345678', seenAt: '2026-12-11T09:01:00.000+0000' }],
+    });
+    assert.strictEqual(seen.valid && seen.events[0].category, 'seen_status');
+
+    const tpl = ib.parseAndValidateInfobipPayload({
+      messageTemplateId: 'tpl-1',
+      messageTemplateName: 'lonkind_auth',
+      messageTemplateLanguage: 'en',
+      timestamp: '2026-12-11T09:02:00.000+0000',
+      change: { type: 'TEMPLATE_STATUS_UPDATE', newStatus: 'APPROVED', reason: 'NONE' },
+    });
+    assert.strictEqual(tpl.valid && tpl.events[0].category, 'template_update');
+
+    const reg = ib.parseAndValidateInfobipPayload({
+      eventType: 'ACCOUNT_REGISTRATION',
+      entityId: 'waba-1',
+      status: 'REGISTERED',
+      timestamp: '2026-12-11T09:03:00.000+0000',
+    });
+    assert.strictEqual(reg.valid && reg.events[0].category, 'account_registration');
+
+    const acc = ib.parseAndValidateInfobipPayload({
+      eventType: 'ACCOUNT_UPDATE',
+      entityId: 'waba-1',
+      qualityRating: 'GREEN',
+      status: 'CONNECTED',
+      timestamp: '2026-12-11T09:04:00.000+0000',
+    });
+    assert.strictEqual(acc.valid && acc.events[0].category, 'account_update');
+
+    const invalid = ib.parseAndValidateInfobipPayload({ random: 'bad' });
+    assert.strictEqual(invalid.valid, false);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const routeSrc = read('src/app/api/webhooks/infobip/route.ts');
+    const adminRouteSrc = read('src/app/api/admin/infobip-events/route.ts');
+    const rules = read('firestore.rules');
+    const monitor = read('src/components/social/admin-otp-failover-monitor.tsx');
+
+    assert.ok(routeSrc.includes('verifyInfobipHmacSignature') && routeSrc.includes('docRef.create') && routeSrc.includes('503'));
+    assert.ok(adminRouteSrc.includes('verifySuperAdminRequest') && monitor.includes('/api/admin/infobip-events'));
+    assert.ok(rules.includes('match /infobip_webhook_events/{eventId}'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

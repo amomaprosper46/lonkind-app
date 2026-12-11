@@ -923,6 +923,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only masked & OTP-redacted Infobip WhatsApp webhook logs (Super-Admin read only)
+    match /infobip_webhook_events/{eventId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
     // Bank-grade payout beneficiary fingerprint vault (Admin SDK writes only)
     match /payout_security_profiles/{userId} {
       allow read: if isSuperAdmin();

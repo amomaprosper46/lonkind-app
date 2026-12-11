@@ -43,9 +43,40 @@ interface WhatsAppGatewayInfo {
   webhookCallbackUrl: string;
 }
 
+interface InfobipEventItem {
+  id: string;
+  category: string;
+  eventName: string;
+  senderMasked: string | null;
+  recipientMasked: string | null;
+  statusGroup: string | null;
+  statusName: string | null;
+  errorName: string | null;
+  templateName: string | null;
+  templateStatus: string | null;
+  accountStatus: string | null;
+  qualityRating: string | null;
+  redactedPreview: string | null;
+  receivedAt: string | null;
+}
+
+interface InfobipEventsSummary {
+  total: number;
+  inbound_message: number;
+  delivery_report: number;
+  seen_status: number;
+  template_update: number;
+  account_registration: number;
+  account_update: number;
+}
+
 export function AdminOtpFailoverMonitor() {
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [whatsappInfo, setWhatsappInfo] = useState<WhatsAppGatewayInfo | null>(null);
+  const [infobipWebhookUrl, setInfobipWebhookUrl] = useState('https://lonkind.com/api/webhooks/infobip');
+  const [infobipHmacReady, setInfobipHmacReady] = useState(false);
+  const [infobipSummary, setInfobipSummary] = useState<InfobipEventsSummary | null>(null);
+  const [infobipEvents, setInfobipEvents] = useState<InfobipEventItem[]>([]);
   const [testPhone, setTestPhone] = useState('');
   const [isTestingWa, setIsTestingWa] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -56,12 +87,16 @@ export function AdminOtpFailoverMonitor() {
     try {
       const token = await auth.currentUser?.getIdToken();
       if (!token) return;
-      const [provRes, waRes] = await Promise.all([
+      const [provRes, waRes, ibRes] = await Promise.all([
         fetch('/api/admin/otp-providers', {
           headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
         }),
         fetch('/api/admin/whatsapp-test', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }),
+        fetch('/api/admin/infobip-events', {
           headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
         }),
@@ -73,6 +108,13 @@ export function AdminOtpFailoverMonitor() {
       if (waRes.ok) {
         const waData = await waRes.json();
         setWhatsappInfo(waData.whatsapp || null);
+      }
+      if (ibRes.ok) {
+        const ibData = await ibRes.json();
+        if (ibData?.webhookUrl) setInfobipWebhookUrl(String(ibData.webhookUrl));
+        setInfobipHmacReady(Boolean(ibData?.hmacSecretConfigured));
+        setInfobipSummary(ibData?.summary || null);
+        setInfobipEvents(Array.isArray(ibData?.events) ? ibData.events : []);
       }
     } finally {
       setIsLoading(false);
@@ -348,6 +390,97 @@ export function AdminOtpFailoverMonitor() {
                 </div>
               </div>
             )}
+
+            <div className="mt-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className={`h-4 w-4 ${infobipHmacReady ? 'text-emerald-500' : 'text-amber-500'}`} />
+                  <span className="text-xs font-bold text-foreground">
+                    Infobip WhatsApp Webhook Telemetry
+                  </span>
+                  <Badge
+                    className={
+                      infobipHmacReady
+                        ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/35 text-[10px]'
+                        : 'bg-amber-500/15 text-amber-500 border border-amber-500/35 text-[10px]'
+                    }
+                  >
+                    {infobipHmacReady ? 'HMAC SHA-256 Armed' : 'Set INFOBIP_WEBHOOK_SECRET'}
+                  </Badge>
+                </div>
+                <span className="text-[11px] font-mono text-muted-foreground break-all">
+                  {infobipWebhookUrl}
+                </span>
+              </div>
+
+              {infobipSummary && (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[10px]">
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.inbound_message}</div>
+                    <div className="text-muted-foreground">Inbound</div>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.delivery_report}</div>
+                    <div className="text-muted-foreground">Delivery</div>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.seen_status}</div>
+                    <div className="text-muted-foreground">Seen</div>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.template_update}</div>
+                    <div className="text-muted-foreground">Template</div>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.account_registration}</div>
+                    <div className="text-muted-foreground">Register</div>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1 text-center">
+                    <div className="font-bold text-foreground">{infobipSummary.account_update}</div>
+                    <div className="text-muted-foreground">Account</div>
+                  </div>
+                </div>
+              )}
+
+              {infobipEvents.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  No signed Infobip WhatsApp webhook events received yet.
+                </p>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                  {infobipEvents.slice(0, 8).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/70 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge variant="outline" className="text-[10px] font-mono shrink-0">
+                          {ev.category}
+                        </Badge>
+                        <span className="font-semibold text-foreground truncate">
+                          {ev.templateName
+                            ? `${ev.templateName} (${ev.templateStatus || ev.eventName})`
+                            : ev.statusName || ev.accountStatus || ev.eventName}
+                        </span>
+                        {ev.recipientMasked || ev.senderMasked ? (
+                          <span className="text-muted-foreground font-mono">
+                            {ev.recipientMasked || ev.senderMasked}
+                          </span>
+                        ) : null}
+                        {ev.redactedPreview ? (
+                          <span className="text-muted-foreground truncate max-w-[200px]">
+                            • {ev.redactedPreview}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-[10px] text-muted-foreground shrink-0">
+                        {ev.receivedAt ? new Date(ev.receivedAt).toLocaleString() : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </>
         )}
       </CardContent>
