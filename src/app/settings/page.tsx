@@ -3,7 +3,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { useTheme } from 'next-themes';
 import {
   Search,
   User,
@@ -17,10 +16,9 @@ import {
   Megaphone,
   Wallet,
   Radio,
-  Wifi,
   Bell,
-  Moon,
-  Sun,
+  Volume2,
+  VolumeX,
   KeyRound,
   Phone,
   Info,
@@ -33,7 +31,6 @@ import {
   X,
   BrainCircuit,
   Camera,
-  Eye,
   Store,
   Trash2,
   Gem,
@@ -57,15 +54,20 @@ import {
 } from '@/components/ui/alert-dialog';
 import { SettingsRowSkeleton } from '@/components/ui/skeletons';
 import { useSettingsContext } from './settings-context';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { useUserSettings } from '@/lib/settings-schema';
+import {
+  DisplayMediaAndCacheGroupCard,
+  PrivacyAndActivityGroupCard,
+} from '@/components/social/personal-preferences-controls';
 import { toast } from '@/hooks/use-toast';
 import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
-import {
-  loadNetworkSettingsSafe,
-  saveNetworkSettingsSafe,
-} from '@/lib/network-settings';
 import { ensurePushTokenForUser } from '@/lib/fcm';
+import {
+  isNotificationSoundMuted,
+  setNotificationSoundMuted,
+  playNotificationSound,
+  subscribeNotificationSoundPref,
+} from '@/lib/notification-sound';
 import type { ProfileData } from '@/components/social/edit-profile-dialog';
 
 const EditProfileDialog = dynamic(
@@ -110,7 +112,6 @@ const CATEGORY_TABS: Array<{ id: SettingsCategoryId; label: string }> = [
 ];
 
 export default function SettingsHomePage() {
-  const { theme, setTheme } = useTheme();
   const {
     currentUser,
     savedPostIds,
@@ -123,106 +124,30 @@ export default function SettingsHomePage() {
     onDeleteAccount,
   } = useSettingsContext();
 
+  const {
+    settings: userSettings,
+    isSaving: isSavingUserSettings,
+    updateSettings: updateUserSettings,
+  } = useUserSettings(currentUser?.uid);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('all');
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
 
-  const [privateAccount, setPrivateAccount] = useState<boolean>(
-    Boolean((currentUser as any)?.privateAccount)
-  );
-  const [lastSeenVisible, setLastSeenVisible] = useState<boolean>(
-    (currentUser as any)?.lastSeenVisible !== false
-  );
-  const [savingPrivacy, setSavingPrivacy] = useState(false);
-  const [dataSaverEnabled, setDataSaverEnabled] = useState(false);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
     'unsupported'
   );
   const [enablingPush, setEnablingPush] = useState(false);
+  const [notifSoundEnabled, setNotifSoundEnabled] = useState(true);
 
   useEffect(() => {
-    setPrivateAccount(Boolean((currentUser as any)?.privateAccount));
-    setLastSeenVisible((currentUser as any)?.lastSeenVisible !== false);
-  }, [currentUser]);
-
-  useEffect(() => {
-    const net = loadNetworkSettingsSafe();
-    setDataSaverEnabled(Boolean(net.dataSaverMode));
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setPushPermission(Notification.permission);
     }
+    setNotifSoundEnabled(!isNotificationSoundMuted());
+    return subscribeNotificationSoundPref((muted) => setNotifSoundEnabled(!muted));
   }, []);
-
-  const handleTogglePrivate = async (checked: boolean) => {
-    if (!currentUser) return;
-    setPrivateAccount(checked);
-    setSavingPrivacy(true);
-    try {
-      await setDoc(
-        doc(db, 'users', currentUser.uid),
-        {
-          privateAccount: checked,
-          followerPrivacy: checked ? 'private' : 'public',
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-      toast({
-        title: checked ? 'Private Account Enabled' : 'Public Account Enabled',
-        description: checked
-          ? 'Only approved followers can see your private profile details.'
-          : 'Anyone on Lonkind can follow and view your public posts.',
-      });
-    } catch {
-      setPrivateAccount(!checked);
-    } finally {
-      setSavingPrivacy(false);
-    }
-  };
-
-  const handleToggleLastSeen = async (checked: boolean) => {
-    if (!currentUser) return;
-    setLastSeenVisible(checked);
-    setSavingPrivacy(true);
-    try {
-      await setDoc(
-        doc(db, 'users', currentUser.uid),
-        {
-          lastSeenVisible: checked,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-      toast({
-        title: checked ? 'Activity Status Visible' : 'Activity Status Hidden',
-        description: checked
-          ? 'Friends can see when you were last active.'
-          : 'Your online and last-seen status is now hidden.',
-      });
-    } catch {
-      setLastSeenVisible(!checked);
-    } finally {
-      setSavingPrivacy(false);
-    }
-  };
-
-  const handleToggleDataSaver = (checked: boolean) => {
-    setDataSaverEnabled(checked);
-    const current = loadNetworkSettingsSafe();
-    saveNetworkSettingsSafe({
-      ...current,
-      dataSaverMode: checked,
-      mediaDownloadQuality: checked ? 'data_saver' : 'standard',
-      autoPlayVideos: checked ? 'never' : 'wifi_only',
-    });
-    toast({
-      title: checked ? 'Data Saver Enabled' : 'Data Saver Disabled',
-      description: checked
-        ? 'Videos will not auto-play and media loads in low-bandwidth mode.'
-        : 'Standard media quality and Wi-Fi auto-play restored.',
-    });
-  };
 
   const handleEnablePush = async () => {
     if (!currentUser?.uid) return;
@@ -231,6 +156,7 @@ export default function SettingsHomePage() {
       const result = await ensurePushTokenForUser(currentUser.uid);
       setPushPermission(result.permission);
       if (result.permission === 'granted') {
+        void playNotificationSound({ force: true });
         toast({
           title: 'Push Alerts Enabled',
           description: 'You will receive alerts for messages, replies, and live streams.',
@@ -255,7 +181,6 @@ export default function SettingsHomePage() {
 
   const isSuperAdmin =
     (currentUser as any)?.role === 'super_admin' || (currentUser as any)?.isAdmin === true;
-  const isDark = theme === 'dark';
 
   const groups: SettingsGroupSection[] = useMemo(() => {
     if (!currentUser) return [];
@@ -411,60 +336,36 @@ export default function SettingsHomePage() {
         title: '3. Privacy & Safety',
         items: [
           {
-            id: 'private-toggle',
-            title: 'Private Account',
-            subtitle: 'Require approval before new users can follow you',
-            icon: <Lock className="h-4 w-4 text-emerald-500" />,
-            rightSlot: (
-              <Switch
-                checked={privateAccount}
-                disabled={savingPrivacy}
-                onCheckedChange={handleTogglePrivate}
-                aria-label="Toggle Private Account"
-              />
-            ),
-            keywords: 'private account public lock followers visibility',
-          },
-          {
-            id: 'last-seen-toggle',
-            title: 'Show Activity & Last Seen Status',
-            subtitle: lastSeenVisible
-              ? 'Friends can see when you are online'
-              : 'Your online status is hidden',
-            icon: <Eye className="h-4 w-4 text-sky-500" />,
-            rightSlot: (
-              <Switch
-                checked={lastSeenVisible}
-                disabled={savingPrivacy}
-                onCheckedChange={handleToggleLastSeen}
-                aria-label="Toggle Activity Status"
-              />
-            ),
-            keywords: 'online activity status last seen ghost mode privacy',
-          },
-          {
             id: 'follow-requests',
             title: 'Follow Requests',
             subtitle: 'Approve or decline pending follower requests',
             icon: <UserPlus className="h-4 w-4 text-cyan-500" />,
             href: '/settings/privacy/followers',
             badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
-            keywords: 'follow requests pending followers approve',
+            keywords: 'follow requests pending followers approve private account activity last seen read receipts ghost mode message tag discovery',
           },
           {
             id: 'blocked-users',
-            title: 'Blocked Users, Interactions & Safety',
-            subtitle: `${blockedUsers.length} blocked ${blockedUsers.length === 1 ? 'account' : 'accounts'} • Messages, tags & AI telemetry controls`,
+            title: 'Blocked Users, 2FA & Safety Controls',
+            subtitle: `${blockedUsers.length} blocked ${blockedUsers.length === 1 ? 'account' : 'accounts'} • 2FA & AI telemetry privacy`,
             icon: <Ban className="h-4 w-4 text-rose-500" />,
             href: '/settings/privacy',
-            keywords: 'blocked restricted muted users privacy interactions messages tags telemetry',
+            keywords: 'blocked restricted muted users privacy interactions messages tags telemetry 2fa',
           },
         ],
       },
       {
         id: 'experience',
-        title: '4. App, Notifications & Data Saver',
+        title: '4. Notifications, Display, Media & Cache',
         items: [
+          {
+            id: 'personal-preferences-hub',
+            title: 'All Personal Settings (Privacy, Dark Mode, Media & Cache)',
+            subtitle: 'Standalone view of all your display, media quality, HD uploads & cache controls',
+            icon: <SlidersHorizontal className="h-4 w-4 text-indigo-400" />,
+            href: '/settings/preferences',
+            keywords: 'dark light theme language media quality hd uploads autoplay data saver cache live audio mute',
+          },
           {
             id: 'push-notifications-inline',
             title: 'Push Notifications',
@@ -494,46 +395,61 @@ export default function SettingsHomePage() {
             keywords: 'notifications push alerts sound live reminders',
           },
           {
-            id: 'data-saver-inline',
-            title: 'Data Saver Mode',
-            subtitle: dataSaverEnabled
-              ? 'Active — lowers mobile data usage & disables auto-play'
-              : 'Reduce mobile bandwidth on 3G/4G connections',
-            icon: <Wifi className="h-4 w-4 text-sky-500" />,
-            rightSlot: (
-              <Switch
-                checked={dataSaverEnabled}
-                onCheckedChange={handleToggleDataSaver}
-                aria-label="Toggle Data Saver Mode"
-              />
-            ),
-            keywords: 'network data saver auto play videos quality bandwidth mobile data',
-          },
-          {
-            id: 'appearance',
-            title: 'Dark Mode Appearance',
-            subtitle: isDark ? 'Dark theme is active' : 'Light theme is active',
-            icon: isDark ? (
-              <Moon className="h-4 w-4 text-violet-400" />
+            id: 'notification-sound-inline',
+            title: 'Lonkind Notification Sound',
+            subtitle: notifSoundEnabled
+              ? 'Custom chime plays when alerts arrive while Lonkind is open'
+              : 'Muted — foreground alerts arrive silently',
+            icon: notifSoundEnabled ? (
+              <Volume2 className="h-4 w-4 text-indigo-500" />
             ) : (
-              <Sun className="h-4 w-4 text-amber-500" />
+              <VolumeX className="h-4 w-4 text-muted-foreground" />
             ),
             rightSlot: (
-              <Switch
-                checked={isDark}
-                onCheckedChange={(checked) => setTheme(checked ? 'dark' : 'light')}
-                aria-label="Toggle Dark Mode"
-              />
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void playNotificationSound({ force: true });
+                    toast({
+                      title: 'Lonkind Notification Sound',
+                      description: 'Playing your custom foreground alert chime.',
+                    });
+                  }}
+                  className="h-7 px-2.5 rounded-lg text-[11px] font-semibold"
+                >
+                  Test
+                </Button>
+                <Switch
+                  checked={notifSoundEnabled}
+                  onCheckedChange={(checked) => {
+                    setNotifSoundEnabled(checked);
+                    setNotificationSoundMuted(!checked);
+                    if (checked) {
+                      void playNotificationSound({ force: true });
+                    }
+                    toast({
+                      title: checked ? 'Notification Sound Enabled' : 'Notification Sound Muted',
+                      description: checked
+                        ? 'Custom chime will play for new foreground alerts.'
+                        : 'In-app alerts are now muted.',
+                    });
+                  }}
+                  aria-label="Toggle Notification Sound"
+                />
+              </div>
             ),
-            keywords: 'appearance theme dark light mode display',
+            keywords: 'notification sound chime audio alert tone mute ringtone test',
           },
           {
             id: 'network-advanced',
-            title: 'Advanced Media, Cache & Speed Diagnostics',
-            subtitle: 'Connection speed test, video quality & cache cleanup',
+            title: 'Network Speed & Offline Queue',
+            subtitle: 'Live connection test, background sync frequency & offline retries',
             icon: <SlidersHorizontal className="h-4 w-4 text-cyan-500" />,
             href: '/settings/network',
-            keywords: 'network cache clear storage speed test video quality',
+            keywords: 'network cache clear storage speed test video quality background sync',
           },
           {
             id: 'live-permissions',
@@ -597,15 +513,10 @@ export default function SettingsHomePage() {
     savedPostIds.size,
     pendingRequestsCount,
     blockedUsers.length,
-    privateAccount,
-    lastSeenVisible,
-    savingPrivacy,
-    dataSaverEnabled,
     pushPermission,
     enablingPush,
+    notifSoundEnabled,
     isSuperAdmin,
-    isDark,
-    setTheme,
     onPasswordReset,
     onOpenPhoneVerification,
   ]);
@@ -751,13 +662,28 @@ export default function SettingsHomePage() {
         </div>
       ) : (
         visibleGroups.map((group) => (
-          <Card key={group.id} className="rounded-2xl border-border/70 overflow-hidden shadow-sm">
-            <CardHeader className="px-4 py-3 bg-muted/25 border-b border-border/50">
-              <CardTitle className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                {group.title}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 divide-y divide-border/50">
+          <React.Fragment key={group.id}>
+            {group.id === 'privacy' && (
+              <PrivacyAndActivityGroupCard
+                settings={userSettings}
+                isSaving={isSavingUserSettings}
+                updateSettings={updateUserSettings}
+              />
+            )}
+            {group.id === 'experience' && (
+              <DisplayMediaAndCacheGroupCard
+                settings={userSettings}
+                isSaving={isSavingUserSettings}
+                updateSettings={updateUserSettings}
+              />
+            )}
+            <Card className="rounded-2xl border-border/70 overflow-hidden shadow-sm">
+              <CardHeader className="px-4 py-3 bg-muted/25 border-b border-border/50">
+                <CardTitle className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+                  {group.title}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 divide-y divide-border/50">
               {group.items.map((item) => {
                 const rowInner = (
                   <div className="min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-muted/30 transition-colors">
@@ -820,6 +746,7 @@ export default function SettingsHomePage() {
               })}
             </CardContent>
           </Card>
+          </React.Fragment>
         ))
       )}
 

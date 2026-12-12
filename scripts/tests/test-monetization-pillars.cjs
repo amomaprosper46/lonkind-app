@@ -862,6 +862,78 @@ async function main() {
     assert.ok(rules.includes('match /infobip_webhook_events/{eventId}'));
   });
 
+  await runTest('30. Unified Personal Settings: Privacy/Activity, Dark Mode, Advanced Media & Safe Cache Cleanup', async () => {
+    const policy = loadTsModule('src/lib/personal-settings-policy.ts');
+    const merged = policy.mergeUserSettings(
+      {
+        appearance: {
+          themePreference: 'system',
+          language: 'yo',
+          layoutStyle: 'knowledge_work',
+          reduceMotion: true,
+          compactSidebar: false,
+          giftAnimationsMode: 'reduced',
+          giftQualityPreference: 'balanced',
+        },
+        dataStorage: {
+          autoPlayVideos: 'wifi_only',
+          highQualityUploads: true,
+          dataSaverMode: true,
+          mediaDownloadQuality: 'data_saver',
+          muteLiveAudioOnJoin: true,
+          backgroundDataSync: true,
+          syncFrequency: 'realtime',
+          autoRetryFailedRequests: true,
+        },
+      },
+      {
+        privateAccount: true,
+        lastSeenVisible: false,
+        readReceipts: false,
+        ghostMode: true,
+        showProfileInDiscovery: false,
+        whoCanMessage: 'followers',
+      }
+    );
+
+    assert.strictEqual(merged.privacy.privateAccount, true);
+    assert.strictEqual(merged.privacy.showActivityStatus, false);
+    assert.strictEqual(merged.privacy.readReceipts, false);
+    assert.strictEqual(merged.privacy.ghostMode, true);
+    assert.strictEqual(merged.privacy.showProfileInDiscovery, false);
+    assert.strictEqual(merged.privacy.whoCanMessage, 'followers');
+    assert.strictEqual(merged.appearance.themePreference, 'system');
+    assert.strictEqual(merged.appearance.language, 'yo');
+    assert.strictEqual(merged.dataStorage.muteLiveAudioOnJoin, true);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const settingsPage = read('src/app/settings/page.tsx');
+    const prefsPage = read('src/app/settings/preferences/page.tsx');
+    const controls = read('src/components/social/personal-preferences-controls.tsx');
+    const netSettings = read('src/lib/network-settings.ts');
+
+    assert.ok(
+      settingsPage.includes('PrivacyAndActivityGroupCard') &&
+        settingsPage.includes('DisplayMediaAndCacheGroupCard'),
+      'Settings root must group related privacy/activity and dark-mode/media/cache controls cleanly'
+    );
+    assert.ok(
+      prefsPage.includes('PrivacyAndActivityGroupCard') &&
+        prefsPage.includes('DisplayMediaAndCacheGroupCard'),
+      '/settings/preferences page must expose unified personal settings'
+    );
+    assert.ok(
+      controls.includes('clearNetworkCacheSafely') &&
+        controls.includes('muteLiveAudioOnJoin') &&
+        controls.includes('showProfileInDiscovery'),
+      'Personal preferences controls must wire safe cache cleanup, live mute, and discovery controls'
+    );
+    assert.ok(
+      netSettings.includes("k.startsWith('firebase:')") && netSettings.includes("!name.includes('auth')"),
+      'Safe cache cleanup must never wipe Firebase Auth session tokens'
+    );
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

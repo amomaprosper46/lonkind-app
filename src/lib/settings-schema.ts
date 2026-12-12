@@ -1,7 +1,21 @@
 import { useEffect, useState, useCallback } from 'react';
-import { z } from 'zod';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import {
+  CONSENT_VERSION,
+  LegalConsentSchema,
+  AudienceOptionSchema,
+  ThemePreferenceSchema,
+  LanguageCodeSchema,
+  UserSettingsSchema,
+  DEFAULT_USER_SETTINGS,
+  mergeUserSettings,
+  type LegalConsentRecord,
+  type AudienceOption,
+  type ThemePreference,
+  type LanguageCode,
+  type UserSettings,
+} from '@/lib/personal-settings-policy';
 
 // ============================================================================
 // 1. MULTI-LAYERED SETTINGS NAVIGATION STACK ROUTES (3 LEVELS DEEP)
@@ -218,235 +232,23 @@ export function getBreadcrumbTrail(routeId: SettingsRouteId): SettingsRouteMeta[
   return trail;
 }
 
-// ============================================================================
-// 2. ZOD SCHEMA & TYPES FOR PERSISTED USER SETTINGS & LAYERED PERMISSIONS
-// ============================================================================
-export const CONSENT_VERSION = '2026-11-v1';
-
-export const LegalConsentSchema = z.object({
-  consentVersion: z.string().default(CONSENT_VERSION),
-  agreedAt: z.string(),
-  termsAndPrivacyAccepted: z.boolean(),
-  ageVerified: z.boolean(),
-  realNameAndGuidelinesAccepted: z.boolean(),
-});
-
-export type LegalConsentRecord = z.infer<typeof LegalConsentSchema>;
-
-export const AudienceOptionSchema = z.enum(['everyone', 'followers', 'nobody']);
-export type AudienceOption = z.infer<typeof AudienceOptionSchema>;
-
-export const UserSettingsSchema = z.object({
-  privacy: z.object({
-    privateAccount: z.boolean().default(false),
-    hideFollowersList: z.boolean().default(false),
-    showActivityStatus: z.boolean().default(true),
-    readReceipts: z.boolean().default(true),
-    ghostMode: z.boolean().default(false),
-    disableTelemetryAndTraining: z.boolean().default(true),
-    twoFactorEnabled: z.boolean().default(false),
-    twoFactorMethod: z.enum(['authenticator', 'sms', 'email']).default('authenticator'),
-    loginAlerts: z.boolean().default(true),
-    whoCanMessage: AudienceOptionSchema.default('everyone'),
-    whoCanTag: AudienceOptionSchema.default('everyone'),
-  }),
-  notifications: z.object({
-    push: z.object({
-      enabled: z.boolean().default(true),
-      directMessages: z.boolean().default(true),
-      calls: z.boolean().default(true),
-      followerRequests: z.boolean().default(true),
-      liveStreams: z.boolean().default(true),
-      gifts: z.boolean().default(true),
-    }),
-    email: z.object({
-      enabled: z.boolean().default(true),
-      securityAlerts: z.boolean().default(true),
-      weeklyDigest: z.boolean().default(false),
-      creatorPayouts: z.boolean().default(true),
-      productUpdates: z.boolean().default(false),
-    }),
-    inApp: z.object({
-      enabled: z.boolean().default(true),
-      giftCinemaSounds: z.boolean().default(true),
-      messageSounds: z.boolean().default(true),
-      hapticVibration: z.boolean().default(true),
-      badgeCounters: z.boolean().default(true),
-    }),
-  }),
-  appearance: z.object({
-    language: z.enum(['en', 'es', 'fr', 'pt', 'ar', 'yo', 'ig', 'ha']).default('en'),
-    layoutStyle: z.enum(['knowledge_work', 'software_engineering']).default('knowledge_work'),
-    reduceMotion: z.boolean().default(false),
-    compactSidebar: z.boolean().default(false),
-    giftAnimationsMode: z.enum(['full', 'reduced', 'disabled']).default('full'),
-    giftQualityPreference: z.enum(['auto', 'high', 'balanced', 'lite']).default('auto'),
-  }),
-  dataStorage: z.object({
-    autoPlayVideos: z.enum(['always', 'wifi_only', 'never']).default('always'),
-    highQualityUploads: z.boolean().default(true),
-    dataSaverMode: z.boolean().default(false),
-    mediaDownloadQuality: z.enum(['high', 'standard', 'data_saver']).default('standard'),
-    backgroundDataSync: z.boolean().default(true),
-    syncFrequency: z.enum(['realtime', 'every_15_min', 'manual']).default('realtime'),
-    autoRetryFailedRequests: z.boolean().default(true),
-  }),
-  appPermissions: z.object({
-    notifications: z.object({
-      masterEnabled: z.boolean().default(false),
-      followRequests: z.boolean().default(true),
-      messages: z.boolean().default(true),
-      coinWalletAlerts: z.boolean().default(true),
-      browserPermission: z.enum(['default', 'granted', 'denied', 'unsupported']).default('default'),
-    }),
-    media: z.object({
-      cameraEnabled: z.boolean().default(false),
-      microphoneEnabled: z.boolean().default(false),
-      photoLibraryEnabled: z.boolean().default(false),
-      cameraStatus: z.enum(['prompt', 'granted', 'denied', 'unsupported']).default('prompt'),
-      microphoneStatus: z.enum(['prompt', 'granted', 'denied', 'unsupported']).default('prompt'),
-    }),
-    contactsDiscovery: z.object({
-      findFriendsViaContacts: z.boolean().default(false),
-      allowFindByEmailOrPhone: z.boolean().default(false),
-      contactsStatus: z.enum(['prompt', 'granted', 'denied', 'unsupported']).default('prompt'),
-    }),
-  }),
-});
-
-export type UserSettings = z.infer<typeof UserSettingsSchema>;
-
-export const DEFAULT_USER_SETTINGS: UserSettings = {
-  privacy: {
-    privateAccount: false,
-    hideFollowersList: false,
-    showActivityStatus: true,
-    readReceipts: true,
-    ghostMode: false,
-    disableTelemetryAndTraining: true,
-    twoFactorEnabled: false,
-    twoFactorMethod: 'authenticator',
-    loginAlerts: true,
-    whoCanMessage: 'everyone',
-    whoCanTag: 'everyone',
-  },
-  notifications: {
-    push: {
-      enabled: true,
-      directMessages: true,
-      calls: true,
-      followerRequests: true,
-      liveStreams: true,
-      gifts: true,
-    },
-    email: {
-      enabled: true,
-      securityAlerts: true,
-      weeklyDigest: false,
-      creatorPayouts: true,
-      productUpdates: false,
-    },
-    inApp: {
-      enabled: true,
-      giftCinemaSounds: true,
-      messageSounds: true,
-      hapticVibration: true,
-      badgeCounters: true,
-    },
-  },
-  appearance: {
-    language: 'en',
-    layoutStyle: 'knowledge_work',
-    reduceMotion: false,
-    compactSidebar: false,
-    giftAnimationsMode: 'full',
-    giftQualityPreference: 'auto',
-  },
-  dataStorage: {
-    autoPlayVideos: 'always',
-    highQualityUploads: true,
-    dataSaverMode: false,
-    mediaDownloadQuality: 'standard',
-    backgroundDataSync: true,
-    syncFrequency: 'realtime',
-    autoRetryFailedRequests: true,
-  },
-  appPermissions: {
-    notifications: {
-      masterEnabled: false,
-      followRequests: true,
-      messages: true,
-      coinWalletAlerts: true,
-      browserPermission: 'default',
-    },
-    media: {
-      cameraEnabled: false,
-      microphoneEnabled: false,
-      photoLibraryEnabled: false,
-      cameraStatus: 'prompt',
-      microphoneStatus: 'prompt',
-    },
-    contactsDiscovery: {
-      findFriendsViaContacts: false,
-      allowFindByEmailOrPhone: false,
-      contactsStatus: 'prompt',
-    },
-  },
+export {
+  CONSENT_VERSION,
+  LegalConsentSchema,
+  AudienceOptionSchema,
+  ThemePreferenceSchema,
+  LanguageCodeSchema,
+  UserSettingsSchema,
+  DEFAULT_USER_SETTINGS,
+  mergeUserSettings,
 };
-
-function mergeUserSettings(raw?: Partial<UserSettings> | null, legacyDoc?: any): UserSettings {
-  const merged: UserSettings = {
-    privacy: {
-      ...DEFAULT_USER_SETTINGS.privacy,
-      ...(raw?.privacy || {}),
-      // Respect existing top-level legacy fields on users/{uid}
-      ...(legacyDoc?.followerPrivacy !== undefined
-        ? { hideFollowersList: legacyDoc.followerPrivacy === 'private' }
-        : {}),
-      ...(legacyDoc?.privateAccount !== undefined
-        ? { privateAccount: Boolean(legacyDoc.privateAccount) }
-        : {}),
-      ...(legacyDoc?.whoCanMessage !== undefined
-        ? { whoCanMessage: legacyDoc.whoCanMessage }
-        : {}),
-      ...(legacyDoc?.whoCanTag !== undefined
-        ? { whoCanTag: legacyDoc.whoCanTag }
-        : {}),
-      ...(legacyDoc?.lastSeenVisible !== undefined
-        ? { showActivityStatus: Boolean(legacyDoc.lastSeenVisible) }
-        : {}),
-      ...(legacyDoc?.ghostMode !== undefined ? { ghostMode: Boolean(legacyDoc.ghostMode) } : {}),
-    },
-    notifications: {
-      push: { ...DEFAULT_USER_SETTINGS.notifications.push, ...(raw?.notifications?.push || {}) },
-      email: { ...DEFAULT_USER_SETTINGS.notifications.email, ...(raw?.notifications?.email || {}) },
-      inApp: { ...DEFAULT_USER_SETTINGS.notifications.inApp, ...(raw?.notifications?.inApp || {}) },
-    },
-    appearance: {
-      ...DEFAULT_USER_SETTINGS.appearance,
-      ...(raw?.appearance || {}),
-    },
-    dataStorage: {
-      ...DEFAULT_USER_SETTINGS.dataStorage,
-      ...(raw?.dataStorage || {}),
-    },
-    appPermissions: {
-      notifications: {
-        ...DEFAULT_USER_SETTINGS.appPermissions.notifications,
-        ...(raw?.appPermissions?.notifications || {}),
-      },
-      media: {
-        ...DEFAULT_USER_SETTINGS.appPermissions.media,
-        ...(raw?.appPermissions?.media || {}),
-      },
-      contactsDiscovery: {
-        ...DEFAULT_USER_SETTINGS.appPermissions.contactsDiscovery,
-        ...(raw?.appPermissions?.contactsDiscovery || {}),
-      },
-    },
-  };
-  return merged;
-}
+export type {
+  LegalConsentRecord,
+  AudienceOption,
+  ThemePreference,
+  LanguageCode,
+  UserSettings,
+};
 
 // ============================================================================
 // 3. REAL-TIME STATE MANAGEMENT & FIRESTORE PERSISTENCE HOOK
@@ -464,6 +266,9 @@ export function useUserSettings(uid?: string) {
     localStorage.setItem('lonkind_msg_sounds', String(next.notifications.inApp.messageSounds));
     localStorage.setItem('lonkind_layout_style', next.appearance.layoutStyle);
     localStorage.setItem('lonkind_language', next.appearance.language);
+    localStorage.setItem('lonkind_mute_live_join', String(next.dataStorage.muteLiveAudioOnJoin));
+    localStorage.setItem('lonkind_hd_uploads', String(next.dataStorage.highQualityUploads));
+    localStorage.setItem('lonkind_gift_anim_mode', next.appearance.giftAnimationsMode);
     localStorage.setItem(
       'lonkind_telemetry_disabled',
       String(next.privacy.disableTelemetryAndTraining)
@@ -536,6 +341,7 @@ export function useUserSettings(uid?: string) {
             lastSeenVisible: nextState.privacy.showActivityStatus,
             readReceipts: nextState.privacy.readReceipts,
             ghostMode: nextState.privacy.ghostMode,
+            showProfileInDiscovery: nextState.privacy.showProfileInDiscovery,
             telemetryOptOut: nextState.privacy.disableTelemetryAndTraining,
             twoFactorEnabled: nextState.privacy.twoFactorEnabled,
             settingsUpdatedAt: serverTimestamp(),

@@ -33,6 +33,7 @@ import {
 } from '@/lib/gift-quality-profile';
 import { SettingsNavRow } from './settings-privacy-submenus';
 import type { SettingsRouteId, UserSettings } from '@/lib/settings-schema';
+import { clearNetworkCacheSafely } from '@/lib/network-settings';
 
 interface ChannelMenuProps {
   settings: UserSettings;
@@ -553,20 +554,17 @@ export function DataStorageTelemetryMenu({ settings, updateSettings }: Omit<Chan
       dataStorage: { ...prev.dataStorage, ...patch },
     }));
 
-  const handleClearLocalCache = () => {
+  const handleClearLocalCache = async () => {
     setClearingCache(true);
-    setTimeout(() => {
-      if (typeof window !== 'undefined') {
-        const keep = localStorage.getItem('lonkind_user_settings_cache');
-        sessionStorage.clear();
-        if (keep) localStorage.setItem('lonkind_user_settings_cache', keep);
-      }
-      setClearingCache(false);
+    try {
+      await clearNetworkCacheSafely();
       toast({
         title: 'Local Cache Cleared',
         description: 'Temporary thumbnails and session cache have been freed while preserving your login and settings.',
       });
-    }, 350);
+    } finally {
+      setClearingCache(false);
+    }
   };
 
   return (
