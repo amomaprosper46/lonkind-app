@@ -4,7 +4,16 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock } from 'lucide-react';
+import {
+  buildEntranceBannerData,
+  evaluateChatSendGuard,
+  getLiveNetworkHealth,
+  getStudioVideoFilterStyle,
+  type LiveEntranceBannerData,
+  type SlowModeSeconds,
+} from '@/lib/live-upgrades';
+import { LiveStudioControlsModal } from './live-studio-controls-modal';
 import dynamic from 'next/dynamic';
 import confetti from 'canvas-confetti';
 import { Input } from '@/components/ui/input';
@@ -95,7 +104,7 @@ interface LiveMessage {
   senderName: string;
   senderAvatar?: string;
   text: string;
-  type?: 'text' | 'gift';
+  type?: 'text' | 'gift' | 'vip_entrance';
   giftIcon?: string;
   giftName?: string;
   vipLevel?: number;
@@ -560,6 +569,18 @@ function LiveStreamViewInner({
   const [isEditGoalModalOpen, setIsEditGoalModalOpen] = useState(false);
   const [isMultiGuestDrawerOpen, setIsMultiGuestDrawerOpen] = useState(false);
   const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
+  const [isStudioToolsOpen, setIsStudioToolsOpen] = useState(false);
+  const [isMiniPlayer, setIsMiniPlayer] = useState(false);
+  const [ringLightLevel, setRingLightLevel] = useState<0 | 1 | 2 | 3>(0);
+  const [mirrorFrontCamera, setMirrorFrontCamera] = useState(true);
+  const [slowModeSeconds, setSlowModeSeconds] = useState<SlowModeSeconds>(0);
+  const [followersOnlyChat, setFollowersOnlyChat] = useState(false);
+  const [isFollowingHost, setIsFollowingHost] = useState(false);
+  const [lastChatSentAtMs, setLastChatSentAtMs] = useState(0);
+  const [mvpEntranceBanner, setMvpEntranceBanner] = useState<LiveEntranceBannerData | null>(null);
+  const [networkHealth, setNetworkHealth] = useState(() =>
+    getLiveNetworkHealth({ online: typeof navigator !== 'undefined' ? navigator.onLine : true })
+  );
   const [postLiveRecapStats, setPostLiveRecapStats] = useState<LiveBroadcastRecapStats | null>(null);
   const [streamEndedByHost, setStreamEndedByHost] = useState(false);
   const [endedCountdown, setEndedCountdown] = useState(4);
@@ -907,6 +928,65 @@ function LiveStreamViewInner({
     );
     return () => unsubPk();
   }, [roomId]);
+
+  // Network Health Meter (#3), Shared Chat Rules (#4), & Follower Status Sync
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refreshNet = () => {
+      const conn = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+      setNetworkHealth(
+        getLiveNetworkHealth({
+          online: navigator.onLine,
+          effectiveType: conn?.effectiveType,
+          downlinkMbps: typeof conn?.downlink === 'number' ? conn.downlink : undefined,
+          rttMs: typeof conn?.rtt === 'number' ? conn.rtt : undefined,
+        })
+      );
+    };
+    refreshNet();
+    window.addEventListener('online', refreshNet);
+    window.addEventListener('offline', refreshNet);
+    const conn = (navigator as any).connection;
+    conn?.addEventListener?.('change', refreshNet);
+    return () => {
+      window.removeEventListener('online', refreshNet);
+      window.removeEventListener('offline', refreshNet);
+      conn?.removeEventListener?.('change', refreshNet);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!roomId) return;
+    const unsubRules = onSnapshot(
+      doc(db, 'streams', roomId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data() || {};
+        if (typeof d.slowModeSeconds === 'number') {
+          setSlowModeSeconds(([0, 5, 15, 30].includes(d.slowModeSeconds) ? d.slowModeSeconds : 0) as SlowModeSeconds);
+        }
+        if (typeof d.followersOnlyChat === 'boolean') {
+          setFollowersOnlyChat(d.followersOnlyChat);
+        }
+        if (!isHost && (d.streamMode === 'video' || d.streamMode === 'audio')) {
+          setStreamMode(d.streamMode);
+        }
+      },
+      () => {}
+    );
+    return () => unsubRules();
+  }, [roomId, isHost]);
+
+  useEffect(() => {
+    const cleanHost = (hostUid || '').replace(/^live_/, '');
+    if (isHost || isGuest || !validUserId || !cleanHost || validUserId === cleanHost) return;
+    const unsubFollow = onSnapshot(
+      doc(db, 'users', cleanHost, 'followers', validUserId),
+      (snap) => setIsFollowingHost(snap.exists()),
+      () => {}
+    );
+    return () => unsubFollow();
+  }, [hostUid, validUserId, isHost, isGuest]);
 
   // VIP Gifter Level & Luxury Entrance HD Video State
   const userVipTier = getVipTier(userCoins);
@@ -2334,7 +2414,20 @@ function LiveStreamViewInner({
           if (change.type === 'added') {
             const data = change.doc.data() as LiveMessage;
             if (!isFromCurrentSession(data)) return;
-            if (data.type === 'gift' && data.giftIcon) {
+            if (data.type === 'vip_entrance') {
+              const entrance = buildEntranceBannerData({
+                senderName: data.senderName,
+                senderAvatar: data.senderAvatar,
+                isTopGifter: Boolean((data as any).isTopGifter),
+                vipLevel: data.vipLevel,
+                vipBadge: data.vipBadge,
+                isPro: Boolean((data as any).isPro),
+              });
+              if (entrance) {
+                setMvpEntranceBanner(entrance);
+                window.setTimeout(() => setMvpEntranceBanner((prev) => (prev?.senderName === entrance.senderName ? null : prev)), 4200);
+              }
+            } else if (data.type === 'gift' && data.giftIcon) {
               if (data.senderId !== validUserId) {
                 const matchedGift = GIFT_CATALOG.find(
                   (g) => g.name === data.giftName || g.icon === data.giftIcon
@@ -2490,6 +2583,23 @@ function LiveStreamViewInner({
       return;
     }
 
+    // 1B. Enforce Host Slow Mode & Followers-Only Chat Rules (#4)
+    const chatGuard = evaluateChatSendGuard({
+      slowModeSeconds,
+      lastSentAtMs: lastChatSentAtMs,
+      nowMs: Date.now(),
+      followersOnlyChat,
+      isHost,
+      isMod: isCurrentUserMod,
+      isFollower: isFollowingHost,
+    });
+    if (!chatGuard.allowed) {
+      const msg = chatGuard.reason || 'Chat message temporarily limited.';
+      setPrivateFilterNotice(msg);
+      toast({ variant: 'destructive', title: 'Chat Rule Active', description: msg });
+      return;
+    }
+
     const messageContent = inputText.trim();
 
     // 2. Check Creator's Blocked Words list BEFORE writing to Firestore
@@ -2527,6 +2637,7 @@ function LiveStreamViewInner({
         setDoc(newChatDocRef, messagePayload),
         setDoc(doc(db, 'streams', roomId, 'messages', newChatDocRef.id), messagePayload).catch(() => {}),
       ]);
+      setLastChatSentAtMs(Date.now());
     } catch (err: any) {
       console.error('Failed to send live message:', err);
       toast({
@@ -2809,22 +2920,126 @@ function LiveStreamViewInner({
     );
   }
 
+  // Announce VIP / #1 MVP Entrance Banner once per room session when qualifying viewer joins
+  useEffect(() => {
+    if (!roomId || !hasStartedLive || isHost || isGuest || !validUserId) return;
+    const isTopMvp = contributors[0]?.uid === validUserId;
+    const entrance = buildEntranceBannerData({
+      senderName: validUserName,
+      senderAvatar: userAvatar,
+      isTopGifter: isTopMvp,
+      vipLevel: userVipTier.level,
+      vipBadge: userVipTier.badge,
+    });
+    if (!entrance) return;
+    const key = `lonkind_entrance_${roomId}_${validUserId}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch {}
+
+    const chatRef = collection(db, 'live_streams', roomId, 'chat');
+    const docRef = doc(chatRef);
+    void setDoc(docRef, {
+      senderId: validUserId,
+      senderName: validUserName,
+      senderAvatar: userAvatar || '',
+      text: entrance.headline,
+      type: 'vip_entrance',
+      vipLevel: userVipTier.level,
+      vipBadge: entrance.badgeText,
+      isTopGifter: isTopMvp,
+      deleted: false,
+      createdAtMs: Date.now(),
+      timestamp: serverTimestamp(),
+    }).catch(() => {});
+  }, [roomId, hasStartedLive, isHost, isGuest, validUserId, validUserName, userAvatar, userVipTier.level, userVipTier.badge, contributors]);
+
+  const studioVideoFilterCss = getStudioVideoFilterStyle({
+    ringLightLevel,
+    activeFilter,
+  });
+
   return (
-    <div className={`fixed inset-0 z-50 bg-black overflow-hidden flex flex-col select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`}>
+    <div
+      className={
+        isMiniPlayer
+          ? 'fixed bottom-4 right-4 z-50 w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
+          : `fixed inset-0 z-50 bg-black overflow-hidden flex flex-col select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`
+      }
+    >
+      {/* Floating Mini-Player Compact Overlay Bar (#5 PiP Mode) */}
+      {isMiniPlayer && (
+        <div className="absolute inset-0 z-40 flex flex-col justify-between p-2.5 bg-gradient-to-b from-black/75 via-transparent to-black/85 pointer-events-auto">
+          <div className="flex items-center justify-between gap-1.5">
+            <Badge className="bg-rose-600 text-white text-[9px] font-black px-1.5 py-0 rounded-full flex items-center gap-1 border-none">
+              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+              LIVE
+            </Badge>
+            <div className="flex items-center gap-1">
+              {!isHost && (
+                <button
+                  type="button"
+                  onClick={() => (isRemoteAudioMuted ? handleUnmuteRemoteAudio() : setIsRemoteAudioMuted(true))}
+                  title={isRemoteAudioMuted ? 'Unmute' : 'Mute'}
+                  className="h-7 w-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center border border-white/20"
+                >
+                  {isRemoteAudioMuted ? <VolumeX className="h-3.5 w-3.5 text-amber-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsMiniPlayer(false)}
+                title="Expand Full Live Screen"
+                className="h-7 w-7 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isHost) {
+                    setIsMiniPlayer(false);
+                    setIsEndConfirmModalOpen(true);
+                  } else {
+                    handleEndStream();
+                  }
+                }}
+                title={isHost ? 'End Stream' : 'Leave Live'}
+                className="h-7 w-7 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold text-white truncate">{hostDisplayName}</span>
+            <span className="text-[10px] font-bold text-slate-200 flex items-center gap-1 shrink-0">
+              <Eye className="h-3 w-3 text-indigo-400" />
+              {viewerCount}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Native WebRTC Video Stage (Host Local Camera + Viewer Remote WebRTC Stream + Co-Host PiP) */}
       <div
         ref={containerRef}
-        onClick={handleScreenTap}
+        onClick={isMiniPlayer ? () => setIsMiniPlayer(false) : handleScreenTap}
+        style={studioVideoFilterCss ? { filter: studioVideoFilterCss } : undefined}
         className={`w-full h-full absolute inset-0 bg-slate-950 flex items-center justify-center transition-all duration-300 ${
           streamMode === 'audio' ? 'opacity-0 pointer-events-none' : ''
-        } ${
-          activeFilter === 'sparkles' ? 'brightness-110 contrast-105' :
-          activeFilter === 'warm' ? 'sepia-[0.2] hue-rotate-15' :
-          activeFilter === 'neon' ? 'saturate-200 contrast-125' :
-          activeFilter === 'vintage' ? 'sepia-[0.4] contrast-90 brightness-95' :
-          activeFilter === 'golden' ? 'brightness-115 sepia-[0.25]' : ''
         }`}
       >
+        {/* Subtle Ring-Light Soft Vignette Glow (#3) */}
+        {isHost && ringLightLevel > 0 && streamMode === 'video' && (
+          <div
+            className="absolute inset-0 pointer-events-none z-10"
+            style={{
+              boxShadow: `inset 0 0 ${ringLightLevel * 45}px rgba(255, 244, 214, ${ringLightLevel * 0.14})`,
+            }}
+          />
+        )}
         {isHost ? (
           <>
             <video
@@ -2832,9 +3047,9 @@ function LiveStreamViewInner({
               autoPlay
               playsInline
               muted
-              className={`w-full h-full object-cover ${cameraFacingMode === 'user' ? '-scale-x-100' : ''} ${
-                !isCameraEnabled ? 'opacity-0' : 'opacity-100'
-              } transition-opacity duration-300`}
+              className={`w-full h-full object-cover ${
+                cameraFacingMode === 'user' && mirrorFrontCamera ? '-scale-x-100' : ''
+              } ${!isCameraEnabled ? 'opacity-0' : 'opacity-100'} transition-opacity duration-300`}
             />
             {(!isCameraEnabled || isConnecting || connectionError) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-black p-6 text-center">
@@ -2990,7 +3205,8 @@ function LiveStreamViewInner({
         }`} />
       )}
 
-      {/* Top Header Overlay - Responsive & Adjustable for Phone & PC */}
+      {/* Top Header Overlay - Hidden while in Compact Mini-Player */}
+      {!isMiniPlayer && (
       <div className="absolute top-3 left-2.5 right-2.5 sm:top-4 sm:left-4 sm:right-4 z-30 flex items-center justify-between pointer-events-auto gap-1 sm:gap-2">
         {/* Left Side: Host Info & LIVE Badge */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 bg-slate-950/80 backdrop-blur-md border border-white/15 rounded-full px-2 py-1 sm:px-3 sm:py-1.5 shadow-xl shrink min-w-0">
@@ -3113,6 +3329,31 @@ function LiveStreamViewInner({
             )}
           </button>
 
+          {/* 📶 Real-Time Network Health Pill (#3) */}
+          <div
+            title={networkHealth.detail}
+            className={`hidden md:flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border backdrop-blur-md shrink-0 ${
+              networkHealth.grade === 'hd'
+                ? 'bg-emerald-950/75 border-emerald-400/40 text-emerald-300'
+                : networkHealth.grade === 'fair'
+                ? 'bg-amber-950/75 border-amber-400/40 text-amber-300'
+                : 'bg-rose-950/75 border-rose-400/40 text-rose-300'
+            }`}
+          >
+            <Wifi className="h-3 w-3" />
+            <span>{networkHealth.label}</span>
+          </div>
+
+          {/* ↙️ Mini-Player Minimize Button (#5 PiP Mode) */}
+          <button
+            type="button"
+            onClick={() => setIsMiniPlayer(true)}
+            title="Switch to Mini-Player"
+            className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
+          >
+            <Minimize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          </button>
+
           {/* 🔗 1-Tap Share Live Stream Link Button */}
           <button
             type="button"
@@ -3147,6 +3388,23 @@ function LiveStreamViewInner({
           </Button>
         </div>
       </div>
+      )}
+
+      {/* ✨ #2 VIP & Top-Gifter Room Entrance Banner */}
+      {!isMiniPlayer && mvpEntranceBanner && (
+        <div className="absolute top-16 left-4 right-4 z-40 pointer-events-none flex justify-center">
+          <div
+            className={`px-4 py-2 rounded-full shadow-2xl border flex items-center gap-2 text-xs font-extrabold max-w-md truncate ${
+              mvpEntranceBanner.tier === 'top_mvp'
+                ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-black border-white'
+                : 'bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white border-white/40'
+            }`}
+          >
+            <span>{mvpEntranceBanner.badgeText}</span>
+            <span className="truncate">{mvpEntranceBanner.headline}</span>
+          </div>
+        </div>
+      )}
 
       {/* 👑 #1 Top Gifter Crown Takeover Banner */}
       {leaderboardBanner && (
@@ -3718,7 +3976,9 @@ function LiveStreamViewInner({
         ))}
       </div>
 
-      {/* Floating Semi-Transparent Live Chat Overlay (Positioned above Zego bottom control bar) */}
+      {/* Floating Semi-Transparent Live Chat Overlay & Bottom Controls — hidden while in compact Mini-Player */}
+      {!isMiniPlayer && (
+      <>
       <div className="absolute bottom-20 left-3 right-3 sm:left-4 sm:right-auto sm:w-80 md:left-auto md:right-6 md:bottom-20 md:w-80 max-h-[30vh] md:max-h-[340px] z-20 flex flex-col bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-2xl shadow-2xl p-2.5 sm:p-3 pointer-events-auto">
         {/* Chat Header */}
         <div className="flex items-center gap-2 px-2 pb-2 border-b border-white/10 mb-2 shrink-0">
@@ -3823,7 +4083,7 @@ function LiveStreamViewInner({
               const cleanHost = (hostUid || validUserId).replace(/^live_/, '');
               const isMsgFromHost = msg.senderId === cleanHost;
               const isMsgFromMod = Boolean(moderatorsMap[msg.senderId]);
-              const canTapToModerate = canModerate && msg.type !== 'gift' && (!isMsgFromHost || isHost);
+              const canTapToModerate = canModerate && msg.type !== 'gift' && msg.type !== 'vip_entrance' && (!isMsgFromHost || isHost);
 
               return (
                 <div
@@ -3836,7 +4096,7 @@ function LiveStreamViewInner({
                         senderName: msg.senderName,
                         senderAvatar: msg.senderAvatar,
                         text: msg.text,
-                        type: msg.type,
+                        type: msg.type === 'gift' ? 'gift' : 'text',
                       });
                     }
                   }}
@@ -3877,6 +4137,11 @@ function LiveStreamViewInner({
                           <Sparkles className="h-3 w-3 text-amber-400" />
                           {msg.text}
                         </span>
+                      ) : msg.type === 'vip_entrance' ? (
+                        <span className="inline-flex items-center gap-1 text-indigo-100 font-bold bg-indigo-500/25 px-2 py-0.5 rounded-lg border border-indigo-400/40 text-[11px] mt-0.5">
+                          <Crown className="h-3 w-3 text-amber-300" />
+                          {msg.text}
+                        </span>
                       ) : (
                         <span className={`${isVipMsg ? 'text-amber-50 font-semibold' : 'text-slate-100'} break-words leading-relaxed`}>
                           {msg.text}
@@ -3896,7 +4161,7 @@ function LiveStreamViewInner({
                             senderName: msg.senderName,
                             senderAvatar: msg.senderAvatar,
                             text: msg.text,
-                            type: msg.type,
+                            type: msg.type === 'gift' ? 'gift' : 'text',
                           });
                         }}
                         title="Moderation actions (Delete / Mute / Ban / Make Mod)"
@@ -3949,6 +4214,24 @@ function LiveStreamViewInner({
               >
                 <X className="h-3 w-3" />
               </button>
+            )}
+          </div>
+        )}
+
+        {/* Active Slow Mode / Followers-Only Chat Rule Indicator (#4) */}
+        {(slowModeSeconds > 0 || followersOnlyChat) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-bold shrink-0">
+            {slowModeSeconds > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">
+                <Clock className="h-2.5 w-2.5" />
+                Slow Mode: {slowModeSeconds}s
+              </span>
+            )}
+            {followersOnlyChat && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/35">
+                <Users className="h-2.5 w-2.5" />
+                Followers-Only Chat
+              </span>
             )}
           </div>
         )}
@@ -4127,37 +4410,71 @@ function LiveStreamViewInner({
                       </span>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsStudioToolsOpen(true)}
+                    title="Studio Lighting, Filters, Audio Mode & Chat Rules"
+                    className="h-9 px-3 rounded-full bg-violet-600/30 hover:bg-violet-600/50 text-violet-200 border border-violet-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
+                  >
+                    <Sliders className="h-4 w-4 text-violet-300" />
+                    <span className="hidden sm:inline">Studio</span>
+                  </button>
                 </>
               )}
             </>
           )}
 
-          {/* Viewer "Request to Join" Co-Host Button (when enabled by host) */}
+          {/* Viewer "Join Video" or "Voice Seat (Audio-Only)" Co-Host Buttons */}
           {!isHost && multiGuest.isStreamAllowingGuests && !multiGuest.isMeActiveOnStage && (
-            <button
-              type="button"
-              onClick={() => {
-                if (isGuest) {
-                  toast({
-                    title: '🙋 Sign Up to Join Stage',
-                    description: 'Create your Lonkind account to co-host live!',
-                  });
-                  onRequireAuth?.();
-                  return;
-                }
-                multiGuest.handleViewerRequestJoin();
-              }}
-              className={`h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-all active:scale-95 ${
-                multiGuest.myRequestStatus === 'PENDING'
-                  ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
-                  : 'bg-emerald-600/30 hover:bg-emerald-600/50 border-emerald-400/40 text-emerald-200'
-              }`}
-            >
-              <UserPlus className="h-4 w-4" />
-              <span className="hidden sm:inline">
-                {multiGuest.myRequestStatus === 'PENDING' ? 'Requested ✓' : 'Request to Join'}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isGuest) {
+                    toast({
+                      title: '🙋 Sign Up to Join Stage',
+                      description: 'Create your Lonkind account to co-host live!',
+                    });
+                    onRequireAuth?.();
+                    return;
+                  }
+                  multiGuest.handleViewerRequestJoin('video');
+                }}
+                className={`h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-all active:scale-95 ${
+                  multiGuest.myRequestStatus === 'PENDING'
+                    ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
+                    : 'bg-emerald-600/30 hover:bg-emerald-600/50 border-emerald-400/40 text-emerald-200'
+                }`}
+              >
+                <UserPlus className="h-4 w-4" />
+                <span className="hidden sm:inline">
+                  {multiGuest.myRequestStatus === 'PENDING' ? 'Requested ✓' : 'Join Stage'}
+                </span>
+              </button>
+
+              {multiGuest.myRequestStatus !== 'PENDING' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isGuest) {
+                      toast({
+                        title: '🎙️ Sign Up for Voice Seat',
+                        description: 'Create your Lonkind account to speak on stage!',
+                      });
+                      onRequireAuth?.();
+                      return;
+                    }
+                    multiGuest.handleViewerRequestJoin('audio');
+                  }}
+                  title="Join Audio-Only Voice Seat (Low Data)"
+                  className="h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 border bg-indigo-600/30 hover:bg-indigo-600/50 border-indigo-400/40 text-indigo-200 transition-all active:scale-95"
+                >
+                  <Mic className="h-4 w-4" />
+                  <span className="hidden md:inline">Voice Seat</span>
+                </button>
+              )}
+            </>
           )}
 
           {!isGiftSelfRestricted && (
@@ -4191,6 +4508,8 @@ function LiveStreamViewInner({
           </button>
         </div>
       </div>
+      </>
+      )}
 
       {/* Send Virtual Gift Modal / Bottom Drawer */}
       {isGiftModalOpen && (
@@ -5104,6 +5423,65 @@ function LiveStreamViewInner({
           await unrestrictUser(selectedModMessage.senderId, selectedModMessage.senderName);
         }}
       />
+
+      {/* 🎛️ Studio Lighting, Visual Filters, Audio Mode & Chat Slow-Mode Controls (#3 & #4) */}
+      {isHost && (
+        <LiveStudioControlsModal
+          isOpen={isStudioToolsOpen}
+          onClose={() => setIsStudioToolsOpen(false)}
+          ringLightLevel={ringLightLevel}
+          onChangeRingLight={setRingLightLevel}
+          mirrorCamera={mirrorFrontCamera}
+          onToggleMirrorCamera={setMirrorFrontCamera}
+          streamMode={streamMode}
+          onChangeStreamMode={(mode) => {
+            setStreamMode(mode);
+            const nextCam = mode === 'video';
+            setIsCameraEnabled(nextCam);
+            localStreamRef.current?.getVideoTracks().forEach((t) => {
+              t.enabled = nextCam;
+            });
+            void setDoc(
+              doc(db, 'streams', roomId),
+              { streamMode: mode, updatedAt: serverTimestamp() },
+              { merge: true }
+            ).catch(() => {});
+          }}
+          activeFilter={activeFilter}
+          onChangeFilter={setActiveFilter}
+          slowModeSeconds={slowModeSeconds}
+          onChangeSlowMode={(secs) => {
+            setSlowModeSeconds(secs);
+            void setDoc(
+              doc(db, 'streams', roomId),
+              { slowModeSeconds: secs, updatedAt: serverTimestamp() },
+              { merge: true }
+            ).catch(() => {});
+            toast({
+              title: secs === 0 ? 'Slow Mode Turned Off' : `Slow Mode: ${secs}s`,
+              description:
+                secs === 0
+                  ? 'Viewers can chat freely.'
+                  : `Viewers wait ${secs} seconds between chat messages.`,
+            });
+          }}
+          followersOnlyChat={followersOnlyChat}
+          onToggleFollowersOnlyChat={(enabled) => {
+            setFollowersOnlyChat(enabled);
+            void setDoc(
+              doc(db, 'streams', roomId),
+              { followersOnlyChat: enabled, updatedAt: serverTimestamp() },
+              { merge: true }
+            ).catch(() => {});
+            toast({
+              title: enabled ? 'Followers-Only Chat On' : 'Open Chat Restored',
+              description: enabled
+                ? 'Only your followers can send live messages.'
+                : 'All signed-in viewers can chat.',
+            });
+          }}
+        />
+      )}
 
       {/* ✂️ Non-Blocking "Publish Highlight Clip" Quick Preview Modal */}
       <PublishClipModal

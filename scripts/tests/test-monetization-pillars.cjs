@@ -969,6 +969,68 @@ async function main() {
     assert.ok(rules.includes('match /trustedDevices/{deviceId}'));
   });
 
+  await runTest('32. Live Stream Upgrades (#2-#5): VIP Entrance, Ring-Light/Network Health, Voice Seats, Slow Mode & Mini-Player', async () => {
+    const lu = loadTsModule('src/lib/live-upgrades.ts');
+
+    const topBanner = lu.buildEntranceBannerData({ senderName: 'Ada', isTopGifter: true, vipLevel: 2 });
+    assert.strictEqual(topBanner.tier, 'top_mvp');
+    assert.ok(topBanner.badgeText.includes('MVP'));
+
+    const proBanner = lu.buildEntranceBannerData({ senderName: 'Bola', isPro: true });
+    assert.strictEqual(proBanner.tier, 'pro');
+    assert.strictEqual(lu.buildEntranceBannerData({ senderName: 'Normal', vipLevel: 0 }), null);
+
+    assert.strictEqual(lu.getLiveNetworkHealth({ online: true, effectiveType: '4g', downlinkMbps: 12, rttMs: 40 }).grade, 'hd');
+    assert.strictEqual(lu.getLiveNetworkHealth({ online: true, effectiveType: '3g', downlinkMbps: 2 }).grade, 'fair');
+    assert.strictEqual(lu.getLiveNetworkHealth({ online: false }).grade, 'low');
+
+    assert.ok(lu.getStudioVideoFilterStyle({ ringLightLevel: 2, activeFilter: 'warm' }).includes('brightness(1.22)'));
+
+    const followerBlocked = lu.evaluateChatSendGuard({
+      slowModeSeconds: 0,
+      lastSentAtMs: 0,
+      nowMs: 10_000,
+      followersOnlyChat: true,
+      isHost: false,
+      isMod: false,
+      isFollower: false,
+    });
+    assert.strictEqual(followerBlocked.allowed, false);
+
+    const slowBlocked = lu.evaluateChatSendGuard({
+      slowModeSeconds: 15,
+      lastSentAtMs: 10_000,
+      nowMs: 15_000,
+      followersOnlyChat: true,
+      isHost: false,
+      isMod: false,
+      isFollower: true,
+    });
+    assert.strictEqual(slowBlocked.allowed, false);
+    assert.strictEqual(slowBlocked.waitSeconds, 10);
+
+    const modExempt = lu.evaluateChatSendGuard({
+      slowModeSeconds: 30,
+      lastSentAtMs: 14_000,
+      nowMs: 15_000,
+      followersOnlyChat: true,
+      isHost: false,
+      isMod: true,
+      isFollower: false,
+    });
+    assert.strictEqual(modExempt.allowed, true);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const multiGuest = read('src/components/social/multi-guest-stage.tsx');
+    const studioModal = read('src/components/social/live-studio-controls-modal.tsx');
+
+    assert.ok(liveView.includes('isMiniPlayer') && liveView.includes('Minimize2') && liveView.includes('mvpEntranceBanner'));
+    assert.ok(liveView.includes('LiveStudioControlsModal') && liveView.includes("handleViewerRequestJoin('audio')"));
+    assert.ok(multiGuest.includes("seatType?: 'video' | 'audio'") && multiGuest.includes('Voice Seat'));
+    assert.ok(studioModal.includes('Ring-Light') && studioModal.includes('Followers-Only Chat'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

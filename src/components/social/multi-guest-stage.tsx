@@ -50,6 +50,7 @@ export interface GuestRequestDoc {
   userId: string;
   username: string;
   avatarUrl?: string;
+  seatType?: 'video' | 'audio';
   status: 'PENDING' | 'ACCEPTED' | 'DECLINED';
   requestedAt?: any;
 }
@@ -58,6 +59,7 @@ export interface ActiveGuestItem {
   userId: string;
   username: string;
   avatarUrl?: string;
+  seatType?: 'video' | 'audio';
   joinedAtMs: number;
   isMutedByHost?: boolean;
   isCamEnabled?: boolean;
@@ -184,8 +186,11 @@ export function useMultiGuestSystem({
       if (myGuestStreamRef.current) return;
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
       try {
+        const isVoiceSeat = myGuestSlot?.seatType === 'audio';
         const media = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: 'user' },
+          video: isVoiceSeat
+            ? false
+            : { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: 'user' },
           audio: { echoCancellation: true, noiseSuppression: true },
         });
         if (cancelled) {
@@ -195,11 +200,13 @@ export function useMultiGuestSystem({
         myGuestStreamRef.current = media;
         setMyGuestStream(media);
         setGuestMicOn(true);
-        setGuestCamOn(true);
+        setGuestCamOn(!isVoiceSeat && media.getVideoTracks().length > 0);
 
         toast({
-          title: '🎥 You Are On Stage!',
-          description: 'Your camera & mic are live as a Co-Host.',
+          title: isVoiceSeat ? '🎙️ Voice Seat Live!' : '🎥 You Are On Stage!',
+          description: isVoiceSeat
+            ? 'Your microphone is live on an audio-only co-host seat.'
+            : 'Your camera & mic are live as a Co-Host.',
         });
 
         // Real-time speaking detection for tile border glow
@@ -477,7 +484,7 @@ export function useMultiGuestSystem({
   // --------------------------------------------------------------------------
   // VIEWER ACTIONS: Request to Join / Cancel Request / Leave Stage
   // --------------------------------------------------------------------------
-  const handleViewerRequestJoin = async () => {
+  const handleViewerRequestJoin = async (seatType: 'video' | 'audio' = 'video') => {
     if (isGuestViewer || !currentUserId) {
       toast({ title: 'Sign In Required', description: 'Sign in to request to co-host on stage!' });
       return;
@@ -497,12 +504,16 @@ export function useMultiGuestSystem({
           userId: currentUserId,
           username: currentUsername,
           avatarUrl: currentAvatar || '',
+          seatType,
           status: 'PENDING',
           requestedAt: serverTimestamp(),
         });
         toast({
-          title: '🙋 Co-Host Request Sent!',
-          description: 'Waiting for the host to invite you on stage.',
+          title: seatType === 'audio' ? '🎙️ Voice Seat Requested!' : '🙋 Co-Host Request Sent!',
+          description:
+            seatType === 'audio'
+              ? 'Waiting for the host to accept your audio-only seat.'
+              : 'Waiting for the host to invite you on stage.',
         });
       }
     } catch {
@@ -536,6 +547,7 @@ export function useMultiGuestSystem({
           throw new Error('Stage is already full (3/3 guests).');
         }
         const alreadyIn = currentList.some((g) => g.userId === req.userId);
+        const isVoiceSeat = req.seatType === 'audio';
         const nextList = alreadyIn
           ? currentList
           : [
@@ -544,9 +556,10 @@ export function useMultiGuestSystem({
                 userId: req.userId,
                 username: req.username,
                 avatarUrl: req.avatarUrl || '',
+                seatType: req.seatType || 'video',
                 joinedAtMs: Date.now(),
                 isMutedByHost: false,
-                isCamEnabled: true,
+                isCamEnabled: !isVoiceSeat,
                 isMicEnabled: true,
               },
             ];
@@ -720,7 +733,7 @@ function CoHostVideoTile({
           : 'border-white/15'
       }`}
     >
-      {mediaStream && isCamOn ? (
+      {mediaStream && isCamOn && guest.seatType !== 'audio' ? (
         <video
           ref={videoRef}
           autoPlay
@@ -737,8 +750,15 @@ function CoHostVideoTile({
             </AvatarFallback>
           </Avatar>
           <span className="text-xs font-bold text-zinc-300">
-            {mediaStream ? 'Camera Off' : 'Connecting Video...'}
+            {guest.seatType === 'audio'
+              ? muted
+                ? '🎙️ Voice Seat (Muted)'
+                : '🎙️ Voice Seat Live'
+              : mediaStream
+              ? 'Camera Off'
+              : 'Connecting Video...'}
           </span>
+          {mediaStream && <video ref={videoRef} autoPlay playsInline muted={isSelf || muted} className="sr-only" />}
         </div>
       )}
 
@@ -1091,7 +1111,9 @@ export function HostGuestManagementDrawer({
                       </Avatar>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white truncate">{req.username}</p>
-                        <p className="text-[10px] text-zinc-400">Wants to co-host</p>
+                        <p className="text-[10px] text-zinc-400">
+                          {req.seatType === 'audio' ? '🎙️ Wants Voice Seat (Audio-Only)' : '🎥 Wants Video Co-Host'}
+                        </p>
                       </div>
                     </div>
 
