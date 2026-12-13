@@ -19,6 +19,63 @@ interface NotificationResult {
  */
 const pushNotificationRateLimit = new Map<string, number>();
 
+function buildFcmMessagePayload(
+  token: string,
+  title: string,
+  body: string,
+  data?: Record<string, string>
+): admin.messaging.Message {
+  return {
+    token,
+    notification: { title, body },
+    data: data || {},
+    android: {
+      priority: 'high',
+      notification: {
+        channelId: 'lonkind_alerts_channel',
+        sound: 'default',
+        clickAction: 'FLUTTER_NOTIFICATION_CLICK',
+      },
+    },
+    apns: {
+      payload: {
+        aps: {
+          alert: { title, body },
+          sound: 'default',
+          badge: 1,
+        },
+      },
+    },
+    webpush: {
+      headers: { Urgency: 'high' },
+      notification: {
+        title,
+        body,
+        icon: '/logo.png?v=5',
+        badge: '/logo.png?v=5',
+      },
+      fcmOptions: { link: data?.url || '/' },
+    },
+  };
+}
+
+export async function sendPushNotificationToToken(
+  token: string,
+  title: string,
+  body: string,
+  data?: Record<string, string>
+): Promise<NotificationResult> {
+  if (!token || !title || !body) {
+    return { success: false, error: 'Missing required notification fields.' };
+  }
+  try {
+    await admin.messaging().send(buildFcmMessagePayload(token, title, body, data));
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Targeted token send failed.' };
+  }
+}
+
 export async function sendPushNotification(
   recipientUid: string, 
   title: string, 
@@ -56,31 +113,7 @@ export async function sendPushNotification(
      * Explicit platform instructions ensure real-time delivery behavior,
      * waking sleeping screens and applying badge icons uniformly.
      */
-    const message: admin.messaging.Message = {
-      token,
-      notification: {
-        title,
-        body,
-      },
-      data: data || {},
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'lonkind_alerts_channel', // Essential requirement for Android 8.0+ custom sounds
-          sound: 'default',
-          clickAction: 'FLUTTER_NOTIFICATION_CLICK', // Integrates with native mobile layout navigation targets
-        },
-      },
-      apns: {
-        payload: {
-          aps: {
-            alert: { title, body },
-            sound: 'default',
-            badge: 1, // Increments local application frame layout metrics
-          },
-        },
-      },
-    };
+    const message = buildFcmMessagePayload(token, title, body, data);
 
     // 3. Dispatch payload straight to FCM Cloud Systems
     await admin.messaging().send(message);

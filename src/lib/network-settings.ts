@@ -149,6 +149,7 @@ export async function clearNetworkCacheSafely(): Promise<void> {
       if (
         k === NETWORK_SETTINGS_STORAGE_KEY ||
         k === 'lonkind_user_settings_cache' ||
+        k === 'lonkind_device_id_v1' ||
         k.startsWith('firebase:') ||
         k.startsWith('lonkind_layout') ||
         k.startsWith('lonkind_language')

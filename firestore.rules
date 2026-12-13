@@ -178,6 +178,10 @@ service cloud.firestore {
         allow read, write, delete: if isOwner(userId);
       }
 
+      match /trustedDevices/{deviceId} {
+        allow read, write, delete: if isOwner(userId);
+      }
+
       match /mutedUsers/{mutedId} {
         allow read, write, delete: if isOwner(userId);
       }

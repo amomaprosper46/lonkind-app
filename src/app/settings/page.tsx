@@ -26,6 +26,7 @@ import {
   Scale,
   Coins,
   HelpCircle,
+  ChevronDown,
   ChevronRight,
   LogOut,
   X,
@@ -99,6 +100,8 @@ interface SettingsRowItem {
 interface SettingsGroupSection {
   id: Exclude<SettingsCategoryId, 'all'>;
   title: string;
+  summary: string;
+  headerIcon: React.ReactNode;
   items: SettingsRowItem[];
 }
 
@@ -132,7 +135,11 @@ export default function SettingsHomePage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('all');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
+
+  const toggleGroup = (id: string) =>
+    setExpandedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
 
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -188,6 +195,8 @@ export default function SettingsHomePage() {
       {
         id: 'account',
         title: '1. Account, Profile & Security',
+        summary: 'Profile, photo, cover, password, 2FA, phone & saved posts',
+        headerIcon: <User className="h-4 w-4 text-indigo-400" />,
         items: [
           {
             id: 'profile-identity',
@@ -270,6 +279,8 @@ export default function SettingsHomePage() {
       {
         id: 'money',
         title: '2. Wallet, Money & Creator Tools',
+        summary: 'Coins, Diamonds, payouts, Marketplace, Pro, Ads & AI',
+        headerIcon: <Wallet className="h-4 w-4 text-emerald-400" />,
         items: [
           {
             id: 'wallet-payouts',
@@ -333,7 +344,9 @@ export default function SettingsHomePage() {
       },
       {
         id: 'privacy',
-        title: '3. Privacy & Safety',
+        title: '3. Privacy, Activity & Social Controls',
+        summary: 'Private account, last seen, read receipts, ghost mode, messaging & blocked',
+        headerIcon: <Lock className="h-4 w-4 text-emerald-400" />,
         items: [
           {
             id: 'follow-requests',
@@ -356,7 +369,9 @@ export default function SettingsHomePage() {
       },
       {
         id: 'experience',
-        title: '4. Notifications, Display, Media & Cache',
+        title: '4. Dark Mode, Display, Media & Cache',
+        summary: 'Dark/Light theme, language, 3D gifts, auto-play, HD uploads, cache & alerts',
+        headerIcon: <SlidersHorizontal className="h-4 w-4 text-violet-400" />,
         items: [
           {
             id: 'personal-preferences-hub',
@@ -464,14 +479,24 @@ export default function SettingsHomePage() {
       {
         id: 'legal',
         title: '5. Legal, Policies & Support',
+        summary: 'Help Center, support tickets, Terms, Privacy Policy, Refunds & About',
+        headerIcon: <Scale className="h-4 w-4 text-sky-400" />,
         items: [
           {
             id: 'help-center',
             title: 'Help & Support Center',
-            subtitle: 'FAQs, support@lonkind.com & ticket submission',
+            subtitle: 'FAQs, support@lonkind.com & contact form',
             icon: <HelpCircle className="h-4 w-4 text-sky-500" />,
             href: '/contact',
-            keywords: 'help support contact faq ticket',
+            keywords: 'help support contact faq email',
+          },
+          {
+            id: 'support-ticket-hub',
+            title: 'Submit a Support Ticket',
+            subtitle: 'In-app help hub, status updates & privacy requests',
+            icon: <Mail className="h-4 w-4 text-indigo-400" />,
+            href: '/settings/support',
+            keywords: 'support ticket complaint help report submit',
           },
           {
             id: 'terms-link',
@@ -655,99 +680,138 @@ export default function SettingsHomePage() {
         </div>
       )}
 
-      {/* Unified Grouped Settings Cards */}
+      {/* Unified Click-to-Open Collapsible Settings Groups */}
       {visibleGroups.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border/70 p-8 text-center text-sm text-muted-foreground">
           No settings match &ldquo;{searchQuery}&rdquo;. Try another keyword.
         </div>
       ) : (
-        visibleGroups.map((group) => (
-          <React.Fragment key={group.id}>
-            {group.id === 'privacy' && (
-              <PrivacyAndActivityGroupCard
-                settings={userSettings}
-                isSaving={isSavingUserSettings}
-                updateSettings={updateUserSettings}
-              />
-            )}
-            {group.id === 'experience' && (
-              <DisplayMediaAndCacheGroupCard
-                settings={userSettings}
-                isSaving={isSavingUserSettings}
-                updateSettings={updateUserSettings}
-              />
-            )}
-            <Card className="rounded-2xl border-border/70 overflow-hidden shadow-sm">
-              <CardHeader className="px-4 py-3 bg-muted/25 border-b border-border/50">
-                <CardTitle className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                  {group.title}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-0 divide-y divide-border/50">
-              {group.items.map((item) => {
-                const rowInner = (
-                  <div className="min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-muted/30 transition-colors">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="h-9 w-9 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-center shrink-0">
-                        {item.icon}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-sm font-bold truncate ${
-                            item.danger ? 'text-rose-500' : 'text-foreground'
-                          }`}
-                        >
-                          {item.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
-                      </div>
-                    </div>
+        visibleGroups.map((group) => {
+          const isOpen =
+            normalizedQuery !== '' ||
+            activeCategory !== 'all' ||
+            Boolean(expandedGroups[group.id]);
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {item.badge && (
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] font-bold px-2 py-0.5 rounded-full"
-                        >
-                          {item.badge}
-                        </Badge>
-                      )}
-                      {item.rightSlot ? (
-                        item.rightSlot
-                      ) : item.href || item.onClick ? (
-                        <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                      ) : null}
-                    </div>
+          return (
+            <Card key={group.id} className="rounded-2xl border-border/70 overflow-hidden shadow-sm">
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.id)}
+                aria-expanded={isOpen}
+                className="w-full px-4 py-3.5 bg-muted/25 hover:bg-muted/40 transition-colors flex items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-9 w-9 rounded-xl bg-background/80 border border-border/60 flex items-center justify-center shrink-0">
+                    {group.headerIcon}
                   </div>
-                );
+                  <div className="min-w-0">
+                    <CardTitle className="text-sm font-extrabold text-foreground">
+                      {group.title}
+                    </CardTitle>
+                    <p className="text-xs text-muted-foreground truncate mt-0.5">
+                      {group.summary}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Badge variant="secondary" className="text-[10px] font-bold px-2 py-0.5 rounded-full">
+                    {isOpen ? 'Open' : 'Tap to open'}
+                  </Badge>
+                  {isOpen ? (
+                    <ChevronDown className="h-4 w-4 text-indigo-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                  )}
+                </div>
+              </button>
 
-                if (item.href) {
-                  return (
-                    <Link key={item.id} href={item.href} className="block">
-                      {rowInner}
-                    </Link>
-                  );
-                }
+              {isOpen && (
+                <CardContent className="p-0 border-t border-border/50">
+                  {group.id === 'privacy' && (
+                    <div className="p-3 bg-muted/10 border-b border-border/50">
+                      <PrivacyAndActivityGroupCard
+                        settings={userSettings}
+                        isSaving={isSavingUserSettings}
+                        updateSettings={updateUserSettings}
+                      />
+                    </div>
+                  )}
+                  {group.id === 'experience' && (
+                    <div className="p-3 bg-muted/10 border-b border-border/50">
+                      <DisplayMediaAndCacheGroupCard
+                        settings={userSettings}
+                        isSaving={isSavingUserSettings}
+                        updateSettings={updateUserSettings}
+                      />
+                    </div>
+                  )}
+                  <div className="divide-y divide-border/50">
+                    {group.items.map((item) => {
+                      const rowInner = (
+                        <div className="min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-muted/30 transition-colors">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="h-9 w-9 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-center shrink-0">
+                              {item.icon}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={`text-sm font-bold truncate ${
+                                  item.danger ? 'text-rose-500' : 'text-foreground'
+                                }`}
+                              >
+                                {item.title}
+                              </p>
+                              <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
+                            </div>
+                          </div>
 
-                if (item.onClick) {
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={item.onClick}
-                      className="w-full text-left block"
-                    >
-                      {rowInner}
-                    </button>
-                  );
-                }
+                          <div className="flex items-center gap-2 shrink-0">
+                            {item.badge && (
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                              >
+                                {item.badge}
+                              </Badge>
+                            )}
+                            {item.rightSlot ? (
+                              item.rightSlot
+                            ) : item.href || item.onClick ? (
+                              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                            ) : null}
+                          </div>
+                        </div>
+                      );
 
-                return <div key={item.id}>{rowInner}</div>;
-              })}
-            </CardContent>
-          </Card>
-          </React.Fragment>
-        ))
+                      if (item.href) {
+                        return (
+                          <Link key={item.id} href={item.href} className="block">
+                            {rowInner}
+                          </Link>
+                        );
+                      }
+
+                      if (item.onClick) {
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={item.onClick}
+                            className="w-full text-left block"
+                          >
+                            {rowInner}
+                          </button>
+                        );
+                      }
+
+                      return <div key={item.id}>{rowInner}</div>;
+                    })}
+                  </div>
+                </CardContent>
+              )}
+            </Card>
+          );
+        })
       )}
 
       {/* Sign Out Button & Footer Copyright */}

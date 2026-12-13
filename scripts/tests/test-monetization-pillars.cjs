@@ -934,6 +934,41 @@ async function main() {
     );
   });
 
+  await runTest('31. Smart Trusted-Device Auto-Selection (Tecno/Samsung/iPhone) & Collapsible Settings Groups', async () => {
+    const devId = loadTsModule('src/lib/device-identity.ts');
+    const devSrv = loadTsModule('src/lib/device-approval-server.ts', {
+      '@/lib/device-identity': devId,
+    });
+
+    assert.strictEqual(devId.parseDeviceBrandFromUa('Mozilla/5.0 (Linux; Android 13; TECNO KJ5) AppleWebKit/537.36'), 'TECNO KJ5');
+    assert.strictEqual(devId.parseDeviceBrandFromUa('Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36'), 'Samsung Galaxy (SM-S918B)');
+    assert.strictEqual(devId.parseDeviceBrandFromUa('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'), 'iPhone');
+
+    const picked = devSrv.selectTargetTrustedDevice(
+      [
+        { deviceId: 'dev_new', deviceName: 'Infinix Hot', fcmToken: 'tok_infinix_push_token_1234', lastActiveAtMs: 3000 },
+        { deviceId: 'dev_tecno', deviceName: 'TECNO KJ5', fcmToken: null, lastActiveAtMs: 5000 },
+        { deviceId: 'dev_samsung', deviceName: 'Samsung Galaxy (SM-S918B)', fcmToken: 'tok_samsung_push_token_1234', lastActiveAtMs: 2500 },
+        { deviceId: 'dev_iphone', deviceName: 'iPhone', fcmToken: 'tok_iphone_push_token_1234', lastActiveAtMs: 1000 },
+      ],
+      'dev_new'
+    );
+    assert.strictEqual(picked.target.deviceId, 'dev_samsung', 'Must exclude caller device and pick most-recently-active push-capable phone');
+    assert.strictEqual(picked.target.deviceName, 'Samsung Galaxy (SM-S918B)');
+    assert.strictEqual(picked.otherDevicesCount, 3);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const reqRoute = read('src/app/api/auth/device-approval/request/route.ts');
+    const signInDialog = read('src/components/social/device-approval-signin-dialog.tsx');
+    const settingsPage = read('src/app/settings/page.tsx');
+    const rules = read('firestore.rules');
+
+    assert.ok(reqRoute.includes('selectTargetTrustedDevice') && reqRoute.includes('targetDeviceName') && reqRoute.includes('sendPushNotificationToToken'));
+    assert.ok(signInDialog.includes('targetDeviceName') && signInDialog.includes('Sent to Your'));
+    assert.ok(settingsPage.includes('toggleGroup') && settingsPage.includes('expandedGroups') && settingsPage.includes('5. Legal, Policies & Support'));
+    assert.ok(rules.includes('match /trustedDevices/{deviceId}'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {
