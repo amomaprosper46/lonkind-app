@@ -1088,6 +1088,29 @@ async function main() {
     );
   });
 
+  await runTest('34. Direct Android APK Distribution, AssetLinks & PWA Icon Integrity', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const assetLinksRaw = read('public/.well-known/assetlinks.json');
+    const assetLinks = JSON.parse(assetLinksRaw);
+    assert.ok(Array.isArray(assetLinks) && assetLinks.length > 0, 'assetlinks.json must contain an entry');
+    assert.strictEqual(assetLinks[0].target.package_name, 'com.lonkind.app');
+    assert.ok(
+      Array.isArray(assetLinks[0].target.sha256_cert_fingerprints) &&
+        assetLinks[0].target.sha256_cert_fingerprints[0].startsWith('F2:C5:47:F9:'),
+      'assetlinks.json must pin the Lonkind release certificate fingerprint'
+    );
+
+    const apkStat = fs.statSync(path.join(process.cwd(), 'public/downloads/lonkind.apk'));
+    assert.ok(apkStat.size > 1_000_000, 'Signed Lonkind APK must exist and exceed 1MB');
+    assert.ok(fs.existsSync(path.join(process.cwd(), 'public/icon-192x192.png')), 'PWA 192x192 icon must exist');
+    assert.ok(fs.existsSync(path.join(process.cwd(), 'public/og-banner.png')), 'OpenGraph banner must exist');
+
+    const downloadPage = read('src/app/download/page.tsx');
+    const publicFooter = read('src/components/social/public-footer.tsx');
+    assert.ok(downloadPage.includes('/downloads/lonkind.apk') && downloadPage.includes('com.lonkind.app'));
+    assert.ok(publicFooter.includes('/download'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.lonkind.app",
+      "sha256_cert_fingerprints": [
+        "F2:C5:47:F9:90:0D:10:C1:48:38:D6:9B:21:B4:0F:43:49:1A:20:4E:4C:BE:C1:35:68:69:A1:A5:44:44:16:F3"
+      ]
+    }
+  }
+]

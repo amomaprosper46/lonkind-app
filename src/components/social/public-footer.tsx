@@ -22,6 +22,9 @@ export function PublicFooter() {
           <Link href="/about" className="hover:text-primary transition-colors">
             About
           </Link>
+          <Link href="/download" className="hover:text-primary transition-colors font-semibold text-primary">
+            Download App
+          </Link>
           <Link href="/privacy" className="hover:text-primary transition-colors">
             Privacy Policy
           </Link>
