@@ -1111,6 +1111,46 @@ async function main() {
     assert.ok(publicFooter.includes('/download'));
   });
 
+  await runTest('35. Admin Payout Approval Queue Crash Fix & Safe Record Normalization', async () => {
+    const norm = loadTsModule('src/lib/admin-payout-normalize.ts');
+
+    const legacyOrFlwDoc = norm.normalizeAdminPayoutRequest({
+      id: 'payout_flw_admin_123',
+      userId: 'uid_admin',
+      amount: 120,
+      currency: 'usd',
+      diamondAmount: 10000,
+      accountNumber: '****9999',
+      accountName: 'Prosper Amoma',
+      status: 'pending_review',
+      createdAt: 'not-a-valid-date',
+    });
+
+    assert.strictEqual(legacyOrFlwDoc.id, 'payout_flw_admin_123');
+    assert.strictEqual(legacyOrFlwDoc.currency, 'USD');
+    assert.strictEqual(legacyOrFlwDoc.amount, 120);
+    assert.strictEqual(legacyOrFlwDoc.amountNaira, 120);
+    assert.ok(Array.isArray(legacyOrFlwDoc.flagReasons) && legacyOrFlwDoc.flagReasons.length === 0);
+    assert.strictEqual(legacyOrFlwDoc.createdAt, null, 'Invalid timestamps must normalize to null cleanly');
+
+    const withHoldReasons = norm.normalizeAdminPayoutRequest({
+      reference: 'payout_ps_1',
+      holdReasons: ['new_or_changed_bank_beneficiary', 'amount_above_150_usd_auto_cap'],
+      amountNaira: 15000,
+      payoutMethod: 'paystack',
+    });
+    assert.strictEqual(withHoldReasons.id, 'payout_ps_1');
+    assert.strictEqual(withHoldReasons.flagReasons.length, 2);
+    assert.strictEqual(withHoldReasons.payoutMethod, 'paystack');
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const panel = read('src/components/social/admin-panel-view.tsx');
+    const api = read('src/app/api/admin/approve-payout/route.ts');
+    assert.ok(panel.includes('normalizeAdminPayoutRequest') && panel.includes('formatSubmittedAgo'));
+    assert.ok(panel.includes('mark_settled'));
+    assert.ok(api.includes('normalizeAdminPayoutRequest') && api.includes('queryQueueByStatus'));
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

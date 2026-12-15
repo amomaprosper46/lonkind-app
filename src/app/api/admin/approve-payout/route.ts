@@ -22,6 +22,7 @@ import {
   computeBankBeneficiaryHash,
   markBankBeneficiaryVerified,
 } from '@/lib/payout-security-guard';
+import { normalizeAdminPayoutRequest } from '@/lib/admin-payout-normalize';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
@@ -454,11 +455,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       status: 'processing',
-      message: `Payout of ${payoutData.currency} ${payoutData.amount.toLocaleString()} dispatched to ${method}. Final completion will confirm via settlement webhook.`,
+      message: `Payout of ${bankDetails.currency} ${Number(payoutData.amount ?? payoutData.amountNaira ?? 0).toLocaleString()} dispatched to ${method}. Final completion will confirm via settlement webhook.`,
     });
   } catch (error: any) {
     console.error('Admin payout processing error:', error);
     return NextResponse.json({ error: error.message || 'Internal server error.' }, { status: 500 });
+  }
+}
+
+async function queryQueueByStatus(status: string, limitCount: number) {
+  try {
+    return await db
+      .collection('payoutRequests')
+      .where('status', '==', status)
+      .orderBy('createdAt', 'asc')
+      .limit(limitCount)
+      .get();
+  } catch {
+    return await db
+      .collection('payoutRequests')
+      .where('status', '==', status)
+      .limit(limitCount)
+      .get()
+      .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
   }
 }
 
@@ -474,27 +493,29 @@ export async function GET(req: NextRequest) {
     }
 
     const [pendingSnap, flaggedSnap] = await Promise.all([
-      db
-        .collection('payoutRequests')
-        .where('status', '==', 'pending_review')
-        .orderBy('createdAt', 'asc')
-        .limit(100)
-        .get(),
-      db
-        .collection('payoutRequests')
-        .where('status', '==', 'flagged_velocity')
-        .orderBy('createdAt', 'asc')
-        .limit(50)
-        .get()
-        .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
+      queryQueueByStatus('pending_review', 100),
+      queryQueueByStatus('flagged_velocity', 50),
     ]);
 
-    const requests = [...pendingSnap.docs, ...flaggedSnap.docs].map((d) => ({
-      id: d.id,
-      ...d.data(),
-      rawAccountNumber: undefined,
-      createdAt: d.data().createdAt?.toDate?.().toISOString() || null,
-    }));
+    const seen = new Set<string>();
+    const requests = [...pendingSnap.docs, ...flaggedSnap.docs]
+      .filter((d) => {
+        if (seen.has(d.id)) return false;
+        seen.add(d.id);
+        return true;
+      })
+      .map((d) => {
+        const data = d.data() || {};
+        return normalizeAdminPayoutRequest(
+          { ...data, rawAccountNumber: undefined },
+          d.id
+        );
+      })
+      .sort((a, b) => {
+        const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
+        const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
+        return aMs - bMs;
+      });
 
     return NextResponse.json({ requests });
   } catch (error: any) {
