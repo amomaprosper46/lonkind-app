@@ -1031,6 +1031,63 @@ async function main() {
     assert.ok(studioModal.includes('Ring-Light') && studioModal.includes('Followers-Only Chat'));
   });
 
+  await runTest('33. Live Hooks-Order Crash Fix & admin@lonkind.com Any-Amount Withdrawal Policy', async () => {
+    const regions = loadTsModule('src/lib/monetization-regions.ts');
+
+    assert.strictEqual(regions.MINIMUM_PAYOUT_DIAMONDS, 1000, 'Standard creator minimum must stay 1,000 Diamonds');
+    assert.strictEqual(regions.isAnyAmountWithdrawalAdmin('admin@lonkind.com', true), true);
+    assert.strictEqual(regions.isAnyAmountWithdrawalAdmin('ADMIN@LONKIND.COM', true), true);
+    assert.strictEqual(regions.isAnyAmountWithdrawalAdmin('admin@lonkind.com', false), false);
+    assert.strictEqual(regions.isAnyAmountWithdrawalAdmin('creator@gmail.com', true), false);
+    assert.strictEqual(regions.isAnyAmountWithdrawalAdmin(null, true), false);
+
+    assert.strictEqual(regions.resolveMinimumPayoutDiamonds('admin@lonkind.com', true), 1);
+    assert.strictEqual(regions.resolveMinimumPayoutDiamonds('creator@gmail.com', true), 1000);
+    assert.strictEqual(regions.resolveMinimumPayoutDiamonds('admin@lonkind.com', false), 1000);
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const preLiveMatch = /if\s*\(\s*isHost\s*&&\s*!hasStartedLive\s*\)\s*\{\s*\r?\n\s*return\s*\(/.exec(liveView);
+    assert.ok(preLiveMatch, 'PreLiveStudio early-return guard must exist');
+    const afterEarlyReturn = liveView.slice(preLiveMatch.index);
+    const misplacedHooks = afterEarlyReturn.match(/\b(useEffect|useState|useRef|useMemo|useCallback)\s*\(/g) || [];
+    assert.strictEqual(
+      misplacedHooks.length,
+      0,
+      `No React hooks may appear after PreLiveStudio early return in live-stream-view.tsx (found: ${misplacedHooks.join(', ')})`
+    );
+
+    const livePage = read('src/app/live/[streamId]/page.tsx');
+    assert.ok(
+      livePage.includes('dangerouslySetInnerHTML'),
+      'Live route JSON-LD script must use dangerouslySetInnerHTML for React hydration safety'
+    );
+
+    const flwPayout = read('src/app/api/flutterwave/payout/route.ts');
+    const psPayout = read('src/app/api/paystack/payout/route.ts');
+    const eligibility = read('src/app/api/creator/eligibility/route.ts');
+    const walletView = read('src/components/social/wallet-view.tsx');
+
+    for (const src of [flwPayout, psPayout]) {
+      assert.ok(
+        src.includes('isAnyAmountWithdrawalAdmin') &&
+          src.includes('resolveMinimumPayoutDiamonds') &&
+          src.includes('decodedToken.email || authUserRecord?.email'),
+        'Payout routes must verify admin@lonkind.com strictly via Firebase Auth identity'
+      );
+      assert.ok(
+        src.includes('!isUnlimitedAdminWithdraw'),
+        'Payout routes must bypass 48h/daily/cooldown caps only for verified admin@lonkind.com'
+      );
+    }
+    assert.ok(eligibility.includes('resolveMinimumPayoutDiamonds'));
+    assert.ok(
+      walletView.includes('isAnyAmountWithdrawalAdmin') &&
+        walletView.includes('resolveMinimumPayoutDiamonds') &&
+        walletView.includes('min={minPayoutDiamonds}')
+    );
+  });
+
   const passed = results.filter((r) => r.passed).length;
   console.log(`MONETIZATION PILLARS SUITE: ${passed}/${results.length} passed.`);
   if (passed !== results.length) {

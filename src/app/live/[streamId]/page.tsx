@@ -187,7 +187,10 @@ export default async function LiveStreamSharePage({
 
   return (
     <>
-      <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <LiveStreamPageClient hostUid={meta.hostUid} />
     </>
   );

@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { calculateAgeFromDob, MINIMUM_PLATFORM_AGE } from '@/lib/age-and-ad-safety';
-import { MINIMUM_PAYOUT_DIAMONDS } from '@/lib/monetization-regions';
+import {
+  resolveMinimumPayoutDiamonds,
+} from '@/lib/monetization-regions';
 import { resolveProEntitlements } from '@/lib/pro-membership';
 import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 import { getUserSpendingSafeguards } from '@/lib/spending-safeguards';
@@ -145,6 +147,9 @@ export async function GET(req: NextRequest) {
     const overallEligibleForPayouts =
       !isUnderage && !isBanned && isEmailVerified && accountAgeReady;
 
+    const verifiedAuthEmail = decoded.email || authRecord?.email || null;
+    const effectiveMinDiamonds = resolveMinimumPayoutDiamonds(verifiedAuthEmail, isEmailVerified);
+
     return NextResponse.json({
       success: true,
       eligibility: {
@@ -166,9 +171,9 @@ export async function GET(req: NextRequest) {
           isPro: pro.isPro,
           payoutFeePercent: Math.round(pro.payoutFeeRate * 100),
           creatorKeepPercent: Math.round(pro.creatorKeepRate * 100),
-          minimumWithdrawalDiamonds: MINIMUM_PAYOUT_DIAMONDS,
+          minimumWithdrawalDiamonds: effectiveMinDiamonds,
           availableDiamonds,
-          meetsMinimumWithdrawal: availableDiamonds >= MINIMUM_PAYOUT_DIAMONDS,
+          meetsMinimumWithdrawal: availableDiamonds >= effectiveMinDiamonds,
         },
         restrictions,
       },

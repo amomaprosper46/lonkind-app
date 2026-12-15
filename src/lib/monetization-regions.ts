@@ -44,6 +44,26 @@ export interface MonetizationRegionConfig {
 }
 
 export const MINIMUM_PAYOUT_DIAMONDS = 1_000;
+export const ANY_AMOUNT_WITHDRAWAL_ADMIN_EMAIL = 'admin@lonkind.com';
+
+/**
+ * Returns true strictly for the platform admin account (`admin@lonkind.com`)
+ * once email verification is satisfied. Standard creators always use the 1,000-Diamond floor.
+ */
+export function isAnyAmountWithdrawalAdmin(
+  email?: string | null,
+  emailVerified = true
+): boolean {
+  if (!emailVerified) return false;
+  return String(email || '').trim().toLowerCase() === ANY_AMOUNT_WITHDRAWAL_ADMIN_EMAIL;
+}
+
+export function resolveMinimumPayoutDiamonds(
+  email?: string | null,
+  emailVerified = true
+): number {
+  return isAnyAmountWithdrawalAdmin(email, emailVerified) ? 1 : MINIMUM_PAYOUT_DIAMONDS;
+}
 
 export const COIN_PACKAGES = [
   { coins: 500, priceMult: 500, bonus: 'Starter Pack' },

@@ -469,7 +469,8 @@ function LiveStreamViewInner({
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const roomId = getLiveRoomId(hostUid || userId || 'default_host');
-  const validUserId = userId || `guest_${Math.floor(100000 + Math.random() * 900000)}`;
+  const [fallbackGuestId] = useState(() => `guest_${Math.floor(100000 + Math.random() * 900000)}`);
+  const validUserId = userId || fallbackGuestId;
   const validUserName = userName || 'Guest Viewer';
   const cleanHostUid = String(hostUid || '').replace(/^live_/, '');
   const isSelfHost = Boolean(isHost || (userId && cleanHostUid && userId === cleanHostUid));
@@ -999,6 +1000,41 @@ function LiveStreamViewInner({
     videoUrl: string;
     color: string;
   } | null>(null);
+
+  // Announce VIP / #1 MVP Entrance Banner once per room session when qualifying viewer joins
+  useEffect(() => {
+    if (!roomId || !hasStartedLive || isHost || isGuest || !validUserId) return;
+    const isTopMvp = contributors[0]?.uid === validUserId;
+    const entrance = buildEntranceBannerData({
+      senderName: validUserName,
+      senderAvatar: userAvatar,
+      isTopGifter: isTopMvp,
+      vipLevel: userVipTier.level,
+      vipBadge: userVipTier.badge,
+    });
+    if (!entrance) return;
+    const key = `lonkind_entrance_${roomId}_${validUserId}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch {}
+
+    const chatRef = collection(db, 'live_streams', roomId, 'chat');
+    const docRef = doc(chatRef);
+    void setDoc(docRef, {
+      senderId: validUserId,
+      senderName: validUserName,
+      senderAvatar: userAvatar || '',
+      text: entrance.headline,
+      type: 'vip_entrance',
+      vipLevel: userVipTier.level,
+      vipBadge: entrance.badgeText,
+      isTopGifter: isTopMvp,
+      deleted: false,
+      createdAtMs: Date.now(),
+      timestamp: serverTimestamp(),
+    }).catch(() => {});
+  }, [roomId, hasStartedLive, isHost, isGuest, validUserId, validUserName, userAvatar, userVipTier.level, userVipTier.badge, contributors]);
 
   // Live Stream Treasure Chest ("Lucky Coin Drop") State
   const [treasureChest, setTreasureChest] = useState<{
@@ -2919,41 +2955,6 @@ function LiveStreamViewInner({
       />
     );
   }
-
-  // Announce VIP / #1 MVP Entrance Banner once per room session when qualifying viewer joins
-  useEffect(() => {
-    if (!roomId || !hasStartedLive || isHost || isGuest || !validUserId) return;
-    const isTopMvp = contributors[0]?.uid === validUserId;
-    const entrance = buildEntranceBannerData({
-      senderName: validUserName,
-      senderAvatar: userAvatar,
-      isTopGifter: isTopMvp,
-      vipLevel: userVipTier.level,
-      vipBadge: userVipTier.badge,
-    });
-    if (!entrance) return;
-    const key = `lonkind_entrance_${roomId}_${validUserId}`;
-    try {
-      if (sessionStorage.getItem(key)) return;
-      sessionStorage.setItem(key, '1');
-    } catch {}
-
-    const chatRef = collection(db, 'live_streams', roomId, 'chat');
-    const docRef = doc(chatRef);
-    void setDoc(docRef, {
-      senderId: validUserId,
-      senderName: validUserName,
-      senderAvatar: userAvatar || '',
-      text: entrance.headline,
-      type: 'vip_entrance',
-      vipLevel: userVipTier.level,
-      vipBadge: entrance.badgeText,
-      isTopGifter: isTopMvp,
-      deleted: false,
-      createdAtMs: Date.now(),
-      timestamp: serverTimestamp(),
-    }).catch(() => {});
-  }, [roomId, hasStartedLive, isHost, isGuest, validUserId, validUserName, userAvatar, userVipTier.level, userVipTier.badge, contributors]);
 
   const studioVideoFilterCss = getStudioVideoFilterStyle({
     ringLightLevel,

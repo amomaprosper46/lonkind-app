@@ -67,8 +67,10 @@ import {
   formatCurrencyAmount,
   getRegionByCountry,
   getRegionByCurrency,
+  isAnyAmountWithdrawalAdmin,
   MINIMUM_PAYOUT_DIAMONDS,
   MONETIZATION_REGIONS,
+  resolveMinimumPayoutDiamonds,
   type PaymentGatewayId,
 } from '@/lib/monetization-regions';
 import type {
@@ -118,23 +120,26 @@ interface SummaryApiResponse {
   hasMadeFirstPurchase: boolean;
 }
 
-const payoutFormSchema = z.object({
-  diamondAmount: z.coerce
-    .number()
-    .int()
-    .positive('Must be a positive integer')
-    .min(MINIMUM_PAYOUT_DIAMONDS, {
-      message: `Minimum payout is ${MINIMUM_PAYOUT_DIAMONDS.toLocaleString()} diamonds.`,
-    }),
-  bankCode: z.string().min(2, 'Please select a bank or payout institution.'),
-  accountNumber: z
-    .string()
-    .trim()
-    .min(6, 'Enter a valid account, IBAN, or mobile money number')
-    .max(34, 'Account identifier is too long'),
-  routingCode: z.string().trim().max(40).optional(),
-  accountName: z.string().trim().min(2, 'Account holder name is required.'),
-});
+const createPayoutFormSchema = (minDiamonds: number) =>
+  z.object({
+    diamondAmount: z.coerce
+      .number()
+      .int()
+      .positive('Must be a positive integer')
+      .min(minDiamonds, {
+        message: `Minimum payout is ${minDiamonds.toLocaleString()} ${minDiamonds === 1 ? 'diamond' : 'diamonds'}.`,
+      }),
+    bankCode: z.string().min(2, 'Please select a bank or payout institution.'),
+    accountNumber: z
+      .string()
+      .trim()
+      .min(6, 'Enter a valid account, IBAN, or mobile money number')
+      .max(34, 'Account identifier is too long'),
+    routingCode: z.string().trim().max(40).optional(),
+    accountName: z.string().trim().min(2, 'Account holder name is required.'),
+  });
+
+type PayoutFormValues = z.infer<ReturnType<typeof createPayoutFormSchema>>;
 
 function formatIsoDate(iso?: string, ms?: number): string {
   const value = ms || (iso ? Date.parse(iso) : 0);
@@ -181,10 +186,32 @@ export default function WalletView({ currentUser }: WalletViewProps) {
   const payoutFeePercent = Math.round(payoutFeeRate * 100);
   const payoutKeepPercent = Math.round(payoutKeepRate * 100);
 
+  const [authEmail, setAuthEmail] = useState<string | null>(
+    () => auth.currentUser?.email || currentUser?.email || null
+  );
+  useEffect(() => {
+    if (auth.currentUser?.email) {
+      setAuthEmail(auth.currentUser.email);
+      return;
+    }
+    const unsub = auth.onAuthStateChanged((u) => {
+      if (u?.email) setAuthEmail(u.email);
+    });
+    return () => unsub();
+  }, []);
+
+  const isUnlimitedAdminWithdraw = isAnyAmountWithdrawalAdmin(authEmail, true);
+  const minPayoutDiamonds = resolveMinimumPayoutDiamonds(authEmail, true);
+  const payoutFormSchema = useMemo(
+    () => createPayoutFormSchema(minPayoutDiamonds),
+    [minPayoutDiamonds]
+  );
+
   const isSuperAdmin =
     (currentUser as any)?.role === 'super_admin' ||
     (currentUser as any)?.isAdmin === true ||
-    String(currentUser?.handle || '').toLowerCase() === 'mow';
+    String(currentUser?.handle || '').toLowerCase() === 'mow' ||
+    isUnlimitedAdminWithdraw;
 
   const verifiedPhone =
     localVerifiedPhone ||
@@ -202,16 +229,23 @@ export default function WalletView({ currentUser }: WalletViewProps) {
     }
   }, [currentRegion, paymentGateway]);
 
-  const form = useForm<z.infer<typeof payoutFormSchema>>({
+  const form = useForm<PayoutFormValues>({
     resolver: zodResolver(payoutFormSchema),
     defaultValues: {
-      diamondAmount: MINIMUM_PAYOUT_DIAMONDS,
+      diamondAmount: minPayoutDiamonds,
       bankCode: '',
       accountNumber: '',
       routingCode: '',
       accountName: '',
     },
   });
+
+  useEffect(() => {
+    const currentAmount = Number(form.getValues('diamondAmount') || 0);
+    if (isUnlimitedAdminWithdraw && currentAmount === MINIMUM_PAYOUT_DIAMONDS) {
+      form.setValue('diamondAmount', 1, { shouldValidate: true });
+    }
+  }, [isUnlimitedAdminWithdraw, form]);
 
   const getFreshToken = useCallback(async (): Promise<string | null> => {
     if (auth.currentUser) {
@@ -503,7 +537,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
   };
 
   // Submit Creator Payout Request
-  const onSubmitPayout = async (values: z.infer<typeof payoutFormSchema>) => {
+  const onSubmitPayout = async (values: PayoutFormValues) => {
     if (!isPhoneVerifiedForPayout) {
       setIsPhoneDialogOpen(true);
       toast({
@@ -571,7 +605,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
         description: data.message,
       });
       form.reset({
-        diamondAmount: MINIMUM_PAYOUT_DIAMONDS,
+        diamondAmount: minPayoutDiamonds,
         bankCode: '',
         accountNumber: '',
         routingCode: '',
@@ -911,8 +945,11 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                       Request Creator Payout ({currentRegion.flag} {currentRegion.currency})
                     </CardTitle>
                     <CardDescription className="text-xs">
-                      Minimum withdrawal: {MINIMUM_PAYOUT_DIAMONDS.toLocaleString()} Diamonds •{' '}
-                      {currentRegion.expectedProcessingTime}
+                      Minimum withdrawal:{' '}
+                      {isUnlimitedAdminWithdraw
+                        ? 'Any amount (1+ Diamond — Admin Treasury)'
+                        : `${minPayoutDiamonds.toLocaleString()} Diamonds`}{' '}
+                      • {currentRegion.expectedProcessingTime}
                     </CardDescription>
                   </div>
                 </div>
@@ -995,7 +1032,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                               onClick={() =>
                                 form.setValue(
                                   'diamondAmount',
-                                  Math.max(MINIMUM_PAYOUT_DIAMONDS, availableDiamonds),
+                                  Math.max(minPayoutDiamonds, availableDiamonds),
                                   { shouldValidate: true }
                                 )
                               }
@@ -1007,7 +1044,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                           <FormControl>
                             <Input
                               type="number"
-                              min={MINIMUM_PAYOUT_DIAMONDS}
+                              min={minPayoutDiamonds}
                               step={1}
                               {...field}
                             />
@@ -1116,7 +1153,7 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                     <Button
                       type="submit"
                       className="w-full"
-                      disabled={isPurchasing === -1 || availableDiamonds < MINIMUM_PAYOUT_DIAMONDS}
+                      disabled={isPurchasing === -1 || availableDiamonds < minPayoutDiamonds}
                     >
                       {isPurchasing === -1 ? (
                         <>
@@ -1175,7 +1212,9 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                 <div className="rounded-lg bg-muted/40 p-3 space-y-1.5 text-[11px] text-muted-foreground">
                   <p>
                     <strong className="text-foreground">Minimum Withdrawal:</strong>{' '}
-                    {MINIMUM_PAYOUT_DIAMONDS.toLocaleString()} Diamonds
+                    {isUnlimitedAdminWithdraw
+                      ? 'Any amount (min 1 Diamond)'
+                      : `${minPayoutDiamonds.toLocaleString()} Diamonds`}
                   </p>
                   <p>
                     <strong className="text-foreground">Processing Window:</strong>{' '}

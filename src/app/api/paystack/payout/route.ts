@@ -8,6 +8,10 @@ import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
 import { resolveProEntitlements } from '@/lib/pro-membership';
 import {
+  isAnyAmountWithdrawalAdmin,
+  resolveMinimumPayoutDiamonds,
+} from '@/lib/monetization-regions';
+import {
   checkRateLimit,
   parseStrictPositiveInt,
   RATE_LIMIT_PRESETS,
@@ -194,13 +198,8 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    if (requiredDiamonds < MINIMUM_PAYOUT_DIAMONDS) {
-      return NextResponse.json({
-        error: `Minimum withdrawal is ${MINIMUM_PAYOUT_DIAMONDS.toLocaleString()} diamonds.`,
-      }, { status: 400 });
-    }
 
-    // ── Fetch user doc & Firebase Auth record for accurate creation time & Pro fee tier ──
+    // ── Fetch user doc & Firebase Auth record for accurate creation time, admin identity & Pro fee tier ──
     const [userDoc, authUserRecord] = await Promise.all([
       db.collection('users').doc(userId).get(),
       adminAuth.getUser(userId).catch(() => null),
@@ -210,6 +209,37 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
     const userData = userDoc.data()!;
+
+    // ── Guard 2: Email verification check (Auth claim, Auth user record, or Firestore flag) ──
+    const isEmailVerified =
+      Boolean(decodedToken.email_verified) ||
+      Boolean(authUserRecord?.emailVerified) ||
+      Boolean(userData.emailVerified);
+    if (!isEmailVerified) {
+      return NextResponse.json({
+        error: 'Please verify your email address before requesting a payout.',
+      }, { status: 403 });
+    }
+
+    const verifiedAuthEmail = decodedToken.email || authUserRecord?.email || null;
+    const isUnlimitedAdminWithdraw = isAnyAmountWithdrawalAdmin(
+      verifiedAuthEmail,
+      Boolean(
+        isEmailVerified ||
+          userData.isVerified ||
+          userData.role === 'super_admin' ||
+          userData.isAdmin === true
+      )
+    );
+    const minPayoutDiamonds = isUnlimitedAdminWithdraw
+      ? resolveMinimumPayoutDiamonds(verifiedAuthEmail, true)
+      : MINIMUM_PAYOUT_DIAMONDS;
+
+    if (requiredDiamonds < minPayoutDiamonds) {
+      return NextResponse.json({
+        error: `Minimum withdrawal is ${minPayoutDiamonds.toLocaleString()} ${minPayoutDiamonds === 1 ? 'diamond' : 'diamonds'}.`,
+      }, { status: 400 });
+    }
 
     const proEntitlements = resolveProEntitlements(userData);
     const feeRate = proEntitlements.payoutFeeRate; // 0.20 for Pro, 0.25 for Standard
@@ -248,53 +278,44 @@ export async function POST(req: NextRequest) {
       accountCreatedMs = Date.parse(authUserRecord.metadata.creationTime);
     }
     const accountAgeHours = accountCreatedMs > 0 ? (Date.now() - accountCreatedMs) / 3_600_000 : 720;
-    if (accountAgeHours < 48 && userData.role !== 'admin' && !userData.isVerified) {
+    if (!isUnlimitedAdminWithdraw && accountAgeHours < 48 && userData.role !== 'admin' && !userData.isVerified) {
       return NextResponse.json({
         error: 'Account must be at least 48 hours old to request a payout.',
       }, { status: 403 });
     }
 
-    // ── Guard 2: Email verification check (Auth claim, Auth user record, or Firestore flag) ──
-    const isEmailVerified =
-      Boolean(decodedToken.email_verified) ||
-      Boolean(authUserRecord?.emailVerified) ||
-      Boolean(userData.emailVerified);
-    if (!isEmailVerified) {
-      return NextResponse.json({
-        error: 'Please verify your email address before requesting a payout.',
-      }, { status: 403 });
-    }
-
     // ── Guard 3: Internal Tiered Daily Withdrawal Limit ───────────
     const userTier = resolveUserWithdrawalTier(userData, accountAgeHours);
-    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const todaySnap = await db.collection('payoutRequests')
-      .where('userId', '==', userId)
-      .where('createdAt', '>=', Timestamp.fromDate(oneDayAgo))
-      .get();
-    const todayTotal = todaySnap.docs
-      .filter(d => !['rejected', 'cancelled', 'failed'].includes(d.data().status))
-      .reduce((sum, d) => sum + (d.data().diamondAmount || 0), 0);
-    if (todayTotal + requiredDiamonds > userTier.dailyCapDiamonds) {
-      return NextResponse.json({
-        error: 'You have reached your daily withdrawal limit. Complete account verification or try a smaller amount.',
-      }, { status: 429 });
-    }
+    if (!isUnlimitedAdminWithdraw) {
+      const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const todaySnap = await db.collection('payoutRequests')
+        .where('userId', '==', userId)
+        .where('createdAt', '>=', Timestamp.fromDate(oneDayAgo))
+        .get();
+      const todayTotal = todaySnap.docs
+        .filter(d => !['rejected', 'cancelled', 'failed'].includes(d.data().status))
+        .reduce((sum, d) => sum + (d.data().diamondAmount || 0), 0);
+      if (todayTotal + requiredDiamonds > userTier.dailyCapDiamonds) {
+        return NextResponse.json({
+          error: 'You have reached your daily withdrawal limit. Complete account verification or try a smaller amount.',
+        }, { status: 429 });
+      }
 
-    // ── Rate limit: 1 active request per 26-hour window ──────────
-    const windowAgo = new Date(Date.now() - 26 * 60 * 60 * 1000);
-    const recentSnap = await db.collection('payoutRequests')
-      .where('userId', '==', userId)
-      .where('createdAt', '>=', Timestamp.fromDate(windowAgo))
-      .get();
-    const activeRequests = recentSnap.docs.filter(d => {
-      const st = (d.data().status || '').toLowerCase();
-      return !['failed', 'error', 'rejected', 'cancelled'].includes(st);
-    });
-    if (activeRequests.length > 0) {
-      return NextResponse.json({
-        error: 'You already have a payout being processed. Please try again later.',
-      }, { status: 429 });
+      // ── Rate limit: 1 active request per 26-hour window ──────────
+      const windowAgo = new Date(Date.now() - 26 * 60 * 60 * 1000);
+      const recentSnap = await db.collection('payoutRequests')
+        .where('userId', '==', userId)
+        .where('createdAt', '>=', Timestamp.fromDate(windowAgo))
+        .get();
+      const activeRequests = recentSnap.docs.filter(d => {
+        const st = (d.data().status || '').toLowerCase();
+        return !['failed', 'error', 'rejected', 'cancelled'].includes(st);
+      });
+      if (activeRequests.length > 0) {
+        return NextResponse.json({
+          error: 'You already have a payout being processed. Please try again later.',
+        }, { status: 429 });
+      }
     }
 
     // ── Guard 4: High-Value Review, Velocity Soft-Flag & Security Guard Hold ───────
@@ -312,10 +333,13 @@ export async function POST(req: NextRequest) {
 
     const reference = `payout_ps_${userId}_${Date.now()}`;
 
-    // SHA-256 idempotency key: same user + same amount + same account + same 26h window
+    // SHA-256 idempotency key: same user + same amount + same account + window (1 min for admin, 26h for creators)
+    const idempotencyBucket = isUnlimitedAdminWithdraw
+      ? Math.floor(Date.now() / 60_000)
+      : Math.floor(Date.now() / (26 * 60 * 60 * 1000));
     const idempotencyKey = crypto
       .createHash('sha256')
-      .update(`ps:${userId}:${requiredDiamonds}:${accountNumber}:${Math.floor(Date.now() / (26 * 60 * 60 * 1000))}`)
+      .update(`ps:${userId}:${requiredDiamonds}:${accountNumber}:${idempotencyBucket}`)
       .digest('hex');
 
     const payoutRef       = db.collection('payoutRequests').doc(reference);
