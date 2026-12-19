@@ -6,9 +6,16 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Send, BadgeCheck, Languages, Coins } from 'lucide-react';
+import { Loader2, Send, BadgeCheck, Languages, Coins, MoreHorizontal, Flag } from 'lucide-react';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, onSnapshot, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, onSnapshot, Timestamp, doc, getDoc } from 'firebase/firestore';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import UnifiedReportDialog from './unified-report-dialog';
 import { formatDistanceToNow } from 'date-fns';
 import type { Post } from './post-card';
 import Link from 'next/link';
@@ -43,6 +50,7 @@ interface CommentSheetProps {
     onOpenChange: (isOpen: boolean) => void;
     onCommentSubmit: (postId: string, commentText: string) => Promise<boolean>;
     currentUser: CurrentUser;
+    blockedUids?: Set<string>;
 }
 
 function CommentItemRow({
@@ -54,6 +62,7 @@ function CommentItemRow({
     onTranslate,
     getCommentText,
     onTip,
+    onReport,
 }: {
     comment: Comment;
     currentUser: CurrentUser;
@@ -63,6 +72,7 @@ function CommentItemRow({
     onTranslate: (comment: Comment) => void;
     getCommentText: (comment: Comment) => string;
     onTip: (author: Comment['author']) => void;
+    onReport: (comment: Comment, author: Comment['author']) => void;
 }) {
     const liveAuthor = useLiveUserProfile(
         comment.author?.uid,
@@ -98,9 +108,34 @@ function CommentItemRow({
                                 <BadgeCheck className="h-4 w-4 text-primary" />
                             )}
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                            {comment.timestamp ? formatDistanceToNow(comment.timestamp.toDate(), { addSuffix: true }) : ''}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                            <p className="text-xs text-muted-foreground">
+                                {comment.timestamp ? formatDistanceToNow(comment.timestamp.toDate(), { addSuffix: true }) : ''}
+                            </p>
+                            {resolvedAuthor.uid !== currentUser.uid && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label="Comment options"
+                                            className="h-6 w-6 rounded-full text-muted-foreground hover:text-foreground"
+                                        >
+                                            <MoreHorizontal className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="rounded-xl">
+                                        <DropdownMenuItem
+                                            onClick={() => onReport(comment, resolvedAuthor)}
+                                            className="text-destructive cursor-pointer font-semibold"
+                                        >
+                                            <Flag className="mr-2 h-3.5 w-3.5" />
+                                            Report
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
+                        </div>
                     </div>
                     <p className="text-sm mt-1 whitespace-pre-wrap">{getCommentText(comment)}</p>
 
@@ -137,7 +172,7 @@ function CommentItemRow({
     );
 }
 
-export default function CommentSheet({ post, onOpenChange, onCommentSubmit, currentUser }: CommentSheetProps) {
+export default function CommentSheet({ post, onOpenChange, onCommentSubmit, currentUser, blockedUids }: CommentSheetProps) {
     const [comments, setComments] = useState<Comment[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [newComment, setNewComment] = useState('');
@@ -147,6 +182,10 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
     const [translatingCommentId, setTranslatingCommentId] = useState<string | null>(null);
     const [showOriginalComment, setShowOriginalComment] = useState<Set<string>>(new Set());
     const [tipRecipient, setTipRecipient] = useState<Comment['author'] | null>(null);
+    const [reportCommentTarget, setReportCommentTarget] = useState<{
+        comment: Comment;
+        author: Comment['author'];
+    } | null>(null);
 
     useEffect(() => {
         if (post) {
@@ -173,11 +212,30 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
         if (!newComment.trim() || !post) return;
         
         setIsSubmitting(true);
-        const success = await onCommentSubmit(post.id, newComment);
-        if(success) {
-            setNewComment('');
+        try {
+            const postAuthorUid = post.author?.uid;
+            if (postAuthorUid && currentUser?.uid && postAuthorUid !== currentUser.uid) {
+                const [blockedByAuthor, blockedAuthor] = await Promise.all([
+                    getDoc(doc(db, 'blocks', `${postAuthorUid}_${currentUser.uid}`)).catch(() => null),
+                    getDoc(doc(db, 'blocks', `${currentUser.uid}_${postAuthorUid}`)).catch(() => null),
+                ]);
+                if (blockedByAuthor?.exists() || blockedAuthor?.exists() || blockedUids?.has(postAuthorUid)) {
+                    toast({
+                        variant: 'destructive',
+                        title: 'Action Unavailable',
+                        description: 'You cannot comment on posts from a blocked user.',
+                    });
+                    setIsSubmitting(false);
+                    return;
+                }
+            }
+            const success = await onCommentSubmit(post.id, newComment);
+            if(success) {
+                setNewComment('');
+            }
+        } finally {
+            setIsSubmitting(false);
         }
-        setIsSubmitting(false);
     };
 
     const handleTranslateComment = async (comment: Comment) => {
@@ -233,6 +291,20 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
                                 recipient={tipRecipient} 
                             />
                         )}
+                        {reportCommentTarget && (
+                            <UnifiedReportDialog
+                                isOpen={!!reportCommentTarget}
+                                onClose={() => setReportCommentTarget(null)}
+                                reporterUid={currentUser.uid}
+                                reporterName={currentUser.name || 'Community Member'}
+                                reporterHandle={currentUser.handle || 'anonymous'}
+                                targetType="comment"
+                                targetId={reportCommentTarget.comment.id}
+                                targetOwnerUid={reportCommentTarget.author.uid || 'unknown'}
+                                targetAuthorHandle={reportCommentTarget.author.handle}
+                                targetContentSnippet={reportCommentTarget.comment.text}
+                            />
+                        )}
                         <SheetHeader className="p-6 pb-4 border-b">
                             <SheetTitle>Comments on {post.author.name}'s post</SheetTitle>
                             <SheetDescription>
@@ -246,8 +318,10 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
                                     <div className="flex justify-center items-center py-8">
                                         <Loader2 className="h-8 w-8 animate-spin text-primary" />
                                     </div>
-                                ) : comments.length > 0 ? (
-                                    comments.map(comment => (
+                                ) : comments.filter((c) => !blockedUids?.has(c.author?.uid)).length > 0 ? (
+                                    comments
+                                        .filter((c) => !blockedUids?.has(c.author?.uid))
+                                        .map(comment => (
                                         <CommentItemRow
                                             key={comment.id}
                                             comment={comment}
@@ -258,6 +332,7 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
                                             onTranslate={handleTranslateComment}
                                             getCommentText={getCommentText}
                                             onTip={(author) => setTipRecipient(author)}
+                                            onReport={(c, author) => setReportCommentTarget({ comment: c, author })}
                                         />
                                     ))
                                 ) : (

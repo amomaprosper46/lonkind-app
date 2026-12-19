@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(
   req: NextRequest,
-  context: { params: { campaignId: string } }
+  context: { params: Promise<{ campaignId: string }> }
 ) {
   const authCheck = await verifySuperAdminRequest(req);
   if (!authCheck.authorized) {
@@ -20,7 +20,8 @@ export async function POST(
   }
 
   try {
-    const campaignId = String(context?.params?.campaignId || '').trim();
+    const { campaignId: rawCampaignId } = await context.params;
+    const campaignId = String(rawCampaignId || '').trim();
     if (!campaignId) {
       return NextResponse.json({ error: 'Missing campaignId.' }, { status: 400 });
     }

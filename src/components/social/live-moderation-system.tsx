@@ -121,6 +121,7 @@ interface UseLiveModerationSystemParams {
   currentUserId: string;
   currentUserName: string;
   isHost: boolean;
+  isGuest?: boolean;
 }
 
 export function useLiveModerationSystem({
@@ -129,8 +130,12 @@ export function useLiveModerationSystem({
   currentUserId,
   currentUserName,
   isHost,
+  isGuest = false,
 }: UseLiveModerationSystemParams) {
   const cleanHostUid = (hostUid || '').replace(/^live_/, '');
+  const isAuthenticatedUser = Boolean(
+    !isGuest && currentUserId && !currentUserId.startsWith('guest_')
+  );
   const [moderators, setModerators] = useState<StreamModeratorDoc[]>([]);
   const [hostBlockedWords, setHostBlockedWords] = useState<string[]>([]);
   const [restrictedUsers, setRestrictedUsers] = useState<Record<string, RestrictedUserDoc>>({});
@@ -156,9 +161,12 @@ export function useLiveModerationSystem({
     return () => unsub();
   }, [cleanHostUid]);
 
-  // 2. Real-time listener on `users/{hostId}` for `blockedWords`
+  // 2. Real-time listener on `users/{hostId}` for `blockedWords` (requires auth per firestore.rules)
   useEffect(() => {
-    if (!cleanHostUid) return;
+    if (!cleanHostUid || !isAuthenticatedUser) {
+      setHostBlockedWords([]);
+      return;
+    }
     const hostDocRef = doc(db, 'users', cleanHostUid);
     const unsub = onSnapshot(
       hostDocRef,
@@ -173,28 +181,54 @@ export function useLiveModerationSystem({
       () => {}
     );
     return () => unsub();
-  }, [cleanHostUid]);
+  }, [cleanHostUid, isAuthenticatedUser]);
 
   // 3. Real-time listener on `streams/{streamId}/restricted_users`
+  // Only host/moderators may list the collection; signed-in regular viewers check only their own doc.
   useEffect(() => {
-    if (!roomId) return;
-    const restrictedCol = collection(db, 'streams', roomId, 'restricted_users');
+    if (!roomId || !isAuthenticatedUser) {
+      setRestrictedUsers({});
+      return;
+    }
+    const isModOrHost = isHost || moderators.some((m) => m.userId === currentUserId);
+    if (isModOrHost) {
+      const restrictedCol = collection(db, 'streams', roomId, 'restricted_users');
+      const unsub = onSnapshot(
+        restrictedCol,
+        (snap) => {
+          const map: Record<string, RestrictedUserDoc> = {};
+          snap.docs.forEach((d) => {
+            map[d.id] = {
+              userId: d.id,
+              ...(d.data() as Omit<RestrictedUserDoc, 'userId'>),
+            };
+          });
+          setRestrictedUsers(map);
+        },
+        () => {}
+      );
+      return () => unsub();
+    }
+
+    const myRestrictedRef = doc(db, 'streams', roomId, 'restricted_users', currentUserId);
     const unsub = onSnapshot(
-      restrictedCol,
+      myRestrictedRef,
       (snap) => {
-        const map: Record<string, RestrictedUserDoc> = {};
-        snap.docs.forEach((d) => {
-          map[d.id] = {
-            userId: d.id,
-            ...(d.data() as Omit<RestrictedUserDoc, 'userId'>),
-          };
-        });
-        setRestrictedUsers(map);
+        if (snap.exists()) {
+          setRestrictedUsers({
+            [snap.id]: {
+              userId: snap.id,
+              ...(snap.data() as Omit<RestrictedUserDoc, 'userId'>),
+            },
+          });
+        } else {
+          setRestrictedUsers({});
+        }
       },
       () => {}
     );
     return () => unsub();
-  }, [roomId]);
+  }, [roomId, isAuthenticatedUser, isHost, currentUserId, moderators]);
 
   const moderatorsMap = useMemo(() => {
     const map: Record<string, StreamModeratorDoc> = {};

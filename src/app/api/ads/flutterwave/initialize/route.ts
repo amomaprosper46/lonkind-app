@@ -3,10 +3,14 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
   AD_CURRENCY_RATES_FROM_NGN,
+  calculateCustomAdPlan,
+  convertUsdToAdCurrency,
   getPromoPackagePrice,
   hasPromotableMediaUrl,
   isLiveAdTarget,
   isSafeAdDestinationUrl,
+  MAX_CUSTOM_AD_BUDGET_USD,
+  MIN_CUSTOM_AD_BUDGET_USD,
   PROMO_PACKAGES,
   sanitizeAdInterestCategories,
   type PromoPackageId,
@@ -88,17 +92,54 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     if (!body) return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
 
-    const packageId = String(body.packageId || '') as PromoPackageId;
-    const pkg = PROMO_PACKAGES[packageId];
-    if (!pkg) {
-      return NextResponse.json({ error: 'Please select a valid promotion package.' }, { status: 400 });
-    }
-
     const rawCurrency = String(body.currency || 'USD').trim().toUpperCase();
     const currency = /^[A-Z]{3}$/.test(rawCurrency) && AD_CURRENCY_RATES_FROM_NGN[rawCurrency]
       ? rawCurrency
       : 'USD';
-    const expectedAmount = Number(getPromoPackagePrice(pkg, currency));
+
+    const hasCustomBudget = body.budgetUsd !== undefined && body.budgetUsd !== null && body.budgetUsd !== '';
+    let resolvedPackageId = 'custom_slider';
+    let resolvedBudgetTier = 'Custom';
+    let resolvedTargetImpressions = 600;
+    let resolvedDurationHours = 24;
+    let resolvedBudgetUsd = MIN_CUSTOM_AD_BUDGET_USD;
+    let expectedAmount = 0;
+
+    if (hasCustomBudget) {
+      const rawBudget = Number(body.budgetUsd);
+      if (
+        !Number.isFinite(rawBudget) ||
+        rawBudget < MIN_CUSTOM_AD_BUDGET_USD ||
+        rawBudget > MAX_CUSTOM_AD_BUDGET_USD
+      ) {
+        return NextResponse.json(
+          {
+            error: `Ad budget must be between $${MIN_CUSTOM_AD_BUDGET_USD.toFixed(2)} and $${MAX_CUSTOM_AD_BUDGET_USD.toLocaleString()} USD.`,
+          },
+          { status: 400 }
+        );
+      }
+      const plan = calculateCustomAdPlan(rawBudget);
+      resolvedPackageId = plan.packageId;
+      resolvedBudgetTier = plan.budgetTier;
+      resolvedTargetImpressions = plan.targetImpressions;
+      resolvedDurationHours = plan.durationHours;
+      resolvedBudgetUsd = plan.budgetUsd;
+      expectedAmount = convertUsdToAdCurrency(plan.budgetUsd, currency);
+    } else {
+      const packageId = String(body.packageId || '') as PromoPackageId;
+      const pkg = PROMO_PACKAGES[packageId];
+      if (!pkg) {
+        return NextResponse.json({ error: 'Please select a valid ad budget.' }, { status: 400 });
+      }
+      resolvedPackageId = pkg.id;
+      resolvedBudgetTier = pkg.name;
+      resolvedTargetImpressions = pkg.targetImpressions;
+      resolvedDurationHours = pkg.durationHours;
+      resolvedBudgetUsd = pkg.priceUsd;
+      expectedAmount = Number(getPromoPackagePrice(pkg, currency));
+    }
+
     if (!Number.isFinite(expectedAmount) || expectedAmount <= 0) {
       return NextResponse.json(
         { error: 'Invalid campaign budget amount.' },
@@ -222,17 +263,18 @@ export async function POST(req: NextRequest) {
       targetPostId,
       targetHostUid,
       placement: 'feed',
-      packageId: pkg.id,
-      budgetTier: pkg.name,
+      packageId: resolvedPackageId,
+      budgetTier: resolvedBudgetTier,
+      budgetUsd: resolvedBudgetUsd,
       coinsSpent: 0,
-      targetImpressions: pkg.targetImpressions,
-      durationHours: pkg.durationHours,
+      targetImpressions: resolvedTargetImpressions,
+      durationHours: resolvedDurationHours,
       impressions: 0,
       uniqueClicks: 0,
       blockedInvalidViews: 0,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
-      expiresAt: Timestamp.fromMillis(Date.now() + pkg.durationHours * 60 * 60 * 1000),
+      expiresAt: Timestamp.fromMillis(Date.now() + resolvedDurationHours * 60 * 60 * 1000),
     });
 
     // Choose currency-compatible payment options so Flutterwave never rejects unsupported channels
@@ -262,7 +304,7 @@ export async function POST(req: NextRequest) {
         purpose: 'lonkind_ad_promotion',
         campaignId: campaignRef.id,
         publisherUid: uid,
-        packageId: pkg.id,
+        packageId: resolvedPackageId,
       },
       customizations: {
         title: 'Lonkind Ad Promotion',

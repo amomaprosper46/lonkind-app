@@ -526,10 +526,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                     Not Interested
                                 </DropdownMenuItem>
                             )}
-                            <DropdownMenuItem onClick={() => {
-                                if (onReportPost) onReportPost(post);
-                                else setIsReportOpen(true);
-                            }} className="text-destructive cursor-pointer">
+                            <DropdownMenuItem onClick={() => setIsReportOpen(true)} className="text-destructive cursor-pointer">
                                 <AlertTriangle className="mr-2 h-4 w-4" />
                                 Report Post
                             </DropdownMenuItem>

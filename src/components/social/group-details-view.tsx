@@ -15,6 +15,7 @@ import type { CurrentUser } from './social-dashboard';
 import type { Group } from './groups-view';
 import ngeohash from 'ngeohash';
 import { compressImage } from '@/lib/image-compression';
+import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 
 interface NewPostMedia {
     file: File;
@@ -98,6 +99,17 @@ export default function GroupDetailsView({
         setIsCreatingPost(true);
 
         try {
+            // Proactive Pre-Publish AI Content Safety Check
+            const safetyCheck = await runPrePublishSafetyCheck('post', newPostContent, Boolean(newPostMedia));
+            if (!safetyCheck.allowed) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Post Blocked by Content Safety',
+                    description: safetyCheck.reason || 'This post violates Lonkind Community Guidelines.',
+                });
+                return;
+            }
+
             let mediaUrl: string | undefined;
             let mediaType: 'image' | 'video' | undefined;
             let geohash: string | undefined;
@@ -152,6 +164,10 @@ export default function GroupDetailsView({
                 postData.causeTitle = extraSettings.causeTitle || 'Community Cause';
                 postData.targetCoins = extraSettings.targetCoins || 5000;
                 postData.raisedCoins = 0;
+            }
+
+            if (safetyCheck.flaggedForReview) {
+                postData.aiModerationFlagged = true;
             }
 
             const newPostRef = await addDoc(collection(db, 'posts'), postData);

@@ -114,9 +114,10 @@ async function resolveStreamMetadata(rawStreamId: string): Promise<ResolvedStrea
 export async function generateMetadata({
   params,
 }: {
-  params: { streamId: string };
+  params: Promise<{ streamId: string }>;
 }): Promise<Metadata> {
-  const meta = await resolveStreamMetadata(params.streamId);
+  const { streamId } = await params;
+  const meta = await resolveStreamMetadata(streamId);
   const pageTitle = meta.isLive
     ? `🔴 LIVE: ${meta.title} — @${meta.hostHandle} on Lonkind`
     : `${meta.title} — @${meta.hostHandle} on Lonkind`;
@@ -159,9 +160,10 @@ export async function generateMetadata({
 export default async function LiveStreamSharePage({
   params,
 }: {
-  params: { streamId: string };
+  params: Promise<{ streamId: string }>;
 }) {
-  const meta = await resolveStreamMetadata(params.streamId);
+  const { streamId } = await params;
+  const meta = await resolveStreamMetadata(streamId);
   const canonicalUrl = `${SITE_URL}/live/${encodeURIComponent(meta.hostUid)}`;
 
   const jsonLd = {

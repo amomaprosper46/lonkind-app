@@ -40,8 +40,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.6';
-const LAST_UPDATED = 'December 7, 2026';
+const POLICY_VERSION = 'v3.7';
+const LAST_UPDATED = 'December 18, 2026';
 
 export default function TermsPage() {
   return (
@@ -109,9 +109,7 @@ export default function TermsPage() {
             </p>
             <p>
               <strong className="text-foreground">Authentic Identity &amp; Verification:</strong>{' '}
-              New accounts require a verified{' '}
-              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
-              address, realistic first and last names, and a unique verified mobile phone number
+              New accounts require a verified legitimate personal or work email address (such as Gmail, Yahoo, Outlook, iCloud, or another permanent non-disposable provider), realistic first and last names, and a unique verified mobile phone number
               (where applicable). Disposable email services, duplicate-account abuse, and
               impersonation of other individuals or brands are strictly prohibited.
             </p>
@@ -139,6 +137,45 @@ export default function TermsPage() {
               attempt to abuse promotional offers, cycle gifts, or manipulate balances will result
               in credit forfeiture and account suspension.
             </p>
+            <p>
+              <strong className="text-foreground">Platform Revenue Share &amp; Creator Cuts:</strong>{' '}
+              Viewers send Virtual Gifts and Post Tips using Coins, and creators receive{' '}
+              <strong className="text-foreground">100% of sent Coins as Diamonds</strong>{' '}
+              (<code className="text-xs bg-muted px-1 py-0.5 rounded">1 Coin = 1 Diamond</code>). When
+              creators withdraw Diamonds to cash, Lonkind applies the following transparent platform
+              service fee:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                <strong className="text-foreground">Standard Creator Cashout Cut (Free Plan):</strong>{' '}
+                <strong className="text-foreground">25% platform cut</strong> — creators keep{' '}
+                <strong className="text-foreground">75%</strong> of the gross Diamond payout value
+                (1 Diamond = $0.015 USD / ₦15 NGN gross; net $0.01125 USD / ₦11.25 NGN).
+              </li>
+              <li>
+                <strong className="text-foreground">Lonkind Pro Cashout Cut (Reduced Rate):</strong>{' '}
+                Creators with an active{' '}
+                <Link href="/settings/pro" className="text-primary underline font-semibold">
+                  Lonkind Pro
+                </Link>{' '}
+                membership receive a reduced <strong className="text-foreground">20% platform cut</strong>{' '}
+                on Diamond withdrawals — keeping <strong className="text-foreground">80%</strong> of
+                gross payout value ($0.012 USD / ₦12.00 NGN net per Diamond).
+              </li>
+              <li>
+                <strong className="text-foreground">Creator VIP Club Subscriptions:</strong>{' '}
+                <strong className="text-foreground">20% platform cut / 80% creator Diamonds</strong>{' '}
+                on fan subscription Coin payments (standard 25% or Lonkind Pro 20% withdrawal cut
+                applies upon Diamond cashout).
+              </li>
+              <li>
+                <strong className="text-foreground">Creator Digital Marketplace &amp; Local Listings:</strong>{' '}
+                <strong className="text-foreground">10% platform cut / 90% creator Diamonds</strong>{' '}
+                on Digital Shop Coin purchases (plus applicable Standard 25% or Lonkind Pro 20%
+                withdrawal cut upon cashout). Community Local &amp; Physical listings connected via DM
+                carry a <strong className="text-foreground">0% Lonkind transaction fee</strong>.
+              </li>
+            </ul>
             <p>
               For full purchase, withdrawal, and refund terms, please review our{' '}
               <Link href="/refund-policy" className="text-primary underline font-semibold">
@@ -254,8 +291,7 @@ export default function TermsPage() {
             <p>
               <strong className="text-foreground">Supported Currencies &amp; Timelines:</strong> We
               support <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
-              Creator withdrawals require account verification (18+, a verified{' '}
-              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
+              Creator withdrawals require account verification (18+, a verified non-disposable email
               address, and verified phone number where applicable) and meeting the minimum payout
               threshold. Approved refunds via Flutterwave settle within{' '}
               <strong className="text-foreground">5–10 business days</strong>.

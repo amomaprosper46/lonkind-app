@@ -17,7 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
-import { Eye, EyeOff, Loader2, Lock, Mail, Phone } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, Mail, Phone, Smartphone } from 'lucide-react';
 import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
 import { auth } from '@/lib/firebase';
 import {
@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/select';
 import { countries } from '@/lib/countries';
 import { OtpVerificationPanel } from './otp-verification-panel';
+import { DeviceApprovalSignInDialog } from './device-approval-signin-dialog';
 
 declare global {
   interface Window {
@@ -59,6 +60,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
   const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [deviceApprovalOpen, setDeviceApprovalOpen] = useState(false);
 
   // Phone sign-in state (kept cleanly inside the same card)
   const [countryCode, setCountryCode] = useState('+234');
@@ -254,7 +256,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
                     <Input
                       type="email"
                       autoComplete="email"
-                      placeholder="yourname@gmail.com"
+                      placeholder="you@example.com"
                       className="h-10"
                       {...field}
                     />
@@ -308,6 +310,15 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
             >
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {isLoading ? 'Signing In...' : 'Sign In'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeviceApprovalOpen(true)}
+              className="w-full h-10 rounded-xl font-semibold text-xs gap-2 border-indigo-500/35 hover:bg-indigo-500/10"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-indigo-500" />
+              Approve From Another Logged-In Device
             </Button>
           </form>
         </Form>
@@ -430,6 +441,14 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
           Sign Up
         </button>
       </p>
+
+      <DeviceApprovalSignInDialog
+        open={deviceApprovalOpen}
+        onOpenChange={setDeviceApprovalOpen}
+        initialIdentifier={emailForm.getValues('identifier')}
+        purpose="new_device_login"
+        onSuccess={onSignIn}
+      />
     </div>
   );
 }

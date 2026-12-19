@@ -237,8 +237,8 @@ export default function TipDialog({ isOpen, onOpenChange, currentUser, recipient
                     </div>
                 </div>
 
-                <div className="px-1 py-2 text-[11px] text-center text-muted-foreground bg-muted/40 rounded-lg border border-border/40">
-                    💡 <strong>Platform Commission:</strong> Lonkind applies a standard <strong>25% App Cut</strong> on cashout (Creators earn 75% net value).
+                <div className="px-2 py-2 text-[11px] text-center text-muted-foreground bg-muted/40 rounded-lg border border-border/40">
+                    💡 <strong>Platform Commission:</strong> Lonkind applies a <strong>25% Standard App Cut</strong> on cashout (Creators keep 75%), reduced to <strong>20% with Lonkind Pro</strong> (Creators keep 80%).
                 </div>
 
                 <DialogFooter>

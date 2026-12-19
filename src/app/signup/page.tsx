@@ -130,7 +130,7 @@ export default function SignUpPage() {
             </Link>
             <p className="text-sm text-muted-foreground">
               {needsEmailStep
-                ? 'Verify your Gmail address with your 6-digit code to unlock Lonkind.'
+                ? 'Verify your email address with your 6-digit code to unlock Lonkind.'
                 : 'Create your Lonkind account in under a minute.'}
             </p>
           </div>

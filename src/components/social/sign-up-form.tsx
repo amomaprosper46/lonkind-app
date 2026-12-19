@@ -68,7 +68,7 @@ import {
   realFullNameSchema,
   validateRealFullName,
 } from '@/lib/real-name-validation';
-import { strictGmailSchema, validateStrictGmail } from '@/lib/gmail-validation';
+import { legitEmailSchema, validateLegitEmail } from '@/lib/gmail-validation';
 import { calculateAgeFromDob } from '@/lib/age-and-ad-safety';
 import {
   lonkindPasswordSchema,
@@ -321,8 +321,8 @@ export function EmailVerificationPendingScreen({
 
   return (
     <OtpVerificationPanel
-      title="Verify Your Gmail Address"
-      description="Enter the 6-digit verification code we sent to your Gmail via Lonkind to confirm your account."
+      title="Verify Your Email Address"
+      description="Enter the 6-digit verification code we sent to your email inbox via Lonkind to confirm your account."
       email={email || auth.currentUser?.email}
       code={code}
       onCodeChange={(val) => {
@@ -336,8 +336,8 @@ export function EmailVerificationPendingScreen({
       errorMessage={errorMessage}
       initialCooldownSeconds={initialCooldown}
       expiresLabel="Code expires in 10 minutes • Check Inbox or Spam"
-      verifyButtonLabel="Verify Gmail & Continue"
-      backLabel={onSignOutAndBack ? 'Use a different Gmail address' : undefined}
+      verifyButtonLabel="Verify Email & Continue"
+      backLabel={onSignOutAndBack ? 'Use a different email address' : undefined}
       onBack={onSignOutAndBack ? handleSignOutAndBack : undefined}
     />
   );
@@ -510,12 +510,12 @@ export function SignUpForm({
       }
 
       const rawEmail = (form.getValues('email') || '').trim();
-      const gmailCheck = validateStrictGmail(rawEmail);
-      if (!gmailCheck.valid) {
+      const emailCheck = validateLegitEmail(rawEmail);
+      if (!emailCheck.valid) {
         setExistingAccountEmail(null);
         form.setError('email', {
           type: 'manual',
-          message: gmailCheck.error || 'Please enter a valid primary @gmail.com email address.',
+          message: emailCheck.error || 'Please enter a valid primary email address.',
         });
         return;
       }
@@ -541,7 +541,7 @@ export function SignUpForm({
         if (!res.ok || (checkData && checkData.valid === false)) {
           form.setError('email', {
             type: 'manual',
-            message: checkData?.error || 'Please enter a valid primary @gmail.com address.',
+            message: checkData?.error || 'Please enter a valid primary email address.',
           });
           return;
         }
@@ -665,16 +665,16 @@ export function SignUpForm({
     }
 
     // EMAIL SIGN-UP PATH
-    const localEmail = validateStrictGmail(data.email || '');
+    const localEmail = validateLegitEmail(data.email || '');
     if (!localEmail.valid) {
       form.setError('email', {
         type: 'manual',
-        message: localEmail.error || 'Please enter a valid @gmail.com address.',
+        message: localEmail.error || 'Please enter a valid email address.',
       });
       toast({
         variant: 'destructive',
-        title: 'Valid @gmail.com Required',
-        description: localEmail.error || 'Please enter a valid @gmail.com address.',
+        title: 'Valid Email Required',
+        description: localEmail.error || 'Please enter a valid email address.',
       });
       return;
     }
@@ -1201,7 +1201,7 @@ export function SignUpForm({
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {signupMethod === 'email'
-                    ? "We'll send a 6-digit verification code to confirm your Gmail account."
+                    ? "We'll send a 6-digit verification code to confirm your email address."
                     : "We'll send a 6-digit code to confirm your mobile number."}
                 </p>
               </div>
@@ -1212,12 +1212,12 @@ export function SignUpForm({
                   name="email"
                   render={({ field }) => (
                     <FormItem className="space-y-1.5">
-                      <FormLabel className="text-xs font-semibold">Email Address (@gmail.com)</FormLabel>
+                      <FormLabel className="text-xs font-semibold">Email Address</FormLabel>
                       <FormControl>
                         <Input
                           autoFocus
                           type="email"
-                          placeholder="yourname@gmail.com"
+                          placeholder="you@example.com"
                           autoComplete="email"
                           className="h-11"
                           {...field}
@@ -1228,7 +1228,7 @@ export function SignUpForm({
                         />
                       </FormControl>
                       <p className="text-[11px] text-muted-foreground">
-                        Must be a primary Google @gmail.com address (no disposable emails or + aliases).
+                        Use Gmail, Yahoo, Outlook, iCloud, or another active email (no disposable emails or + aliases).
                       </p>
                       <FormMessage className="text-xs" />
 
@@ -1397,7 +1397,7 @@ export function SignUpForm({
                     </Button>
                     {phoneLocked && (
                       <p className="text-[11px] text-center text-muted-foreground">
-                        Phone sign-up is temporarily locked — please continue with Gmail.
+                        Phone sign-up is temporarily locked — please continue with Email.
                       </p>
                     )}
                   </>
@@ -1646,6 +1646,14 @@ export function SignUpForm({
                           className="underline text-primary hover:opacity-80"
                         >
                           Community Guidelines
+                        </Link>
+                        , and{' '}
+                        <Link
+                          href="/settings/safety"
+                          target="_blank"
+                          className="underline text-primary hover:opacity-80"
+                        >
+                          Safety Rules
                         </Link>
                         .
                       </label>

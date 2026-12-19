@@ -33,8 +33,8 @@ export const metadata: Metadata = {
   },
 };
 
-const POLICY_VERSION = 'v3.4';
-const LAST_UPDATED = 'November 30, 2026';
+const POLICY_VERSION = 'v3.5';
+const LAST_UPDATED = 'December 18, 2026';
 
 export default function RefundPolicyPage() {
   return (
@@ -108,9 +108,8 @@ export default function RefundPolicyPage() {
             <p>
               <strong className="text-foreground">Supported Currencies &amp; Settlement Rules:</strong>{' '}
               We support <strong className="text-foreground">USD, NGN, GBP, EUR, GHS, KES, and ZAR</strong>.
-              Creator payouts require full account verification (18+ Date of Birth, a verified{' '}
-              <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@gmail.com</code> email
-              address, and a verified mobile phone number where applicable) and meeting the minimum
+              Creator payouts require full account verification (18+ Date of Birth, a verified permanent
+              email address, and a verified mobile phone number where applicable) and meeting the minimum
               payout threshold (1,000 Diamonds / $15 USD equivalent). Approved refunds processed via
               Flutterwave settle within{' '}
               <strong className="text-foreground">5–10 business days</strong>.
@@ -167,19 +166,22 @@ export default function RefundPolicyPage() {
                 active gift-to-Diamond conversion schedule.
               </p>
               <p>
-                <strong className="text-foreground">Fees, Conversion Rates &amp; Minimum Withdrawal:</strong>{' '}
-                Creator payouts are calculated{' '}
-                <strong className="text-foreground">
-                  net of platform service fees / revenue share
-                </strong>{' '}
-                and any applicable Flutterwave payment processing or currency conversion fees.
-                Current Diamond-to-cash conversion rates and estimated net payout amounts are
-                displayed transparently inside your Creator Wallet dashboard prior to confirming any
-                withdrawal.
+                <strong className="text-foreground">Transparent Platform Cuts (Standard vs. Lonkind Pro):</strong>{' '}
+                Every gifted Coin converts 1:1 into creator Diamonds. Upon Diamond withdrawal,
+                Lonkind applies a{' '}
+                <strong className="text-foreground">25% Standard platform cut</strong> (creators keep{' '}
+                <strong className="text-foreground">75%</strong>), automatically reduced to{' '}
+                <strong className="text-foreground">20% with Lonkind Pro</strong> (creators keep{' '}
+                <strong className="text-foreground">80%</strong>). Separately, Creator VIP Club
+                Subscriptions carry a <strong className="text-foreground">20% platform cut</strong>{' '}
+                (80% to creator Diamonds) and Creator Digital Shop unlocks carry a{' '}
+                <strong className="text-foreground">10% platform cut</strong> (90% to creator
+                Diamonds) at purchase, with Standard (25%) or Pro (20%) cashout fees applied on
+                withdrawal. Exact gross value, commission %, and net payout amounts are shown in
+                your Creator Wallet before confirming any withdrawal.
               </p>
               <p>
-                Verified 18+ creators (with a verified{' '}
-                <code className="text-xs bg-muted px-1 rounded">@gmail.com</code> email address and
+                Verified 18+ creators (with a verified permanent email address and
                 verified phone number where applicable) may withdraw genuine Diamond earnings once
                 reaching the minimum payout threshold of{' '}
                 <strong className="text-foreground">1,000 Diamonds ($15 USD equivalent)</strong>.

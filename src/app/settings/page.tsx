@@ -8,6 +8,7 @@ import {
   User,
   Mail,
   ShieldCheck,
+  ShieldAlert,
   Bookmark,
   Lock,
   UserPlus,
@@ -251,11 +252,11 @@ export default function SettingsHomePage() {
           },
           {
             id: 'gmail-status',
-            title: 'Verified @gmail.com & 18+ Status',
+            title: 'Verified Email & 18+ Status',
             subtitle: `${currentUser.email || 'Connected'} • ${(currentUser as any)?.isAdult !== false ? '18+ Verified' : 'Age Check'}`,
             icon: <Mail className="h-4 w-4 text-emerald-500" />,
             badge: '18+ ✓',
-            keywords: 'gmail email verification age 18+ dob date of birth',
+            keywords: 'email verification yahoo outlook gmail age 18+ dob date of birth',
           },
           {
             id: 'saved-posts',
@@ -482,6 +483,14 @@ export default function SettingsHomePage() {
         summary: 'Help Center, support tickets, Terms, Privacy Policy, Refunds & About',
         headerIcon: <Scale className="h-4 w-4 text-sky-400" />,
         items: [
+          {
+            id: 'safety-rules-link',
+            title: 'Safety & Community Rules',
+            subtitle: '13+ age rule, zero tolerance for child exploitation & 24h reviews',
+            icon: <ShieldAlert className="h-4 w-4 text-rose-500" />,
+            href: '/settings/safety',
+            keywords: 'safety community rules child safety 13+ report block mute guidelines',
+          },
           {
             id: 'help-center',
             title: 'Help & Support Center',

@@ -1,15 +1,27 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/hooks/use-toast';
 import { auth } from '@/lib/firebase';
-import { Loader2, ShieldAlert, CheckCircle, AlertTriangle, Flag, Sparkles } from 'lucide-react';
+import { Loader2, ShieldAlert, CheckCircle, Flag, Sparkles } from 'lucide-react';
+import {
+  SAFETY_REPORT_CATEGORIES,
+  SAFETY_REPORT_CONFIRMATION_MESSAGE,
+  type ReportContentType,
+} from '@/lib/safety-policy';
 
-export type TargetType = 'post' | 'comment' | 'message' | 'user' | 'livestream';
+export type TargetType = ReportContentType;
 
 export interface UnifiedReportDialogProps {
   isOpen: boolean;
@@ -23,18 +35,6 @@ export interface UnifiedReportDialogProps {
   targetAuthorHandle?: string;
   targetContentSnippet?: string;
 }
-
-const REPORT_REASONS = [
-  { id: 'Spam', label: 'Spam or Misleading', icon: '📩', desc: 'Unwanted promotional content or repetitive posts' },
-  { id: 'Harassment', label: 'Harassment or Bullying', icon: '🚫', desc: 'Targeting individuals with malicious intent' },
-  { id: 'Hate Speech', label: 'Hate Speech', icon: '🤬', desc: 'Attacking protected identity groups or encouraging discrimination' },
-  { id: 'Violence', label: 'Violence or Severe Harm', icon: '⚠️', desc: 'Graphic violence, threats, or self-harm encouragement' },
-  { id: 'Nudity', label: 'Nudity or Sexual Content', icon: '🔞', desc: 'Explicit adult media or non-consensual sharing' },
-  { id: 'Fake Account', label: 'Fake or Impersonation', icon: '🎭', desc: 'Impersonating another person, brand, or bot account' },
-  { id: 'Scam/Fraud', label: 'Scam or Financial Fraud', icon: '💸', desc: 'Phishing, fake investments, or unauthorized begging schemes' },
-  { id: 'Copyright', label: 'Copyright Infringement', icon: '©️', desc: 'Using copyrighted intellectual property without authorization' },
-  { id: 'Other', label: 'Other Policy Violation', icon: '❓', desc: 'Something else breaking Lonkind community safety standards' },
-];
 
 export default function UnifiedReportDialog({
   isOpen,
@@ -55,7 +55,11 @@ export default function UnifiedReportDialog({
 
   const handleSubmit = async () => {
     if (!selectedReason) {
-      toast({ variant: 'destructive', title: 'Select a Reason', description: 'Please choose the main reason for this report.' });
+      toast({
+        variant: 'destructive',
+        title: 'Select a Reason',
+        description: 'Please choose the main category for this report.',
+      });
       return;
     }
 
@@ -110,7 +114,7 @@ export default function UnifiedReportDialog({
       setIsSuccess(true);
       toast({
         title: '🛡️ Safety Report Received',
-        description: 'Lonkind Moderator AI has logged your report. Thank you for keeping our community safe!',
+        description: SAFETY_REPORT_CONFIRMATION_MESSAGE,
       });
 
       setTimeout(() => {
@@ -118,7 +122,7 @@ export default function UnifiedReportDialog({
         setSelectedReason(null);
         setDescription('');
         onClose();
-      }, 1800);
+      }, 2200);
     } catch (error: any) {
       console.error('Report submission failed:', error);
       toast({
@@ -140,36 +144,43 @@ export default function UnifiedReportDialog({
     }
   };
 
+  const targetTitleLabel =
+    targetType === 'user'
+      ? `@${targetAuthorHandle}`
+      : targetType === 'livestream'
+      ? 'this live stream'
+      : `this ${targetType}`;
+
   return (
     <Dialog open={isOpen} onOpenChange={handleModalClose}>
-      <DialogContent className="sm:max-w-[550px] max-h-[90vh] overflow-y-auto rounded-2xl p-6 bg-background border shadow-2xl">
+      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto rounded-2xl p-6 bg-background border shadow-2xl">
         <DialogHeader className="space-y-2">
           <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-bold text-sm uppercase tracking-wider">
             <ShieldAlert className="h-4 w-4" />
             Lonkind Community Safety &amp; Trust
           </div>
           <DialogTitle className="text-xl font-extrabold flex items-center gap-2">
-            <span>Report {targetType === 'user' ? `@${targetAuthorHandle}` : `this ${targetType}`}</span>
+            <span>Report {targetTitleLabel}</span>
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Our automated safety engine, <strong>Lonkind Moderator AI</strong>, evaluates all reports immediately. Trusted community members help protect our platform.
+            Choose a category below. Child Safety reports are fast-tracked immediately with HIGH priority.
           </DialogDescription>
         </DialogHeader>
 
         {isSuccess ? (
-          <div className="py-12 flex flex-col items-center justify-center text-center space-y-4 animate-in fade-in-0 zoom-in-95">
+          <div className="py-10 flex flex-col items-center justify-center text-center space-y-4 animate-in fade-in-0 zoom-in-95">
             <div className="h-16 w-16 bg-green-500/10 rounded-full flex items-center justify-center text-green-500 border border-green-500/20 shadow-lg shadow-green-500/10">
               <CheckCircle className="h-8 w-8" />
             </div>
-            <div className="space-y-1">
-              <h3 className="text-lg font-bold text-foreground">Report Logged Successfully!</h3>
-              <p className="text-sm text-muted-foreground max-w-xs mx-auto">
-                Lonkind Moderator AI is reviewing this report right now. If confirmed, automated safety thresholds will protect the community.
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-bold text-foreground">Report Received</h3>
+              <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+                {SAFETY_REPORT_CONFIRMATION_MESSAGE}
               </p>
             </div>
           </div>
         ) : (
-          <div className="space-y-6 py-2">
+          <div className="space-y-5 py-2">
             {targetContentSnippet && (
               <div className="p-3 rounded-xl bg-muted/60 border border-border text-xs text-muted-foreground italic line-clamp-2">
                 &ldquo;{targetContentSnippet}&rdquo;
@@ -178,28 +189,50 @@ export default function UnifiedReportDialog({
 
             <div className="space-y-2">
               <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                1. Select Policy Violation Reason
+                1. Select Safety Category
               </Label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
-                {REPORT_REASONS.map((reason) => {
+              <div
+                role="radiogroup"
+                aria-label="Report categories"
+                className="grid grid-cols-1 gap-2 max-h-[270px] overflow-y-auto pr-1"
+              >
+                {SAFETY_REPORT_CATEGORIES.map((reason) => {
                   const isSelected = selectedReason === reason.id;
+                  const isChildSafety = reason.priority === 'HIGH';
                   return (
                     <button
                       key={reason.id}
                       type="button"
+                      role="radio"
+                      aria-checked={isSelected}
                       onClick={() => setSelectedReason(reason.id)}
-                      className={`text-left p-3 rounded-xl border transition-all duration-200 flex items-start gap-3 ${
+                      className={`text-left p-3 rounded-xl border transition-all duration-150 flex items-center gap-3 ${
                         isSelected
                           ? 'border-rose-500 bg-rose-500/10 text-foreground shadow-sm ring-2 ring-rose-500/20'
+                          : isChildSafety
+                          ? 'border-rose-500/35 bg-rose-500/5 hover:border-rose-500/60 text-foreground'
                           : 'border-border hover:border-muted-foreground/40 hover:bg-muted/30 text-muted-foreground'
                       }`}
                     >
-                      <span className="text-xl leading-none mt-0.5">{reason.icon}</span>
-                      <div className="space-y-0.5 flex-1">
-                        <div className={`text-xs font-bold ${isSelected ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
+                      <span
+                        className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          isSelected ? 'border-rose-500' : 'border-muted-foreground/50'
+                        }`}
+                      >
+                        {isSelected && <span className="h-2 w-2 rounded-full bg-rose-500" />}
+                      </span>
+                      <span className="text-lg leading-none shrink-0">{reason.icon}</span>
+                      <div className="space-y-0.5 flex-1 min-w-0">
+                        <div
+                          className={`text-xs font-bold ${
+                            isSelected || isChildSafety
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-foreground'
+                          }`}
+                        >
                           {reason.label}
                         </div>
-                        <div className="text-[10px] text-muted-foreground leading-tight line-clamp-2">
+                        <div className="text-[11px] text-muted-foreground leading-tight line-clamp-2">
                           {reason.desc}
                         </div>
                       </div>
@@ -211,17 +244,20 @@ export default function UnifiedReportDialog({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label htmlFor="report-desc" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  2. Additional Description (Optional)
+                <Label
+                  htmlFor="report-desc"
+                  className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                >
+                  2. Tell us what happened (optional)
                 </Label>
-                <span className="text-[10px] text-muted-foreground">{description.length}/300</span>
+                <span className="text-[10px] text-muted-foreground">{description.length}/500</span>
               </div>
               <Textarea
                 id="report-desc"
-                placeholder="Provide any specific context, timestamps, or details to help Lonkind Moderator AI verify this report faster..."
+                placeholder="Tell us what happened (optional)..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                maxLength={300}
+                maxLength={500}
                 rows={3}
                 className="resize-none rounded-xl bg-muted/20 focus:bg-background transition-colors text-xs"
               />
@@ -230,7 +266,7 @@ export default function UnifiedReportDialog({
             <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center gap-3 text-xs text-indigo-300">
               <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />
               <span>
-                <strong>Trust Weight Active:</strong> Verified reports improve your personal Lonkind Trust Score, giving your future safety alerts up to 2x impact.
+                We review safety reports within 24 hours. Child Safety reports are reviewed first with immediate content hiding.
               </span>
             </div>
           </div>
@@ -248,7 +284,7 @@ export default function UnifiedReportDialog({
               className="rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold px-6 shadow-lg shadow-rose-500/20 flex items-center gap-2"
             >
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Flag className="h-4 w-4" />}
-              <span>Submit Safety Report</span>
+              <span>Submit</span>
             </Button>
           </DialogFooter>
         )}

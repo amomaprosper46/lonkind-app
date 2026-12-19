@@ -75,6 +75,9 @@ export default function HomeFeed({
     onDeletePost,
     userReactions,
     savedPostIds,
+    onMuteUser,
+    mutedUids,
+    blockedUids,
     activeHashtag,
     onClearHashtag,
     onWatchLive,
@@ -85,7 +88,12 @@ export default function HomeFeed({
     const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
     const [forYouPosts, setForYouPosts] = useState<Post[]>([]);
     const [localActiveStreams, setLocalActiveStreams] = useState<any[]>([]);
-    const activeStreams = sharedActiveStreams ?? localActiveStreams;
+    const activeStreams = (sharedActiveStreams ?? localActiveStreams).filter((s: any) => {
+        if (s?.isHidden === true || s?.moderationStatus === 'hidden') return false;
+        const hUid = String(s?.hostUid || '').replace(/^live_/, '');
+        if (hUid && blockedUids?.has(hUid)) return false;
+        return true;
+    });
     const [feedType, setFeedType] = useState<'foryou' | 'following'>('foryou');
     const [activeAds, setActiveAds] = useState<AdCampaign[]>([]);
 
@@ -380,12 +388,17 @@ export default function HomeFeed({
     }, [cleanTag, forYouPosts, followingPosts]);
 
     const activeDisplayPosts = React.useMemo(() => {
-        if (cleanTag) {
-            if (hashtagDbPosts.length > 0) return hashtagDbPosts;
-            return localHashtagPosts;
-        }
-        return feedType === 'foryou' ? forYouPosts : followingPosts;
-    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts]);
+        const baseList = cleanTag
+            ? (hashtagDbPosts.length > 0 ? hashtagDbPosts : localHashtagPosts)
+            : (feedType === 'foryou' ? forYouPosts : followingPosts);
+        return baseList.filter((post) => {
+            const authorUid = post.author?.uid || '';
+            if ((post as any).isHidden && currentUser?.uid !== authorUid) return false;
+            if (blockedUids?.has(authorUid)) return false;
+            if (mutedUids?.has(authorUid)) return false;
+            return true;
+        });
+    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, blockedUids, mutedUids]);
 
     const handleCreatePost = async (extraSettings?: any) => {
         if (!currentUser || (!newPostContent.trim() && !newPostMedia)) return;
@@ -696,9 +709,12 @@ export default function HomeFeed({
                         feedType === 'foryou' && !cleanTag && extraForYouPosts.length > 0
                             ? [
                                 ...activeDisplayPosts,
-                                ...extraForYouPosts.filter(
-                                    (ep) => !activeDisplayPosts.some((ap) => ap.id === ep.id)
-                                ),
+                                ...extraForYouPosts.filter((ep) => {
+                                    const authorUid = ep.author?.uid || '';
+                                    if ((ep as any).isHidden && currentUser?.uid !== authorUid) return false;
+                                    if (blockedUids?.has(authorUid) || mutedUids?.has(authorUid)) return false;
+                                    return !activeDisplayPosts.some((ap) => ap.id === ep.id);
+                                }),
                               ]
                             : activeDisplayPosts;
 
@@ -719,6 +735,7 @@ export default function HomeFeed({
                                         onCommentClick={onComment} 
                                         onSavePost={onSavePost} 
                                         onDeletePost={onDeletePost}
+                                        onMuteUser={onMuteUser}
                                         userReaction={userReactions?.get ? userReactions.get(post.id) : undefined} 
                                         isSaved={savedPostIds?.has ? savedPostIds.has(post.id) : false}
                                         isAuthorLive={Boolean(post.author?.uid && activeLiveUids?.has && activeLiveUids.has(post.author.uid))}

@@ -54,8 +54,7 @@ export default function SettingsPrivacyPolicyPage() {
               <li>
                 <strong className="text-foreground">Account &amp; Authentication Information:</strong> When you create
                 an account on Lonkind, we collect your full name, unique{' '}
-                <code>@username</code> handle, a verified{' '}
-                <code className="text-xs bg-muted px-1 rounded">@gmail.com</code> email address, a
+                <code>@username</code> handle, a verified permanent (non-disposable) email address, a
                 verified mobile phone number (where applicable), Date of Birth (18+ verification),
                 and encrypted authentication credentials.
               </li>

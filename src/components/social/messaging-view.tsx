@@ -6,7 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon } from 'lucide-react';
+import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, MoreHorizontal } from 'lucide-react';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { sendPushNotification } from '@/app/actions/sendNotification';
 import Link from 'next/link';
 import { MessageActionMenu } from '@/components/social/MessageActionMenu';
+import UnifiedReportDialog from '@/components/social/unified-report-dialog';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 
@@ -280,6 +281,19 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
               {copiedMessageId === msg.id ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
             </Button>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Message options"
+            title="More & Report"
+            className="h-7 w-7"
+            onClick={() => {
+              setSelectedMessage(msg);
+              setActionMenuOpen(true);
+            }}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
         </div>
       )}
       <div className={cn(
@@ -354,6 +368,19 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
               {copiedMessageId === msg.id ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
             </Button>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Message options"
+            title="More & Report"
+            className="h-7 w-7"
+            onClick={() => {
+              setSelectedMessage(msg);
+              setActionMenuOpen(true);
+            }}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
         </div>
       )}
     </div>
@@ -373,6 +400,7 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
     const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
+    const [reportMessageTarget, setReportMessageTarget] = useState<Message | null>(null);
 
     const [isRecording, setIsRecording] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -706,6 +734,21 @@ const handleSendMessage = async () => {
         
         try {
             const encryptionRecipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
+            if (encryptionRecipientUid) {
+                const [blockedByRecipient, blockedRecipient] = await Promise.all([
+                    getDoc(doc(db, 'blocks', `${encryptionRecipientUid}_${user.uid}`)).catch(() => null),
+                    getDoc(doc(db, 'blocks', `${user.uid}_${encryptionRecipientUid}`)).catch(() => null),
+                ]);
+                if (blockedByRecipient?.exists() || blockedRecipient?.exists()) {
+                    toast({
+                        variant: 'destructive',
+                        title: 'Messaging Unavailable',
+                        description: 'You cannot send messages to a blocked account.',
+                    });
+                    setIsSending(false);
+                    return;
+                }
+            }
             let encryptedText = newMessage;
             if (encryptionRecipientUid) {
                 const recipientPublicKeyHex = await getPublicKey(encryptionRecipientUid, db);
@@ -1073,7 +1116,27 @@ const handleSendMessage = async () => {
                         // placeholder for future actions
                         setActionMenuOpen(false);
                       }}
+                      onReport={() => {
+                        if (selectedMessage && selectedMessage.senderId !== user?.uid) {
+                          setReportMessageTarget(selectedMessage);
+                        }
+                        setActionMenuOpen(false);
+                      }}
                     />
+                    {reportMessageTarget && user && (
+                      <UnifiedReportDialog
+                        isOpen={!!reportMessageTarget}
+                        onClose={() => setReportMessageTarget(null)}
+                        reporterUid={user.uid}
+                        reporterName={user.displayName || 'Community Member'}
+                        reporterHandle={user.email?.split('@')[0] || 'member'}
+                        targetType="message"
+                        targetId={reportMessageTarget.id}
+                        targetOwnerUid={reportMessageTarget.senderId}
+                        targetAuthorHandle={getOtherParticipant(activeConversation)?.name || 'user'}
+                        targetContentSnippet={reportMessageTarget.text || 'Chat message'}
+                      />
+                    )}
                                 {activeConversation && user && isParticipantTyping(activeConversation, getOtherParticipant(activeConversation)?.uid) && (
                                      <div className="flex items-center gap-2 text-muted-foreground p-3 max-w-[96px] bg-background shadow-sm rounded-xl">
                                          <div className="flex space-x-1 mx-auto">

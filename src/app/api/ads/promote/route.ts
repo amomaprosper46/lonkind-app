@@ -2,13 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import {
+  calculateCustomAdPlan,
   hasPromotableMediaUrl,
   isLiveAdTarget,
   isSafeAdDestinationUrl,
+  MAX_CUSTOM_AD_BUDGET_USD,
+  MIN_CUSTOM_AD_BUDGET_USD,
   PROMO_PACKAGES,
   sanitizeAdInterestCategories,
   type PromoPackageId,
 } from '@/lib/ads-schema';
+import { executeAutomatedAdReview } from '@/lib/automated-ad-review';
 import { validateAdContentSafety } from '@/lib/age-and-ad-safety';
 import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertPhoneVerifiedForAction } from '@/lib/phone-verification-gate';
@@ -81,10 +85,70 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const packageId = String(body.packageId || '') as PromoPackageId;
-    const pkg = PROMO_PACKAGES[packageId];
-    if (!pkg) {
-      return NextResponse.json({ error: 'Please select a valid promotion package.' }, { status: 400 });
+    // Support slider-based custom Ads Credit budget (600 views/$1, auto duration 1d/$2 max 14d),
+    // with backward-compatible fallback for legacy packageId callers.
+    const hasCustomBudget = body.budgetUsd !== undefined && body.budgetUsd !== null && body.budgetUsd !== '';
+    let requiredUsd = 0;
+    let targetImpressions = 0;
+    let durationHours = 24;
+    let resolvedPackageId = 'custom_slider';
+    let resolvedBudgetTier = 'Custom';
+    let resolvedPlanSummary: {
+      id: string;
+      name: string;
+      priceUsd: number;
+      targetImpressions: number;
+      durationHours: number;
+      durationLabel: string;
+    };
+
+    if (hasCustomBudget) {
+      const rawBudget = Number(body.budgetUsd);
+      if (
+        !Number.isFinite(rawBudget) ||
+        rawBudget < MIN_CUSTOM_AD_BUDGET_USD ||
+        rawBudget > MAX_CUSTOM_AD_BUDGET_USD
+      ) {
+        return NextResponse.json(
+          {
+            error: `Ad budget must be between $${MIN_CUSTOM_AD_BUDGET_USD.toFixed(2)} and $${MAX_CUSTOM_AD_BUDGET_USD.toLocaleString()} USD.`,
+          },
+          { status: 400 }
+        );
+      }
+      const plan = calculateCustomAdPlan(rawBudget);
+      requiredUsd = plan.budgetUsd;
+      targetImpressions = plan.targetImpressions;
+      durationHours = plan.durationHours;
+      resolvedPackageId = plan.packageId;
+      resolvedBudgetTier = plan.budgetTier;
+      resolvedPlanSummary = {
+        id: plan.packageId,
+        name: plan.budgetTier,
+        priceUsd: plan.budgetUsd,
+        targetImpressions: plan.targetImpressions,
+        durationHours: plan.durationHours,
+        durationLabel: plan.durationLabel,
+      };
+    } else {
+      const packageId = String(body.packageId || '') as PromoPackageId;
+      const pkg = PROMO_PACKAGES[packageId];
+      if (!pkg) {
+        return NextResponse.json({ error: 'Please select a valid ad budget.' }, { status: 400 });
+      }
+      requiredUsd = Number(pkg.priceUsd.toFixed(2));
+      targetImpressions = pkg.targetImpressions;
+      durationHours = pkg.durationHours;
+      resolvedPackageId = pkg.id;
+      resolvedBudgetTier = pkg.name;
+      resolvedPlanSummary = {
+        id: pkg.id,
+        name: pkg.name,
+        priceUsd: requiredUsd,
+        targetImpressions: pkg.targetImpressions,
+        durationHours: pkg.durationHours,
+        durationLabel: pkg.durationLabel,
+      };
     }
 
     if (isLiveAdTarget(body.targetType, body.destinationUrl)) {
@@ -130,12 +194,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: contentSafety.reason }, { status: 400 });
     }
 
-    const requiredUsd = Number(pkg.priceUsd.toFixed(2));
     const userRef = adminDb.collection('users').doc(uid);
     const campaignRef = adminDb.collection('ad_campaigns').doc();
     const creditLedgerRef = adminDb.collection('ad_credit_ledger').doc(`spend_${campaignRef.id}`);
     const nowMs = Date.now();
-    const expiresAt = Timestamp.fromMillis(nowMs + pkg.durationHours * 60 * 60 * 1000);
+    const expiresAt = Timestamp.fromMillis(nowMs + durationHours * 60 * 60 * 1000);
 
     let remainingAdCreditUsd = 0;
 
@@ -197,11 +260,12 @@ export async function POST(req: NextRequest) {
         targetPostId,
         targetHostUid,
         placement: 'feed',
-        packageId: pkg.id,
-        budgetTier: pkg.name,
+        packageId: resolvedPackageId,
+        budgetTier: resolvedBudgetTier,
+        budgetUsd: requiredUsd,
         coinsSpent: 0,
-        targetImpressions: pkg.targetImpressions,
-        durationHours: pkg.durationHours,
+        targetImpressions,
+        durationHours,
         impressions: 0,
         uniqueClicks: 0,
         createdAt: FieldValue.serverTimestamp(),
@@ -231,17 +295,26 @@ export async function POST(req: NextRequest) {
         currencyPaid: 'USD',
         campaignId: campaignRef.id,
         reference: campaignRef.id,
-        description: `Promoted ${mediaType === 'video' ? 'Video' : 'Photo'} Post (${pkg.name} — $${requiredUsd.toFixed(2)} Ads Credit)`,
+        description: `Promoted ${mediaType === 'video' ? 'Video' : 'Photo'} Post (${resolvedBudgetTier} — ${targetImpressions.toLocaleString()} est. views)`,
         createdAt: FieldValue.serverTimestamp(),
       });
     });
 
+    // 4. Execute Automated Creator Ad Approval (AI + Policy) immediately
+    const review = await executeAutomatedAdReview(campaignRef.id);
+    if (review.status === 'rejected' && typeof review.refundedUsd === 'number') {
+      remainingAdCreditUsd = Number((remainingAdCreditUsd + review.refundedUsd).toFixed(2));
+    }
+
     return NextResponse.json({
       success: true,
       campaignId: campaignRef.id,
-      amountDeductedUsd: requiredUsd,
+      status: review.status,
+      autoReviewDecision: review.decision,
+      reviewSummary: review.summary,
+      amountDeductedUsd: review.status === 'rejected' ? 0 : requiredUsd,
       remainingAdCreditUsd,
-      package: pkg,
+      package: resolvedPlanSummary,
     });
   } catch (err: any) {
     if (err?.code === 'INSUFFICIENT_AD_CREDIT') {

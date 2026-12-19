@@ -1,30 +1,28 @@
 import type { Metadata } from 'next';
 import { adminDb } from '@/lib/firebase-admin';
+import {
+  sanitizePublicCreatorProfile,
+  serializePublicPost,
+  type PublicCreatorProfileData,
+  type SerializedPublicPost,
+} from '@/lib/public-profile';
 import ProfilePageClient from './profile-page-client';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
-interface ResolvedCreatorMetadata {
-  found: boolean;
-  name: string;
-  handle: string;
-  bio: string;
-  avatarUrl: string;
-  coverUrl: string;
+async function resolveCreatorProfileData(
+  rawHandle: string,
+  includePosts: boolean
+): Promise<{
+  profile: PublicCreatorProfileData;
+  posts: SerializedPublicPost[];
   isPrivate: boolean;
-}
-
-async function resolveCreatorProfileMetadata(rawHandle: string): Promise<ResolvedCreatorMetadata> {
+}> {
   const decoded = decodeURIComponent(rawHandle || '').trim();
   const cleanHandle = decoded.replace(/^@/, '');
 
-  let found = false;
-  let name = cleanHandle || 'Lonkind Creator';
-  let handle = cleanHandle;
-  let bio = '';
-  let avatarUrl = '';
-  let coverUrl = '';
-  let isPrivate = false;
+  let profile = sanitizePublicCreatorProfile('', null, cleanHandle);
+  let posts: SerializedPublicPost[] = [];
 
   try {
     if (cleanHandle) {
@@ -43,14 +41,25 @@ async function resolveCreatorProfileMetadata(rawHandle: string): Promise<Resolve
       }
 
       if (!snap.empty) {
-        const u = snap.docs[0]!.data() || {};
-        found = true;
-        name = String(u.name || cleanHandle).trim();
-        handle = String(u.handle || cleanHandle).trim();
-        bio = String(u.bio || '').trim();
-        avatarUrl = String(u.avatarUrl || '').trim();
-        coverUrl = String(u.coverUrl || '').trim();
-        isPrivate = u.followerPrivacy === 'private';
+        const userDoc = snap.docs[0]!;
+        profile = sanitizePublicCreatorProfile(userDoc.id, userDoc.data() || {}, cleanHandle);
+
+        if (includePosts && profile.followerPrivacy !== 'private') {
+          try {
+            const postsSnap = await adminDb
+              .collection('posts')
+              .where('author.uid', '==', userDoc.id)
+              .limit(20)
+              .get();
+
+            posts = postsSnap.docs
+              .map((docSnap) => serializePublicPost(docSnap.id, docSnap.data()))
+              .filter((p): p is SerializedPublicPost => p !== null)
+              .sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+          } catch (postsErr) {
+            console.warn('[Profile SSR] Public posts lookup fallback:', postsErr);
+          }
+        }
       }
     }
   } catch (err) {
@@ -58,22 +67,19 @@ async function resolveCreatorProfileMetadata(rawHandle: string): Promise<Resolve
   }
 
   return {
-    found,
-    name,
-    handle,
-    bio,
-    avatarUrl,
-    coverUrl,
-    isPrivate,
+    profile,
+    posts,
+    isPrivate: profile.followerPrivacy === 'private',
   };
 }
 
 export async function generateMetadata({
   params,
 }: {
-  params: { handle: string };
+  params: Promise<{ handle: string }>;
 }): Promise<Metadata> {
-  const profile = await resolveCreatorProfileMetadata(params.handle);
+  const { handle } = await params;
+  const { profile, isPrivate } = await resolveCreatorProfileData(handle, false);
   const canonicalUrl = `${SITE_URL}/profile/${encodeURIComponent(profile.handle)}`;
   const pageTitle = profile.found
     ? `${profile.name} (@${profile.handle})`
@@ -90,7 +96,7 @@ export async function generateMetadata({
     alternates: {
       canonical: canonicalUrl,
     },
-    robots: profile.isPrivate
+    robots: isPrivate
       ? { index: false, follow: false }
       : { index: true, follow: true },
     openGraph: {
@@ -122,9 +128,10 @@ export async function generateMetadata({
 export default async function CreatorProfilePage({
   params,
 }: {
-  params: { handle: string };
+  params: Promise<{ handle: string }>;
 }) {
-  const profile = await resolveCreatorProfileMetadata(params.handle);
+  const { handle } = await params;
+  const { profile, posts } = await resolveCreatorProfileData(handle, true);
   const canonicalUrl = `${SITE_URL}/profile/${encodeURIComponent(profile.handle)}`;
 
   const jsonLd = profile.found
@@ -145,7 +152,10 @@ export default async function CreatorProfilePage({
   return (
     <>
       {jsonLd && <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>}
-      <ProfilePageClient />
+      <ProfilePageClient
+        initialPublicProfile={profile}
+        initialPublicPosts={posts}
+      />
     </>
   );
 }

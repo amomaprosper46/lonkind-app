@@ -250,7 +250,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const onUnblockUser = useCallback(
     async (uid: string) => {
       if (!currentUser?.uid) return;
-      await deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid));
+      await Promise.all([
+        deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid)),
+        deleteDoc(doc(db, 'blocks', `${currentUser.uid}_${uid}`)).catch(() => {}),
+      ]);
       setBlockedUsers((prev) => prev.filter((b) => b.uid !== uid));
     },
     [currentUser?.uid]

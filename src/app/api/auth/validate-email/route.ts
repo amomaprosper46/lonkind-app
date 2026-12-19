@@ -1,23 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
-import { validateStrictGmail, GMAIL_ONLY_ERROR } from '@/lib/gmail-validation';
+import { validateLegitEmail, EMAIL_VALIDATION_ERROR } from '@/lib/gmail-validation';
 
 /**
  * POST /api/auth/validate-email
- * Server-side strict Gmail-only validation & duplicate account check across BOTH
- * Firebase Auth and Firestore `users` (including canonical Gmail dot-variants).
+ * Server-side legitimate email validation (allows Gmail, Yahoo, Outlook, iCloud, custom domains;
+ * blocks disposable/temporary email providers and duplicate accounts across Auth + Firestore).
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => null);
     if (!body || typeof body.email !== 'string') {
       return NextResponse.json(
-        { valid: false, error: GMAIL_ONLY_ERROR },
+        { valid: false, error: EMAIL_VALIDATION_ERROR },
         { status: 400 }
       );
     }
 
-    const result = validateStrictGmail(body.email);
+    const result = validateLegitEmail(body.email);
     if (!result.valid) {
       return NextResponse.json(
         { valid: false, error: result.error },

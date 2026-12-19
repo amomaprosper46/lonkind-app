@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase-admin';
+import { executeAutomatedAdReview } from '@/lib/automated-ad-review';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 
@@ -176,6 +177,13 @@ export async function verifyAndActivateFlutterwaveAdPayment(
       });
     }
   });
+
+  if (!alreadyProcessed) {
+    // Automatically run AI + policy review so compliant Flutterwave ads go live instantly
+    await executeAutomatedAdReview(campaignId).catch((err) => {
+      console.warn('[verifyAndActivateFlutterwaveAdPayment] Auto-review deferred to admin queue:', err);
+    });
+  }
 
   return {
     success: true,

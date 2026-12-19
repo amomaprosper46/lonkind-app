@@ -20,6 +20,7 @@ import {
   writeSecurityAuditLog,
 } from '@/lib/security-shield';
 import { verifyAndActivateFlutterwaveAdPayment } from '@/lib/ad-flutterwave-verify';
+import { buildPromoRedemptionDocId, normalizePromoCode } from '@/lib/promo-codes';
 
 const FLW_SECRET_KEY = process.env.FLW_SECRET_KEY || process.env.FLUTTERWAVE_SECRET_KEY || '';
 const FLW_WEBHOOK_HASH =
@@ -133,12 +134,17 @@ export async function POST(req: NextRequest) {
           if (uid && paidCurrency === expectedCurrency && paidAmount + 0.01 >= expectedAmount) {
             const userRef = db.collection('users').doc(uid);
             const revenueRef = db.collection('pro_revenue_ledger').doc(`flw_${flwTxId}`);
+            const orderPromoCode = normalizePromoCode(orderData.promoCode);
+            const promoRedemptionRef = orderPromoCode
+              ? db.collection('promo_redemptions').doc(buildPromoRedemptionDocId(orderPromoCode, uid))
+              : null;
 
             await db.runTransaction(async (tx) => {
-              const [freshOrder, freshUser, freshRev] = await Promise.all([
+              const [freshOrder, freshUser, freshRev, freshPromoSnap] = await Promise.all([
                 tx.get(orderDoc.ref),
                 tx.get(userRef),
                 tx.get(revenueRef),
+                promoRedemptionRef ? tx.get(promoRedemptionRef) : Promise.resolve(null),
               ]);
               if (freshOrder.data()?.status === 'active' || freshRev.exists) return;
 
@@ -171,11 +177,27 @@ export async function POST(req: NextRequest) {
                 orderId: orderDoc.id,
                 uid,
                 planId: plan.id,
+                promoCode: orderPromoCode || null,
+                originalAmount: Number(orderData.originalAmount || expectedAmount),
                 amount: paidAmount,
                 currency: paidCurrency,
                 source: 'flutterwave_webhook',
                 createdAt: FieldValue.serverTimestamp(),
               });
+              if (promoRedemptionRef && orderPromoCode && !freshPromoSnap?.exists) {
+                tx.set(promoRedemptionRef, {
+                  code: orderPromoCode,
+                  uid,
+                  orderId: orderDoc.id,
+                  planId: plan.id,
+                  transactionId: flwTxId,
+                  discountPercent: Number(orderData.promoDiscountPercent || 0),
+                  originalAmount: Number(orderData.originalAmount || expectedAmount),
+                  amountPaid: paidAmount,
+                  currency: paidCurrency,
+                  redeemedAt: FieldValue.serverTimestamp(),
+                });
+              }
               tx.set(webhookLogRef, {
                 event,
                 reference: verifiedTxRef,

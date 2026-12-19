@@ -42,21 +42,24 @@ const LEGACY_FIREBASE_HOSTS = new Set([
 ]);
 
 /**
- * Defense-in-Depth Middleware:
+ * Defense-in-Depth Proxy (Next.js 16):
  * - Redirects legacy Firebase Hosting page visits (`impactful-ideas.web.app` / `.firebaseapp.com`)
  *   to canonical `https://lonkind.com` while preserving Firebase Auth (`/__/auth/*`) & API routes.
  * - Enforces strict CORS on `/api/*` allowing only `https://lonkind.com` & local dev origins.
  * - Attaches standard HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`,
  *   `Referrer-Policy`) to all matched responses.
  */
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const origin = req.headers.get('origin') || '';
 
   // Defense-in-depth: block spoofed internal subrequest headers and disabled Next Image Optimization API
   if (req.headers.has('x-middleware-subrequest')) {
     return applySecurityHeaders(
-      NextResponse.json({ error: 'Forbidden header.' }, { status: 403 })
+      new NextResponse(JSON.stringify({ error: 'Forbidden header.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      })
     );
   }
   if (pathname === '/_next/image' || pathname.startsWith('/_next/image/')) {

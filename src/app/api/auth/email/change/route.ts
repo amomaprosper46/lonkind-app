@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { verifyAppCheckRequest } from '@/lib/app-check-server';
 import { consumeOtpGrant, sendSecurityAlertEmail } from '@/lib/email-otp-service';
-import { validateStrictGmail } from '@/lib/gmail-validation';
+import { validateLegitEmail } from '@/lib/gmail-validation';
 import {
   checkRateLimit,
   getClientIp,
@@ -17,7 +17,7 @@ const RECENT_AUTH_MAX_AGE_SECONDS = 15 * 60;
 /**
  * POST /api/auth/email/change
  * Updates a user's email address after recent reauthentication + 6-digit OTP verification
- * of the new @gmail.com inbox (`purpose: 'email_change'`).
+ * of the new verified email inbox (`purpose: 'email_change'`).
  */
 export async function POST(req: NextRequest) {
   const appCheck = await verifyAppCheckRequest(req, 'auth/email/change');
@@ -78,9 +78,9 @@ export async function POST(req: NextRequest) {
     }
 
     const newEmailRaw = String(grant.pendingEmail || grant.email || '').trim().toLowerCase();
-    const gmailCheck = validateStrictGmail(newEmailRaw);
-    if (!gmailCheck.valid) {
-      return NextResponse.json({ error: gmailCheck.error }, { status: 400 });
+    const emailCheck = validateLegitEmail(newEmailRaw);
+    if (!emailCheck.valid) {
+      return NextResponse.json({ error: emailCheck.error }, { status: 400 });
     }
 
     const [authUser, userSnap] = await Promise.all([
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     const recipientName = String(userSnap?.data()?.name || authUser.displayName || '').trim();
 
     await adminAuth.updateUser(uid, {
-      email: gmailCheck.normalizedEmail,
+      email: emailCheck.normalizedEmail,
       emailVerified: true,
     });
     await adminAuth.revokeRefreshTokens(uid);
@@ -104,8 +104,8 @@ export async function POST(req: NextRequest) {
         .doc(uid)
         .set(
           {
-            email: gmailCheck.normalizedEmail,
-            canonicalEmail: gmailCheck.canonicalEmail,
+            email: emailCheck.normalizedEmail,
+            canonicalEmail: emailCheck.canonicalEmail,
             emailVerified: true,
             updatedAt: new Date().toISOString(),
           },
@@ -120,19 +120,19 @@ export async function POST(req: NextRequest) {
         details: { method: 'email_otp_verified', sessionsRevoked: true },
       }),
       sendSecurityAlertEmail({
-        to: gmailCheck.normalizedEmail,
+        to: emailCheck.normalizedEmail,
         type: 'email_changed',
         recipientName,
-        detail: `Your Lonkind primary email is now ${gmailCheck.normalizedEmail}.`,
+        detail: `Your Lonkind primary email is now ${emailCheck.normalizedEmail}.`,
       }),
-      ...(oldEmail && oldEmail !== gmailCheck.normalizedEmail
+      ...(oldEmail && oldEmail !== emailCheck.normalizedEmail
         ? [
             sendSecurityAlertEmail({
               to: oldEmail,
               type: 'email_changed',
               recipientName,
               detail:
-                'Your Lonkind account email was changed to a new verified Gmail address. If you did not authorize this, contact support@lonkind.com immediately.',
+                'Your Lonkind account email was changed to a new verified email address. If you did not authorize this, contact support@lonkind.com immediately.',
             }),
           ]
         : []),
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      email: gmailCheck.normalizedEmail,
+      email: emailCheck.normalizedEmail,
       message: 'Your email address has been updated. Please sign in with your new email.',
     });
   } catch (err: any) {

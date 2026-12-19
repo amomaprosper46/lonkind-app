@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     'Official Lonkind (lonkind.com) Terms of Service governing user accounts, live-streaming guidelines, Creator Wallet virtual currency, and community standards.',
 };
 
-const LAST_UPDATED = 'December 7, 2026';
+const LAST_UPDATED = 'December 18, 2026';
 
 export default function SettingsTermsOfServicePage() {
   return (
@@ -51,7 +51,7 @@ export default function SettingsTermsOfServicePage() {
               1. Eligibility &amp; Account Responsibility
             </h2>
             <ul className="list-disc pl-5 space-y-2">
-              <li>You must be at least <strong className="text-foreground">18 years old</strong> with a verified Date of Birth, real first and last name, a verified <code className="text-xs bg-muted px-1 py-0.5 rounded">@gmail.com</code> email address, and a unique verified phone number (where applicable) to use Lonkind, host live streams, purchase Coins, run Promotions, or withdraw Creator earnings.</li>
+              <li>You must be at least <strong className="text-foreground">18 years old</strong> with a verified Date of Birth, real first and last name, a verified permanent (non-disposable) email address, and a unique verified phone number (where applicable) to use Lonkind, host live streams, purchase Coins, run Promotions, or withdraw Creator earnings.</li>
               <li>You are responsible for safeguarding your login credentials and keeping your security settings up to date.</li>
               <li>Impersonating another person, brand, or official Lonkind staff member is strictly prohibited.</li>
             </ul>
@@ -108,6 +108,22 @@ export default function SettingsTermsOfServicePage() {
                 exclusively inside Lonkind to send animated 3D virtual gifts and support creators. Coins have no cash
                 value outside Lonkind, are non-transferable between users outside official gifting features, and are
                 non-refundable except where required by applicable law.
+              </li>
+              <li>
+                <strong className="text-foreground">Platform Cuts &amp; Lonkind Pro Reduced Fee:</strong>{' '}
+                Sent gifts credit <strong className="text-foreground">1 Coin = 1 Diamond</strong>. On
+                Diamond cashouts, Lonkind applies a{' '}
+                <strong className="text-foreground">25% Standard platform cut</strong> (creators keep
+                75%), reduced to a <strong className="text-foreground">20% Lonkind Pro cut</strong>{' '}
+                (creators keep 80%) for active{' '}
+                <Link href="/settings/pro" className="text-indigo-400 hover:underline font-semibold">
+                  Lonkind Pro
+                </Link>{' '}
+                members. Creator VIP Club Subscriptions carry a{' '}
+                <strong className="text-foreground">20% platform / 80% creator Diamond</strong> split,
+                and Creator Digital Shop listings carry a{' '}
+                <strong className="text-foreground">10% platform / 90% creator Diamond</strong> split
+                at purchase (standard or Pro cashout cut applies on Diamond withdrawal).
               </li>
               <li>
                 <strong className="text-foreground">Creator Diamonds &amp; 24-Hour Payout Processing:</strong> Eligible creators earn

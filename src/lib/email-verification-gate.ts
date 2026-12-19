@@ -5,7 +5,7 @@ export type EmailVerificationGateResult =
   | { allowed: false; error: string };
 
 /**
- * Server-side gate requiring Gmail Email Verification for newly registered accounts
+ * Server-side gate requiring Email Verification for newly registered accounts
  * before unlocking high-trust actions (coin purchases, live streaming, creator payouts).
  *
  * Exemptions:
@@ -53,7 +53,7 @@ export async function assertEmailVerifiedForAction(
     if (!authUser.emailVerified) {
       return {
         allowed: false,
-        error: `Please verify your Gmail address with your 6-digit code before unlocking ${actionLabel}.`,
+        error: `Please verify your email address with your 6-digit code before unlocking ${actionLabel}.`,
       };
     }
 

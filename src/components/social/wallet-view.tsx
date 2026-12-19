@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -1202,6 +1203,21 @@ export default function WalletView({ currentUser }: WalletViewProps) {
                     -{formatCurrencyAmount(previewFeeFiat, currentRegion.currency)}
                   </span>
                 </div>
+                {!(summary?.kpis.isPro || proEntitlements.isPro) && (
+                  <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-2 text-[11px] flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      <strong className="text-foreground">Lonkind Pro:</strong> Lower cut from{' '}
+                      <strong className="text-foreground">25%</strong> to{' '}
+                      <strong className="text-emerald-500">20%</strong> (keep 80%)
+                    </span>
+                    <Link
+                      href="/settings/pro"
+                      className="font-bold text-indigo-400 hover:underline shrink-0"
+                    >
+                      Upgrade →
+                    </Link>
+                  </div>
+                )}
                 <div className="flex justify-between py-2 text-sm font-extrabold">
                   <span>Estimated Net Payout</span>
                   <span className="text-emerald-600 dark:text-emerald-400">

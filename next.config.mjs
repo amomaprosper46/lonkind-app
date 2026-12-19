@@ -21,33 +21,22 @@ const nextConfig = {
     ignoreBuildErrors: true,
   },
 
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-
   productionBrowserSourceMaps: false,
+
+  serverExternalPackages: [
+    '@genkit-ai/core',
+    '@genkit-ai/google-genai',
+    'genkit',
+    '@opentelemetry/instrumentation',
+    'require-in-the-middle',
+  ],
 
   experimental: {
     cpus: 1,
     workerThreads: false,
-    serverComponentsExternalPackages: [
-      '@genkit-ai/core',
-      '@genkit-ai/google-genai',
-      'genkit',
-      '@opentelemetry/instrumentation',
-      'require-in-the-middle',
-    ],
     serverActions: {
       bodySizeLimit: '4.5mb',
     },
-  },
-
-  webpack: (config, { dev }) => {
-    if (!dev) {
-      config.cache = false;
-      config.parallelism = 1;
-    }
-    return config;
   },
 
   async headers() {

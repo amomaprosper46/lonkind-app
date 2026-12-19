@@ -1164,19 +1164,19 @@ function buildVerificationLinkEmailHtml(verificationUrl: string, recipientName: 
           <tr>
             <td align="center" style="padding-bottom:20px;">
               <div style="font-size:24px;font-weight:900;letter-spacing:-0.02em;color:#ffffff;">Lonkind</div>
-              <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Verify Your Gmail Account</div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Verify Your Email Address</div>
             </td>
           </tr>
           <tr>
             <td style="font-size:15px;line-height:1.65;color:#cbd5e1;padding-bottom:24px;">
               Hi${safeName ? ` ${safeName}` : ""},<br /><br />
-              Welcome to <strong style="color:#ffffff;">Lonkind</strong>! Please confirm your Gmail address by clicking the button below so your account is fully verified and ready to go live, connect, and create.
+              Welcome to <strong style="color:#ffffff;">Lonkind</strong>! Please confirm your email address by clicking the button below so your account is fully verified and ready to go live, connect, and create.
             </td>
           </tr>
           <tr>
             <td align="center" style="padding:4px 0 26px 0;">
               <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:linear-gradient(135deg,#4f46e5,#6366f1);color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;box-shadow:0 6px 20px rgba(79,70,229,0.35);">
-                Verify My Gmail Account
+                Verify My Email Address
               </a>
             </td>
           </tr>
@@ -1332,9 +1332,9 @@ export const sendResendVerificationEmail = onCall<{ displayName?: string }>(
       const fromAddress = (
         process.env.RESEND_FROM_EMAIL || "Lonkind <noreply@lonkind.com>"
       ).trim();
-      const subject = "Verify Your Gmail Account — Lonkind";
+      const subject = "Verify Your Email Address — Lonkind";
       const html = buildVerificationLinkEmailHtml(verificationLink, recipientName);
-      const text = `Welcome to Lonkind! Please verify your Gmail address by opening this secure link:\n\n${verificationLink}\n\nThis link expires in 24 hours. If you did not create a Lonkind account, you can safely ignore this email.`;
+      const text = `Welcome to Lonkind! Please verify your email address by opening this secure link:\n\n${verificationLink}\n\nThis link expires in 24 hours. If you did not create a Lonkind account, you can safely ignore this email.`;
 
       const resendRes = await fetch("https://api.resend.com/emails", {
         method: "POST",

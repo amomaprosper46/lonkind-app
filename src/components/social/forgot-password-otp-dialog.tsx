@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  Smartphone,
 } from 'lucide-react';
 import {
   Dialog,
@@ -32,6 +33,7 @@ import {
   verifyEmailOtp,
 } from '@/lib/email-otp-client';
 import { OtpVerificationPanel } from './otp-verification-panel';
+import { DeviceApprovalSignInDialog } from './device-approval-signin-dialog';
 
 type Step = 'email' | 'otp' | 'password' | 'done';
 
@@ -66,6 +68,7 @@ export function ForgotPasswordOtpDialog({
   const [isResetting, setIsResetting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [deviceApprovalOpen, setDeviceApprovalOpen] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -263,7 +266,7 @@ export function ForgotPasswordOtpDialog({
                   setEmail(e.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                placeholder="yourname@gmail.com"
+                placeholder="you@example.com"
                 className="h-11 rounded-xl"
                 autoFocus
               />
@@ -302,6 +305,19 @@ export function ForgotPasswordOtpDialog({
                 {isSending ? 'Sending Code...' : 'Send 6-Digit Code'}
               </Button>
             </DialogFooter>
+
+            <div className="pt-2 border-t border-border/50">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setDeviceApprovalOpen(true)}
+                className="w-full h-9 rounded-xl text-xs font-semibold text-indigo-500 hover:text-indigo-400 hover:bg-indigo-500/10 gap-1.5"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                Already signed in on another phone? Approve via Lonkind notification
+              </Button>
+            </div>
           </form>
         )}
 
@@ -478,6 +494,13 @@ export function ForgotPasswordOtpDialog({
           </div>
         )}
       </DialogContent>
+      <DeviceApprovalSignInDialog
+        open={deviceApprovalOpen}
+        onOpenChange={setDeviceApprovalOpen}
+        initialIdentifier={email}
+        purpose="password_recovery"
+        onSuccess={() => onOpenChange(false)}
+      />
     </Dialog>
   );
 }

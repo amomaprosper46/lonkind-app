@@ -77,7 +77,7 @@ export default function AdminDashboardPage() {
           </TabsTrigger>
           <TabsTrigger value="moderation" className="gap-1.5 text-xs sm:text-sm font-semibold py-2">
             <ShieldCheck className="h-4 w-4" />
-            Moderation
+            Reports
           </TabsTrigger>
           <TabsTrigger value="events" className="gap-1.5 text-xs sm:text-sm font-semibold py-2">
             <Sparkles className="h-4 w-4" />

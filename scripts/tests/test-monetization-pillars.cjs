@@ -404,10 +404,10 @@ async function main() {
     assert.ok(layout.includes("manifest: '/manifest.json?v=5'") && layout.includes('/icon-192x192.png?v=5'), 'layout.tsx must version manifest & apple-touch-icon');
     assert.ok(nextCfg.includes("source: '/manifest.json'") && nextCfg.includes("source: '/sw.js'"), 'next.config.mjs must prevent stale CDN caching of manifest & sw.js');
 
-    // 2. Live Marketplace safely vaulted behind feature flag (code preserved, zero /marketplace reload links)
+    // 2. Live Marketplace unlocked with zero /marketplace reload links inside live stream
     assert.ok(shopRecap.includes('InLiveProductModal') && shopRecap.includes("action: 'purchase'") && shopRecap.includes("action: 'contact_seller'"), 'InLiveProductModal code must be preserved inside live-shopping-and-recap.tsx');
     assert.ok(!shopRecap.includes('href="/marketplace') && !shopRecap.includes('href={productHref}'), 'Live Shopping components must NEVER navigate to /marketplace and reload the live stream');
-    assert.ok(liveView.includes('const LIVE_MARKETPLACE_ENABLED = false;'), 'Live Marketplace must be safely locked behind LIVE_MARKETPLACE_ENABLED = false until launch');
+    assert.ok(liveView.includes('const LIVE_MARKETPLACE_ENABLED = true;'), 'Live Marketplace must be enabled (LIVE_MARKETPLACE_ENABLED = true)');
 
     // 3. Mobile-safe WhatsApp live sharing & background recovery
     assert.ok(shopRecap.includes('InLiveShareModal') && shopRecap.includes('https://wa.me/?text='), 'InLiveShareModal must provide Copy Link & WhatsApp share');
@@ -706,7 +706,7 @@ async function main() {
     const legacyTip = read('src/ai/flows/send-tip.ts');
     const legacyReset = read('src/ai/flows/reset-admin-password.ts');
     const alertEmail = read('src/lib/admin-alert-email.ts');
-    const mw = read('src/middleware.ts');
+    const mw = read('src/proxy.ts');
     const controls = read('src/app/api/admin/platform-controls/route.ts');
     const rules = read('firestore.rules');
 
@@ -1149,6 +1149,84 @@ async function main() {
     assert.ok(panel.includes('normalizeAdminPayoutRequest') && panel.includes('formatSubmittedAgo'));
     assert.ok(panel.includes('mark_settled'));
     assert.ok(api.includes('normalizeAdminPayoutRequest') && api.includes('queryQueueByStatus'));
+  });
+
+  await runTest('36. Safety & Reporting System: 6 Surfaces, Child Safety Fast-Track, Block/Mute & Safety Page', async () => {
+    const sp = loadTsModule('src/lib/safety-policy.ts');
+
+    assert.strictEqual(sp.SAFETY_REPORT_CATEGORIES.length, 7, 'Must expose all 7 report categories');
+    assert.strictEqual(sp.SAFETY_REPORT_CATEGORIES[0].label, 'Child Safety / Minor in danger');
+    assert.strictEqual(sp.isChildSafetyCategory('Child Safety'), true);
+    assert.strictEqual(sp.isChildSafetyCategory('Child Safety / Minor in danger'), true);
+    assert.strictEqual(sp.isChildSafetyCategory('Spam'), false);
+    assert.strictEqual(sp.resolveReportPriority('Child Safety'), 'HIGH');
+    assert.strictEqual(sp.resolveReportPriority('Harassment'), 'NORMAL');
+
+    assert.strictEqual(sp.normalizeAdminReportStatus('pending', 'saved_pending'), 'Pending');
+    assert.strictEqual(sp.normalizeAdminReportStatus('resolved', 'admin_dismissed'), 'Reviewed');
+    assert.strictEqual(sp.normalizeAdminReportStatus('hidden', 'hide_content'), 'Action Taken');
+    assert.strictEqual(sp.normalizeAdminReportStatus('resolved', 'admin_ban_user'), 'Action Taken');
+
+    const sorted = sp.sortReportsForAdmin([
+      { id: 'r_normal_new', reportReason: 'Spam', priority: 'NORMAL', created_at: '2026-12-16T10:00:00Z' },
+      { id: 'r_child_old', reportReason: 'Child Safety', priority: 'HIGH', created_at: '2026-12-15T10:00:00Z' },
+      { id: 'r_normal_old', reportReason: 'Harassment', priority: 'NORMAL', created_at: '2026-12-14T10:00:00Z' },
+      { id: 'r_child_new', reportReason: 'Child Safety', priority: 'HIGH', created_at: '2026-12-16T09:00:00Z' },
+    ]);
+    assert.deepStrictEqual(
+      sorted.map((r) => r.id),
+      ['r_child_new', 'r_child_old', 'r_normal_new', 'r_normal_old'],
+      'Child Safety HIGH priority reports must always sort to the top, newest first'
+    );
+
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const unified = read('src/components/social/unified-report-dialog.tsx');
+    const submitReport = read('src/app/api/moderation/submit-report/route.ts');
+    const adminModApi = read('src/app/api/admin/moderation/route.ts');
+    const adminModUi = read('src/components/social/admin-moderation-dashboard.tsx');
+    const videosView = read('src/components/social/videos-view.tsx');
+    const commentSheet = read('src/components/social/comment-sheet.tsx');
+    const liveView = read('src/components/social/live-stream-view.tsx');
+    const msgMenu = read('src/components/social/MessageActionMenu.tsx');
+    const msgView = read('src/components/social/messaging-view.tsx');
+    const dockedChat = read('src/components/social/docked-chat-window.tsx');
+    const profileView = read('src/components/social/profile-view.tsx');
+    const safetyPage = read('src/app/settings/safety/page.tsx');
+    const settingsPage = read('src/app/settings/page.tsx');
+    const signUpForm = read('src/components/social/sign-up-form.tsx');
+    const rules = read('firestore.rules');
+
+    assert.ok(unified.includes('maxLength={500}') && unified.includes('Tell us what happened (optional)'));
+    assert.ok(submitReport.includes('isChildSafetyCategory') && submitReport.includes('child_safety_fast_track_hidden') && submitReport.includes('sendAdminAlertEmail'));
+    assert.ok(adminModApi.includes('sortReportsForAdmin') && adminModApi.includes('warn_user') && adminModApi.includes('ban_user') && adminModApi.includes('hide_content'));
+    assert.ok(adminModUi.includes('View Content') && adminModUi.includes('Hide Content') && adminModUi.includes('Warn User') && adminModUi.includes('Ban User') && adminModUi.includes('Dismiss Report'));
+    assert.ok(videosView.includes('targetType="video"') && videosView.includes('UnifiedReportDialog'));
+    assert.ok(commentSheet.includes('targetType="comment"') && commentSheet.includes('UnifiedReportDialog'));
+    assert.ok(liveView.includes('targetType="livestream"') && liveView.includes('isReportLiveOpen'));
+    assert.ok(msgMenu.includes('Report Message') && msgView.includes('targetType="message"') && dockedChat.includes('targetType="message"'));
+    assert.ok(profileView.includes('handleToggleBlock') && profileView.includes('handleToggleMute') && profileView.includes('Mute User'));
+    assert.ok(safetyPage.includes('SAFETY_AND_COMMUNITY_RULES') && settingsPage.includes('/settings/safety') && signUpForm.includes('/settings/safety'));
+    assert.ok(rules.includes('match /blocks/{blockId}') && rules.includes('match /reports/{reportId}'));
+  });
+
+  await runTest('37. Transparent App Cut Disclosures (25% Standard / 20% Pro) & Pro Webhook Promo Lock', async () => {
+    const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const terms = read('src/app/terms/page.tsx');
+    const settingsTerms = read('src/app/settings/terms/page.tsx');
+    const refund = read('src/app/refund-policy/page.tsx');
+    const tipDialog = read('src/components/social/tip-dialog.tsx');
+    const walletView = read('src/components/social/wallet-view.tsx');
+    const flwPayout = read('src/app/api/flutterwave/payout/route.ts');
+    const psPayout = read('src/app/api/paystack/payout/route.ts');
+    const flwWebhook = read('src/app/api/flutterwave/webhook/route.ts');
+
+    assert.ok(terms.includes('25% platform cut') && terms.includes('20% platform cut') && terms.includes('Lonkind Pro'));
+    assert.ok(settingsTerms.includes('25% Standard platform cut') && settingsTerms.includes('20% Lonkind Pro cut'));
+    assert.ok(refund.includes('25% Standard platform cut') && refund.includes('20% with Lonkind Pro'));
+    assert.ok(tipDialog.includes('25% Standard App Cut') && tipDialog.includes('20% with Lonkind Pro'));
+    assert.ok(walletView.includes('/settings/pro') && walletView.includes('resolveProEntitlements'));
+    assert.ok(flwPayout.includes('proEntitlements.payoutFeeRate') && psPayout.includes('proEntitlements.payoutFeeRate'));
+    assert.ok(flwWebhook.includes('promo_redemptions') && flwWebhook.includes('buildPromoRedemptionDocId'));
   });
 
   const passed = results.filter((r) => r.passed).length;

@@ -74,11 +74,13 @@ service cloud.firestore {
       (!('diamonds' in request.resource.data) || request.resource.data.diamonds == 0);
     }
 
-    // Enforce 18+ age verification flag and valid @gmail.com email (when email is supplied) on new client signups
-    function hasValidAdultAndGmailSignup() {
+    // Enforce 18+ age verification flag and valid permanent non-alias email format (when email is supplied) on new client signups
+    function hasValidAdultAndEmailSignup() {
       return (!('email' in request.resource.data) ||
         (request.resource.data.email is string &&
-          request.resource.data.email.lower().matches('^[^\\s@]+@gmail\\.com$'))) &&
+          request.resource.data.email.size() >= 5 &&
+          request.resource.data.email.size() <= 254 &&
+          request.resource.data.email.lower().matches('^[^\\s@+]+@[^\\s@]+\\.[^\\s@]{2,}$'))) &&
         (!('isAdult' in request.resource.data) || request.resource.data.isAdult == true) &&
         (!('age' in request.resource.data) || (request.resource.data.age is number && request.resource.data.age >= 18));
     }
@@ -143,12 +145,12 @@ service cloud.firestore {
       // Authenticated users can read public profile docs (private vaults live in subcollections)
       allow get, list: if isSignedIn();
 
-      // Prevent minting coins/walletBalance, forging roles, underage/non-Gmail signups, or fake names on signup
+      // Prevent minting coins/walletBalance, forging roles, underage/invalid-email signups, or fake names on signup
       allow create: if isSuperAdmin() || (
         isOwner(userId) &&
         hasValidInitialWalletState() &&
         hasValidRealName() &&
-        hasValidAdultAndGmailSignup()
+        hasValidAdultAndEmailSignup()
       );
 
       // Users may ONLY edit their own non-financial profile/privacy/blockedWords fields
@@ -583,6 +585,16 @@ service cloud.firestore {
     match /reports/{reportId} {
       allow create: if isSignedIn();
       allow read, list, update, delete: if isAdmin();
+    }
+
+    match /blocks/{blockId} {
+      allow read: if isSignedIn() && (
+        resource == null ||
+        resource.data.blocker_id == request.auth.uid ||
+        resource.data.blocked_id == request.auth.uid
+      );
+      allow create: if isSignedIn() && request.resource.data.blocker_id == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.blocker_id == request.auth.uid;
     }
 
     match /appeals/{appealId} {

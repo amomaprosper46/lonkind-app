@@ -4,7 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock, MoreHorizontal, Flag } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import UnifiedReportDialog from './unified-report-dialog';
 import {
   buildEntranceBannerData,
   evaluateChatSendGuard,
@@ -84,9 +91,8 @@ import {
 
 const LivePkLauncherModal = dynamic(() => import('./live-pk-launcher-modal'), { ssr: false });
 
-// Feature flag: Live Marketplace / Live Shopping is safely vaulted (code preserved, hidden from live UI)
-// Flip to `true` when ready to publicly launch Live Shopping.
-const LIVE_MARKETPLACE_ENABLED = false;
+// Feature flag: Live Marketplace / Live Shopping (in-live modal experience with zero stream reload)
+const LIVE_MARKETPLACE_ENABLED = true;
 
 const FREE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -571,6 +577,7 @@ function LiveStreamViewInner({
   const [isMultiGuestDrawerOpen, setIsMultiGuestDrawerOpen] = useState(false);
   const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
   const [isStudioToolsOpen, setIsStudioToolsOpen] = useState(false);
+  const [isReportLiveOpen, setIsReportLiveOpen] = useState(false);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [ringLightLevel, setRingLightLevel] = useState<0 | 1 | 2 | 3>(0);
   const [mirrorFrontCamera, setMirrorFrontCamera] = useState(true);
@@ -871,6 +878,7 @@ function LiveStreamViewInner({
     currentUserId: validUserId,
     currentUserName: validUserName,
     isHost,
+    isGuest,
   });
 
   // Lonkind Real-Time Synced 1v1 PK Battle State + 2X Final Minute Booster + Penalty Spin Wheel
@@ -1063,23 +1071,31 @@ function LiveStreamViewInner({
   const [giftOverrides, setGiftOverrides] = useState<Record<string, { videoUrl?: string; previewGifUrl?: string }>>({});
 
   useEffect(() => {
-    const unsubEvents = onSnapshot(doc(db, 'platform_settings', 'events'), (snap) => {
-      if (snap.exists()) {
-        const d = snap.data();
-        setActivePlatformEvent({
-          eventActive: Boolean(d.eventActive),
-          eventTitle: d.eventTitle || 'Special Event',
-          eventBannerText: d.eventBannerText || '',
-          freeGiftId: d.freeGiftId || null,
-          freeGiftDailyLimit: Number(d.freeGiftDailyLimit) || 3,
-        });
-      }
-    });
-    const unsubOverrides = onSnapshot(doc(db, 'platform_settings', 'gift_overrides'), (snap) => {
-      if (snap.exists()) {
-        setGiftOverrides(snap.data() || {});
-      }
-    });
+    const unsubEvents = onSnapshot(
+      doc(db, 'platform_settings', 'events'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setActivePlatformEvent({
+            eventActive: Boolean(d.eventActive),
+            eventTitle: d.eventTitle || 'Special Event',
+            eventBannerText: d.eventBannerText || '',
+            freeGiftId: d.freeGiftId || null,
+            freeGiftDailyLimit: Number(d.freeGiftDailyLimit) || 3,
+          });
+        }
+      },
+      () => {}
+    );
+    const unsubOverrides = onSnapshot(
+      doc(db, 'platform_settings', 'gift_overrides'),
+      (snap) => {
+        if (snap.exists()) {
+          setGiftOverrides(snap.data() || {});
+        }
+      },
+      () => {}
+    );
     return () => {
       unsubEvents();
       unsubOverrides();
@@ -1217,7 +1233,7 @@ function LiveStreamViewInner({
           setTreasureChest(data.treasureChest);
         }
       }
-    });
+    }, () => {});
     return () => unsub();
   }, [roomId, hasCelebratedGoal]);
 
@@ -1445,7 +1461,7 @@ function LiveStreamViewInner({
           }
         }
       });
-    });
+    }, () => {});
 
     return () => unsubscribe();
   }, [roomId, validUserId, cleanHostUid, isSelfHost, isHost, hasStartedLive]);
@@ -1486,7 +1502,7 @@ function LiveStreamViewInner({
       }
 
       setCoHostRequests(reqList);
-    });
+    }, () => {});
 
     return () => unsubscribe();
   }, [roomId, validUserId, isHost, isCoHostAccepted, isGuest]);
@@ -1867,20 +1883,24 @@ function LiveStreamViewInner({
     });
   };
 
-  // Subscribe to real-time user coin balance updates
+  // Subscribe to real-time user coin balance updates (signed-in users only)
   useEffect(() => {
-    if (!validUserId) return;
+    if (!validUserId || isGuest || validUserId.startsWith('guest_')) return;
     const userRef = doc(db, 'users', validUserId);
-    const unsubscribe = onSnapshot(userRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        if (typeof data.coins === 'number') {
-          setUserCoins(data.coins);
+    const unsubscribe = onSnapshot(
+      userRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const data = snapshot.data();
+          if (typeof data.coins === 'number') {
+            setUserCoins(data.coins);
+          }
         }
-      }
-    });
+      },
+      () => {}
+    );
     return () => unsubscribe();
-  }, [validUserId]);
+  }, [validUserId, isGuest]);
 
   // Immediately tear down remote media and show the professional "Live Broadcast Ended" screen for viewers
   const triggerViewerStreamEnded = () => {
@@ -1937,7 +1957,7 @@ function LiveStreamViewInner({
     const handleDocUpdate = (data: any) => {
       if (!data) return;
       const status = String(data.status || '').toLowerCase();
-      if (status === 'ended' || status === 'offline') {
+      if (data.isHidden === true || status === 'ended' || status === 'offline') {
         triggerViewerStreamEnded();
         return;
       }
@@ -1956,19 +1976,30 @@ function LiveStreamViewInner({
       }
     };
 
-    const unsubLive = onSnapshot(doc(db, 'live_streams', roomId), (docSnap) => {
-      if (!docSnap.exists()) {
-        if (seenActiveDoc) triggerViewerStreamEnded();
-        return;
-      }
-      handleDocUpdate(docSnap.data());
-    });
+    const unsubLive = onSnapshot(
+      doc(db, 'live_streams', roomId),
+      (docSnap) => {
+        if (!docSnap.exists()) {
+          if (seenActiveDoc) triggerViewerStreamEnded();
+          return;
+        }
+        handleDocUpdate(docSnap.data());
+      },
+      () => {}
+    );
 
-    const unsubStream = onSnapshot(doc(db, 'streams', roomId), (docSnap) => {
-      if (docSnap.exists() && String(docSnap.data()?.status || '').toLowerCase() === 'ended') {
-        triggerViewerStreamEnded();
-      }
-    });
+    const unsubStream = onSnapshot(
+      doc(db, 'streams', roomId),
+      (docSnap) => {
+        if (
+          docSnap.exists() &&
+          (docSnap.data()?.isHidden === true || String(docSnap.data()?.status || '').toLowerCase() === 'ended')
+        ) {
+          triggerViewerStreamEnded();
+        }
+      },
+      () => {}
+    );
 
     // Periodic stale-heartbeat watchdog: if host phone crashed/died without pressing End, exit cleanly after 95s
     const watchdog = window.setInterval(async () => {
@@ -2384,7 +2415,7 @@ function LiveStreamViewInner({
           }
           addedHostCandCount = hostCands.length;
         }
-      });
+      }, () => {});
     };
 
     if (isHost) {
@@ -2487,7 +2518,7 @@ function LiveStreamViewInner({
         }
       });
       setMessages(msgs);
-    });
+    }, () => {});
 
     return () => unsubscribe();
   }, [roomId]);
@@ -3082,7 +3113,7 @@ function LiveStreamViewInner({
               className={`w-full h-full object-cover ${hasRemoteStream ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
             />
             {!hasRemoteStream && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-black p-6 text-center">
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-black p-6 pb-56 sm:pb-44 md:pb-24 text-center">
                 <div className="relative flex items-center justify-center mb-4">
                   <div className="absolute h-32 w-32 rounded-full bg-indigo-500/15 animate-ping" />
                   <Avatar className="h-24 w-24 border-4 border-indigo-500/50 shadow-2xl">
@@ -3365,6 +3396,30 @@ function LiveStreamViewInner({
             <Share2 className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
             <span className="hidden sm:inline">Share</span>
           </button>
+
+          {!isHost && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Live stream options"
+                  title="Live stream options"
+                  className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="rounded-xl">
+                <DropdownMenuItem
+                  onClick={() => setIsReportLiveOpen(true)}
+                  className="text-destructive cursor-pointer font-semibold"
+                >
+                  <Flag className="mr-2 h-4 w-4" />
+                  Report
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
 
 
           {/* 🔴 Phone-Adjusted End Live / Leave Button */}
@@ -3834,7 +3889,7 @@ function LiveStreamViewInner({
         }}
       />
 
-      {/* 🛍️ Live Shopping — Vaulted behind LIVE_MARKETPLACE_ENABLED until official launch */}
+      {/* 🛍️ Live Shopping (In-Live Product Pin & Modal) */}
       {LIVE_MARKETPLACE_ENABLED && (
         <LivePinnedProductCard
           streamId={roomId}
@@ -3851,7 +3906,7 @@ function LiveStreamViewInner({
         />
       )}
 
-      {/* Host Live Shopping Pin Drawer (Vaulted behind LIVE_MARKETPLACE_ENABLED) */}
+      {/* Host Live Shopping Pin Drawer */}
       {LIVE_MARKETPLACE_ENABLED && isHost && (
         <HostPinShopDrawer
           isOpen={isPinShopDrawerOpen}
@@ -3870,6 +3925,21 @@ function LiveStreamViewInner({
         shareTitle={`🔴 LIVE: ${streamTitle || (isHost ? validUserName : (streamHostInfo?.name || 'Live Stream'))} on Lonkind!`}
         onBeforeExternalShare={armExternalShareProtection}
       />
+
+      {!isHost && (
+        <UnifiedReportDialog
+          isOpen={isReportLiveOpen}
+          onClose={() => setIsReportLiveOpen(false)}
+          reporterUid={validUserId}
+          reporterName={validUserName || 'Community Member'}
+          reporterHandle={userHandle || 'member'}
+          targetType="livestream"
+          targetId={roomId}
+          targetOwnerUid={cleanHostUid || 'unknown'}
+          targetAuthorHandle={hostDisplayName}
+          targetContentSnippet={streamTitle || `${hostDisplayName}'s live stream`}
+        />
+      )}
 
       {/* 🏆 Branded Shareable Post-Live Recap Modal for Hosts */}
       <PostLiveRecapModal
@@ -3980,7 +4050,7 @@ function LiveStreamViewInner({
       {/* Floating Semi-Transparent Live Chat Overlay & Bottom Controls — hidden while in compact Mini-Player */}
       {!isMiniPlayer && (
       <>
-      <div className="absolute bottom-20 left-3 right-3 sm:left-4 sm:right-auto sm:w-80 md:left-auto md:right-6 md:bottom-20 md:w-80 max-h-[30vh] md:max-h-[340px] z-20 flex flex-col bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-2xl shadow-2xl p-2.5 sm:p-3 pointer-events-auto">
+      <div className="absolute bottom-[76px] left-3 right-3 sm:left-4 sm:right-auto sm:w-80 md:left-auto md:right-6 md:bottom-20 md:w-80 max-h-[min(320px,calc(100dvh-160px))] md:max-h-[340px] z-20 flex flex-col bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-2xl shadow-2xl p-2.5 sm:p-3 pointer-events-auto">
         {/* Chat Header */}
         <div className="flex items-center gap-2 px-2 pb-2 border-b border-white/10 mb-2 shrink-0">
           <MessageSquare className="h-4 w-4 text-indigo-400" />
@@ -4073,7 +4143,7 @@ function LiveStreamViewInner({
         )}
 
         {/* Message Scroll Area */}
-        <div className="flex-1 overflow-y-auto space-y-2 pr-1 no-scrollbar min-h-[64px]">
+        <div className="flex-1 overflow-y-auto space-y-2 pr-1 no-scrollbar min-h-[44px]">
           {messages.length === 0 ? (
             <div className="text-center text-xs text-slate-400 py-6">
               Welcome to the live stream! Say hello 👋

@@ -6,10 +6,17 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { X, Minus, Send, Loader2, Mic, Square } from 'lucide-react';
+import { X, Minus, Send, Loader2, Mic, Square, MoreHorizontal, Flag } from 'lucide-react';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs, doc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs, getDoc, doc, updateDoc, writeBatch } from 'firebase/firestore';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import UnifiedReportDialog from './unified-report-dialog';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { cn } from '@/lib/utils';
 import { useDockedChat, DockedChat } from './docked-chat-context';
@@ -41,6 +48,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
     const [isSending, setIsSending] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
     const [isContactTyping, setIsContactTyping] = useState(false);
+    const [reportMessageTarget, setReportMessageTarget] = useState<Message | null>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,6 +149,18 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
         
         setIsSending(true);
         try {
+            const [blockedByContact, blockedContact] = await Promise.all([
+                getDoc(doc(db, 'blocks', `${chat.contactId}_${user.uid}`)).catch(() => null),
+                getDoc(doc(db, 'blocks', `${user.uid}_${chat.contactId}`)).catch(() => null),
+            ]);
+            if (blockedByContact?.exists() || blockedContact?.exists()) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Messaging Unavailable',
+                    description: 'You cannot send messages to a blocked account.',
+                });
+                return;
+            }
             const currentConvoId = await ensureConversation();
             if (!currentConvoId) return;
 
@@ -313,7 +333,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                         {messages.map((msg) => {
                             const isMine = msg.senderId === user?.uid;
                             return (
-                                <div key={msg.id} className={cn("flex w-full", isMine ? "justify-end" : "justify-start")}>
+                                <div key={msg.id} className={cn("group flex items-end gap-1 w-full", isMine ? "justify-end" : "justify-start")}>
                                     <div className={cn(
                                         "max-w-[82%] rounded-2xl px-3 py-1.5 text-sm",
                                         isMine ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-muted text-foreground rounded-bl-sm"
@@ -339,9 +359,46 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                                             </div>
                                         )}
                                     </div>
+                                    {!isMine && user && (
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    aria-label="Message options"
+                                                    className="h-6 w-6 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
+                                                >
+                                                    <MoreHorizontal className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="start" className="rounded-xl">
+                                                <DropdownMenuItem
+                                                    onClick={() => setReportMessageTarget(msg)}
+                                                    className="text-destructive cursor-pointer font-semibold"
+                                                >
+                                                    <Flag className="mr-2 h-3.5 w-3.5" />
+                                                    Report
+                                                </DropdownMenuItem>
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
+                                    )}
                                 </div>
                             );
                         })}
+                        {reportMessageTarget && user && (
+                            <UnifiedReportDialog
+                                isOpen={!!reportMessageTarget}
+                                onClose={() => setReportMessageTarget(null)}
+                                reporterUid={user.uid}
+                                reporterName={user.displayName || 'Community Member'}
+                                reporterHandle={user.email?.split('@')[0] || 'member'}
+                                targetType="message"
+                                targetId={reportMessageTarget.id}
+                                targetOwnerUid={reportMessageTarget.senderId}
+                                targetAuthorHandle={contactName}
+                                targetContentSnippet={reportMessageTarget.text || 'Chat message'}
+                            />
+                        )}
                         {isContactTyping && (
                             <div className="flex justify-start">
                                 <div className="bg-muted text-emerald-500 text-xs font-semibold px-3 py-1.5 rounded-2xl rounded-bl-sm animate-pulse">

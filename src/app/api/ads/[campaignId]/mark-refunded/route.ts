@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(
   req: NextRequest,
-  context: { params: { campaignId: string } }
+  context: { params: Promise<{ campaignId: string }> }
 ) {
   const authCheck = await verifySuperAdminRequest(req);
   if (!authCheck.authorized) {
@@ -43,6 +43,9 @@ export async function POST(
     return rateLimitExceededResponse(rl.retryAfterSeconds);
   }
 
+  const { campaignId: rawCampaignId } = await context.params;
+  const campaignId = String(rawCampaignId || '').trim();
+
   const stepUp = await checkAdminStepUpSession(req, authCheck.uid);
   if (!stepUp.verified) {
     await writeSecurityAuditLog({
@@ -51,7 +54,7 @@ export async function POST(
       actorHandle: authCheck.handle,
       ...auditMeta,
       status: 'blocked',
-      details: { campaignId: context?.params?.campaignId, reason: 'ADMIN_2FA_REQUIRED' },
+      details: { campaignId, reason: 'ADMIN_2FA_REQUIRED' },
     });
     return admin2faRequiredResponse(stepUp.reason);
   }
@@ -62,11 +65,10 @@ export async function POST(
     actorHandle: authCheck.handle,
     ...auditMeta,
     status: 'success',
-    details: { campaignId: context?.params?.campaignId },
+    details: { campaignId },
   });
 
   try {
-    const campaignId = String(context?.params?.campaignId || '').trim();
     if (!campaignId) {
       return NextResponse.json({ error: 'Missing campaignId.' }, { status: 400 });
     }

@@ -103,6 +103,51 @@ export const AD_CREDIT_TOPUP_PACKS_USD = [5, 15, 50, 150, 350] as const;
 export const MIN_AD_CREDIT_TOPUP_USD = 5;
 export const MAX_AD_CREDIT_TOPUP_USD = 5000;
 
+/**
+ * Custom Slider-Based Ads Credit Pricing Engine:
+ * - Creators drag a budget slider up to their available Ads Credit balance (no forced presets).
+ * - Fixed transparent rate: 600 estimated views per $1.00 USD spent.
+ * - Auto-calculated duration: 1 day per $2.00 USD spent (min 1 day, max 14 days).
+ */
+export const AD_VIEWS_PER_USD = 600;
+export const MIN_CUSTOM_AD_BUDGET_USD = 1;
+export const MAX_CUSTOM_AD_BUDGET_USD = 5000;
+export const MAX_CUSTOM_AD_DURATION_DAYS = 14;
+
+export interface CustomAdPlan {
+  budgetUsd: number;
+  targetImpressions: number;
+  durationDays: number;
+  durationHours: number;
+  durationLabel: string;
+  budgetTier: string;
+  packageId: string;
+}
+
+export function calculateCustomAdPlan(rawBudgetUsd: number): CustomAdPlan {
+  const safeNum = Number.isFinite(rawBudgetUsd) ? rawBudgetUsd : MIN_CUSTOM_AD_BUDGET_USD;
+  const clamped = Math.min(
+    MAX_CUSTOM_AD_BUDGET_USD,
+    Math.max(MIN_CUSTOM_AD_BUDGET_USD, Math.round(safeNum * 100) / 100)
+  );
+  const targetImpressions = Math.max(AD_VIEWS_PER_USD, Math.round(clamped * AD_VIEWS_PER_USD));
+  const durationDays = Math.min(
+    MAX_CUSTOM_AD_DURATION_DAYS,
+    Math.max(1, Math.ceil(clamped / 2))
+  );
+  const durationHours = durationDays * 24;
+  const durationLabel = durationDays === 1 ? '24 Hours' : `${durationDays} Days`;
+  return {
+    budgetUsd: clamped,
+    targetImpressions,
+    durationDays,
+    durationHours,
+    durationLabel,
+    budgetTier: `Custom ($${clamped.toFixed(2)})`,
+    packageId: 'custom_slider',
+  };
+}
+
 export function convertUsdToAdCurrency(usdAmount: number, currency: string): number {
   const code = String(currency || 'USD').toUpperCase();
   const meta = AD_CURRENCY_RATES_FROM_USD[code] || AD_CURRENCY_RATES_FROM_USD.USD;
@@ -262,6 +307,9 @@ export interface AdCampaign {
   reportCount?: number;
   rejectionReason?: string | null;
   refundId?: string | null;
+  autoReviewDecision?: 'auto_approved' | 'escalated_admin' | 'auto_rejected' | null;
+  autoReviewConfidence?: number | null;
+  autoReviewSummary?: string | null;
   createdAt: string | null;
   expiresAt: string | null;
 }

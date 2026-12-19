@@ -3,13 +3,14 @@ import SocialHomePage from '@/components/social/social-home-page';
 import { adminDb } from '@/lib/firebase-admin';
 
 type HomePageProps = {
-  searchParams?: { [key: string]: string | string[] | undefined };
+  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 };
 
 export async function generateMetadata({ searchParams }: HomePageProps): Promise<Metadata> {
   const siteUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
-  const liveParam = typeof searchParams?.live === 'string' ? searchParams.live : (typeof searchParams?.host === 'string' ? searchParams.host : undefined);
-  const postParam = typeof searchParams?.post === 'string' ? searchParams.post : undefined;
+  const resolvedSearchParams = (await searchParams) ?? {};
+  const liveParam = typeof resolvedSearchParams.live === 'string' ? resolvedSearchParams.live : (typeof resolvedSearchParams.host === 'string' ? resolvedSearchParams.host : undefined);
+  const postParam = typeof resolvedSearchParams.post === 'string' ? resolvedSearchParams.post : undefined;
 
   try {
     if (liveParam && adminDb) {

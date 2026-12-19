@@ -249,7 +249,7 @@ export function DeviceApprovalSignInDialog({
                 id="device-approval-id"
                 type="text"
                 autoComplete="username"
-                placeholder="yourname@gmail.com or @handle"
+                placeholder="you@example.com or @handle"
                 value={identifier}
                 onChange={(e) => {
                   setIdentifier(e.target.value);

@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
+import { Slider } from '@/components/ui/slider';
 import {
   CreditCard,
   Megaphone,
@@ -22,6 +22,9 @@ import {
   AlertTriangle,
   Wallet,
   PlusCircle,
+  Eye,
+  Clock,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   Select,
@@ -36,14 +39,14 @@ import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   AD_CURRENCY_RATES_FROM_USD,
   AD_INTEREST_CATEGORIES,
+  AD_VIEWS_PER_USD,
+  calculateCustomAdPlan,
   convertUsdToAdCurrency,
   formatAdCurrency,
-  getPromoPackagePrice,
-  PROMO_PACKAGE_LIST,
-  PROMO_PACKAGES,
+  MAX_CUSTOM_AD_BUDGET_USD,
+  MIN_CUSTOM_AD_BUDGET_USD,
   type AdCampaign,
   type AdInterestCategory,
-  type PromoPackageId,
 } from '@/lib/ads-schema';
 import { SponsoredAdCard } from './sponsored-ad-card';
 import { cn } from '@/lib/utils';
@@ -77,10 +80,10 @@ export function PromoteDialog({
   onPromoted,
   onRequestTopUp,
 }: PromoteDialogProps) {
-  const [selectedPkgId, setSelectedPkgId] = useState<PromoPackageId>('starter');
   const [paymentMethod, setPaymentMethod] = useState<'ad_credit' | 'flutterwave'>('ad_credit');
   const [currency, setCurrency] = useState<string>('USD');
   const [liveAdCreditUsd, setLiveAdCreditUsd] = useState<number>(target?.userAdCreditUsd || 0);
+  const [selectedBudgetUsd, setSelectedBudgetUsd] = useState<number>(MIN_CUSTOM_AD_BUDGET_USD);
   const [headline, setHeadline] = useState(target?.title || '');
   const [ctaLabel, setCtaLabel] = useState(
     target?.mediaType === 'video' ? 'Watch Now' : 'View Post'
@@ -109,9 +112,15 @@ export function PromoteDialog({
       setCtaLabel(target.mediaType === 'video' ? 'Watch Now' : 'View Post');
       setInterestCategories([]);
       setInsufficientError(null);
-      if (typeof target.userAdCreditUsd === 'number') {
-        setLiveAdCreditUsd(target.userAdCreditUsd);
-      }
+
+      const initCredit = Number(Number(target.userAdCreditUsd || 0).toFixed(2));
+      setLiveAdCreditUsd(initCredit);
+      setSelectedBudgetUsd(
+        initCredit >= MIN_CUSTOM_AD_BUDGET_USD
+          ? Math.max(MIN_CUSTOM_AD_BUDGET_USD, Math.min(initCredit, Math.round(initCredit * 50) / 100))
+          : MIN_CUSTOM_AD_BUDGET_USD
+      );
+
       // Refresh live Ads Credit balance from server
       auth.currentUser
         ?.getIdToken()
@@ -124,7 +133,12 @@ export function PromoteDialog({
         .then((res) => (res && res.ok ? res.json() : null))
         .then((data) => {
           if (data && typeof data.adCreditUsd === 'number') {
-            setLiveAdCreditUsd(data.adCreditUsd);
+            const freshCredit = Number(data.adCreditUsd.toFixed(2));
+            setLiveAdCreditUsd(freshCredit);
+            setSelectedBudgetUsd((prev) => {
+              if (freshCredit < MIN_CUSTOM_AD_BUDGET_USD) return MIN_CUSTOM_AD_BUDGET_USD;
+              return Math.min(freshCredit, Math.max(MIN_CUSTOM_AD_BUDGET_USD, prev));
+            });
           }
         })
         .catch(() => {});
@@ -133,13 +147,36 @@ export function PromoteDialog({
 
   if (!target) return null;
 
-  const selectedPkg = PROMO_PACKAGES[selectedPkgId];
   const currentCreditUsd = Number(Number(liveAdCreditUsd || 0).toFixed(2));
-  const lacksCredit = paymentMethod === 'ad_credit' && currentCreditUsd + 0.001 < selectedPkg.priceUsd;
-  const selectedFiatPrice = getPromoPackagePrice(selectedPkg, currency);
+  const sliderMaxUsd =
+    paymentMethod === 'ad_credit'
+      ? Math.max(MIN_CUSTOM_AD_BUDGET_USD, currentCreditUsd)
+      : 500;
+  const sliderStep = sliderMaxUsd <= 10 ? 0.25 : sliderMaxUsd <= 50 ? 0.5 : 1;
+
+  const effectiveBudgetUsd =
+    paymentMethod === 'ad_credit'
+      ? currentCreditUsd >= MIN_CUSTOM_AD_BUDGET_USD
+        ? Math.min(currentCreditUsd, Math.max(MIN_CUSTOM_AD_BUDGET_USD, selectedBudgetUsd))
+        : MIN_CUSTOM_AD_BUDGET_USD
+      : Math.min(MAX_CUSTOM_AD_BUDGET_USD, Math.max(MIN_CUSTOM_AD_BUDGET_USD, selectedBudgetUsd));
+
+  const customPlan = calculateCustomAdPlan(effectiveBudgetUsd);
+  const lacksCredit =
+    paymentMethod === 'ad_credit' && currentCreditUsd + 0.001 < customPlan.budgetUsd;
+  const remainingAfterUsd = Math.max(
+    0,
+    Number((currentCreditUsd - customPlan.budgetUsd).toFixed(2))
+  );
+
+  const selectedFiatPrice = convertUsdToAdCurrency(customPlan.budgetUsd, currency);
   const formattedSelectedPrice = formatAdCurrency(selectedFiatPrice, currency);
   const displayCreditInCurr = formatAdCurrency(
     convertUsdToAdCurrency(currentCreditUsd, currency),
+    currency
+  );
+  const displayRemainingInCurr = formatAdCurrency(
+    convertUsdToAdCurrency(remainingAfterUsd, currency),
     currency
   );
 
@@ -165,24 +202,35 @@ export function PromoteDialog({
     targetPostId: target.targetPostId || null,
     targetHostUid: null,
     placement: 'feed',
-    packageId: selectedPkg.id,
-    budgetTier: selectedPkg.name,
+    packageId: customPlan.packageId,
+    budgetTier: customPlan.budgetTier,
     coinsSpent: 0,
-    amountPaid: selectedPkg.priceUsd,
+    amountPaid: customPlan.budgetUsd,
     currencyPaid: 'USD',
     paymentMethod,
-    targetImpressions: selectedPkg.targetImpressions,
-    durationHours: selectedPkg.durationHours,
+    targetImpressions: customPlan.targetImpressions,
+    durationHours: customPlan.durationHours,
     impressions: 0,
     uniqueClicks: 0,
     createdAt: new Date().toISOString(),
     expiresAt: null,
   };
 
+  const handleDirectBudgetInput = (raw: string) => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const cap =
+      paymentMethod === 'ad_credit'
+        ? Math.max(MIN_CUSTOM_AD_BUDGET_USD, currentCreditUsd)
+        : MAX_CUSTOM_AD_BUDGET_USD;
+    setSelectedBudgetUsd(Math.min(cap, Math.max(MIN_CUSTOM_AD_BUDGET_USD, Number(parsed.toFixed(2)))));
+    setInsufficientError(null);
+  };
+
   const handleLaunch = async () => {
     if (paymentMethod === 'ad_credit' && lacksCredit) {
       setInsufficientError({
-        requiredUsd: selectedPkg.priceUsd,
+        requiredUsd: customPlan.budgetUsd,
         currentUsd: currentCreditUsd,
       });
       return;
@@ -213,7 +261,7 @@ export function PromoteDialog({
             ...appCheckHeaders,
           },
           body: JSON.stringify({
-            packageId: selectedPkg.id,
+            budgetUsd: customPlan.budgetUsd,
             currency: safeCurrency,
             customerEmail: auth.currentUser?.email || '',
             customerName: target.publisherName || auth.currentUser?.displayName || 'Lonkind Advertiser',
@@ -235,7 +283,7 @@ export function PromoteDialog({
 
         toast({
           title: 'Redirecting to Flutterwave...',
-          description: 'Complete your Card, Bank Transfer, USSD, or Mobile Money payment to submit your ad for approval.',
+          description: 'Complete your payment — Lonkind will automatically review and launch your ad.',
         });
         window.location.href = data.paymentLink;
         return;
@@ -249,7 +297,7 @@ export function PromoteDialog({
           ...appCheckHeaders,
         },
         body: JSON.stringify({
-          packageId: selectedPkg.id,
+          budgetUsd: customPlan.budgetUsd,
           paymentMethod: 'ad_credit',
           targetType: 'post',
           targetPostId: target.targetPostId,
@@ -265,7 +313,7 @@ export function PromoteDialog({
       const data = await res.json().catch(() => null);
       if (res.status === 402 || data?.code === 'INSUFFICIENT_AD_CREDIT') {
         setInsufficientError({
-          requiredUsd: data?.requiredUsd ?? selectedPkg.priceUsd,
+          requiredUsd: data?.requiredUsd ?? customPlan.budgetUsd,
           currentUsd: data?.currentUsd ?? currentCreditUsd,
         });
         return;
@@ -275,10 +323,26 @@ export function PromoteDialog({
         throw new Error(data?.error || 'Could not launch promotion.');
       }
 
-      toast({
-        title: 'Promotion Submitted for Review!',
-        description: `Your ${selectedPkg.name} campaign ($${selectedPkg.priceUsd.toFixed(2)} Ads Credit) is pending safety approval (auto-refunded to Ads Credit if rejected).`,
-      });
+      if (data.status === 'active') {
+        toast({
+          title: 'Promotion Approved & Live!',
+          description: `Your ad (${customPlan.targetImpressions.toLocaleString()} est. views • ${customPlan.durationLabel}) passed automated safety review and is live now.`,
+        });
+      } else if (data.status === 'rejected') {
+        toast({
+          variant: 'destructive',
+          title: 'Promotion Not Approved — Ads Credit Refunded',
+          description:
+            data.reviewSummary ||
+            `Your $${customPlan.budgetUsd.toFixed(2)} USD Ads Credit has been refunded automatically.`,
+        });
+      } else {
+        toast({
+          title: 'Promotion Submitted for Review',
+          description: `Your $${customPlan.budgetUsd.toFixed(2)} campaign (${customPlan.targetImpressions.toLocaleString()} est. views) was routed to our safety team (auto-refunded to Ads Credit if rejected).`,
+        });
+      }
+
       setLiveAdCreditUsd(Number(data.remainingAdCreditUsd ?? 0));
       onPromoted?.(data.campaignId, Number(data.remainingAdCreditUsd ?? 0));
       onOpenChange(false);
@@ -302,10 +366,9 @@ export function PromoteDialog({
             Promote {target.mediaType === 'video' ? 'Video' : 'Photo'} Post
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            Boost photo &amp; video posts to real, interested Lonkind users for genuine{' '}
-            <strong className="text-foreground">Views, Likes, and Link Clicks</strong> — never paid
-            followers. Pay with your <strong className="text-foreground">Ads Credit</strong> or
-            direct Card/Bank checkout (Virtual Coins are strictly for gifting).
+            Drag the budget slider to choose how much of your{' '}
+            <strong className="text-foreground">Ads Credit</strong> to spend. Views ({AD_VIEWS_PER_USD.toLocaleString()}/\$1)
+            and duration update live as you slide — zero forced packages.
           </DialogDescription>
         </DialogHeader>
 
@@ -335,6 +398,11 @@ export function PromoteDialog({
                 onClick={() => {
                   setPaymentMethod('ad_credit');
                   setInsufficientError(null);
+                  if (currentCreditUsd >= MIN_CUSTOM_AD_BUDGET_USD) {
+                    setSelectedBudgetUsd((prev) =>
+                      Math.min(currentCreditUsd, Math.max(MIN_CUSTOM_AD_BUDGET_USD, prev))
+                    );
+                  }
                 }}
                 className={cn(
                   'rounded-xl border p-2.5 text-left transition-all flex items-center gap-2',
@@ -375,52 +443,95 @@ export function PromoteDialog({
             </div>
           </div>
 
-          {/* Promotion Packages */}
-          <div className="space-y-2">
-            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              1. Choose Promotion Package
-            </Label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {PROMO_PACKAGE_LIST.map((pkg) => {
-                const active = selectedPkgId === pkg.id;
-                const pkgFiat = getPromoPackagePrice(pkg, currency);
-                return (
-                  <button
-                    key={pkg.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedPkgId(pkg.id);
-                      setInsufficientError(null);
-                    }}
-                    className={cn(
-                      'rounded-xl border p-3 text-left transition-all flex flex-col gap-1',
-                      active
-                        ? 'border-primary bg-primary/10 ring-1 ring-primary'
-                        : 'border-border/70 hover:bg-muted/40'
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-extrabold text-foreground">{pkg.name}</span>
-                      {pkg.badge && (
-                        <Badge className="bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[9px] px-1.5 py-0">
-                          {pkg.badge}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-sm font-black text-emerald-500 flex items-center gap-1">
-                      <CreditCard className="h-3.5 w-3.5" />
-                      {formatAdCurrency(pkgFiat, currency)}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {pkg.durationLabel} • {pkg.targetImpressions.toLocaleString()} views
-                    </p>
-                    <p className="text-[10px] text-muted-foreground/85 leading-snug">
-                      {pkg.tagline}
-                    </p>
-                  </button>
-                );
-              })}
+          {/* Draggable Custom Budget Slider (Calculated Live From Balance) */}
+          <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-400" />
+                1. Slide to Set Your Ad Budget
+              </Label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted-foreground">USD $</span>
+                <Input
+                  type="number"
+                  min={MIN_CUSTOM_AD_BUDGET_USD}
+                  max={
+                    paymentMethod === 'ad_credit'
+                      ? Math.max(MIN_CUSTOM_AD_BUDGET_USD, currentCreditUsd)
+                      : MAX_CUSTOM_AD_BUDGET_USD
+                  }
+                  step="0.50"
+                  disabled={paymentMethod === 'ad_credit' && currentCreditUsd < MIN_CUSTOM_AD_BUDGET_USD}
+                  value={customPlan.budgetUsd}
+                  onChange={(e) => handleDirectBudgetInput(e.target.value)}
+                  className="h-7 w-20 text-xs font-bold text-right px-2"
+                />
+              </div>
             </div>
+
+            {/* Live Estimated Reach + Duration + Spend Readout */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-background/80 border border-border/60 p-2.5 text-center">
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground">Spend</p>
+                <p className="text-sm font-black text-emerald-500 mt-0.5 truncate">
+                  {formattedSelectedPrice}
+                </p>
+              </div>
+              <div className="rounded-xl bg-background/80 border border-border/60 p-2.5 text-center">
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground flex items-center justify-center gap-1">
+                  <Eye className="h-3 w-3 text-indigo-400" /> Est. Views
+                </p>
+                <p className="text-sm font-black text-foreground mt-0.5">
+                  {customPlan.targetImpressions.toLocaleString()}
+                </p>
+              </div>
+              <div className="rounded-xl bg-background/80 border border-border/60 p-2.5 text-center">
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground flex items-center justify-center gap-1">
+                  <Clock className="h-3 w-3 text-amber-500" /> Duration
+                </p>
+                <p className="text-sm font-black text-foreground mt-0.5">
+                  {customPlan.durationLabel}
+                </p>
+              </div>
+            </div>
+
+            {/* Straight Draggable Slider Track */}
+            <div className="pt-1 pb-0.5 space-y-2">
+              <Slider
+                value={[Math.min(sliderMaxUsd, customPlan.budgetUsd)]}
+                min={MIN_CUSTOM_AD_BUDGET_USD}
+                max={sliderMaxUsd}
+                step={sliderStep}
+                disabled={paymentMethod === 'ad_credit' && currentCreditUsd < MIN_CUSTOM_AD_BUDGET_USD}
+                onValueChange={(vals) => {
+                  const nextVal = vals[0];
+                  if (typeof nextVal === 'number') {
+                    setSelectedBudgetUsd(Number(nextVal.toFixed(2)));
+                    setInsufficientError(null);
+                  }
+                }}
+                aria-label="Select Ads Credit budget"
+                className="cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium">
+                <span>
+                  Min: {formatAdCurrency(convertUsdToAdCurrency(MIN_CUSTOM_AD_BUDGET_USD, currency), currency)}{' '}
+                  ({AD_VIEWS_PER_USD} views)
+                </span>
+                <span>
+                  {paymentMethod === 'ad_credit'
+                    ? `Max Balance: ${displayCreditInCurr}`
+                    : `Slider Max: ${formatAdCurrency(convertUsdToAdCurrency(sliderMaxUsd, currency), currency)}`}
+                </span>
+              </div>
+            </div>
+
+            {paymentMethod === 'ad_credit' && !lacksCredit && (
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/50 text-muted-foreground">
+                <span>Remaining Ads Credit after launch:</span>
+                <span className="font-bold text-foreground">{displayRemainingInCurr}</span>
+              </div>
+            )}
           </div>
 
           {/* Headline & CTA */}
@@ -494,16 +605,16 @@ export function PromoteDialog({
               <div className="flex items-start gap-2.5 text-xs">
                 <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-foreground">Not enough Ads Credit for {selectedPkg.name}</p>
+                  <p className="font-bold text-foreground">Top up Ads Credit to launch</p>
                   <p className="text-muted-foreground">
-                    Required:{' '}
+                    Minimum ad budget is{' '}
                     <strong>
                       {formatAdCurrency(
-                        convertUsdToAdCurrency(insufficientError?.requiredUsd ?? selectedPkg.priceUsd, currency),
+                        convertUsdToAdCurrency(insufficientError?.requiredUsd ?? MIN_CUSTOM_AD_BUDGET_USD, currency),
                         currency
                       )}
                     </strong>{' '}
-                    (Balance: <strong>{displayCreditInCurr}</strong>). Top up Ads Credit or switch to{' '}
+                    (Balance: <strong>{displayCreditInCurr}</strong>). Top up your main Ads Credit or switch to{' '}
                     <strong>Card / Bank Direct</strong>.
                   </p>
                 </div>
@@ -549,10 +660,10 @@ export function PromoteDialog({
             {isLaunching
               ? paymentMethod === 'flutterwave'
                 ? 'Connecting to Flutterwave...'
-                : 'Submitting Campaign...'
+                : 'Reviewing & Launching Ad...'
               : paymentMethod === 'flutterwave'
-              ? `Pay ${formattedSelectedPrice} via Flutterwave`
-              : `Launch ${selectedPkg.name} (${formattedSelectedPrice} Ads Credit)`}
+              ? `Pay ${formattedSelectedPrice} for ${customPlan.targetImpressions.toLocaleString()} Views`
+              : `Launch Ad (${formattedSelectedPrice} • ${customPlan.targetImpressions.toLocaleString()} Views)`}
           </Button>
         </div>
       </DialogContent>

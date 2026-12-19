@@ -100,7 +100,7 @@ export default function PrivacyPolicyContent() {
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
                 <strong className="text-foreground">Account &amp; Verification Information:</strong>{' '}
-                Your full name, a verified <code className="text-xs bg-muted px-1 rounded">@gmail.com</code>{' '}
+                Your full name, a verified permanent (non-disposable){' '}
                 email address, a verified phone number (where applicable), Date of Birth (to confirm
                 18+ eligibility), username, profile photo, and optional bio.
               </li>

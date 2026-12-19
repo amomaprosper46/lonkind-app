@@ -26,8 +26,8 @@ import { toast } from '@/hooks/use-toast';
 
 const FAQ_ITEMS = [
   {
-    q: 'Why didn’t I receive my Gmail verification link after signing up?',
-    a: 'First check your Gmail Spam, Promotions, or Updates tabs for an email from Lonkind / Firebase Auth. You can also tap "Resend Verification Email" on the confirmation screen after the 60-second cooldown. Make sure you entered a valid @gmail.com address without typos.',
+    q: 'Why didn’t I receive my email verification link or code after signing up?',
+    a: 'First check your Spam, Promotions, Junk, or Updates folders for an email from Lonkind / Firebase Auth. You can also tap "Resend Verification Email" on the confirmation screen after the 60-second cooldown. Make sure you entered a valid, active email address (Gmail, Yahoo, Outlook, iCloud, etc.) without typos.',
   },
   {
     q: 'How do Virtual Coins and the 20% First-Time Buyer Bonus work?',
@@ -35,7 +35,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How do creators withdraw their Diamond earnings?',
-    a: 'Adult creators (18+ with verified Gmail) can convert received gift Diamonds into cash payouts once reaching 1,000 Diamonds ($15 USD equivalent) inside Settings -> Wallet. Standard payouts are settled within 24–26 hours.',
+    a: 'Adult creators (18+ with verified email) can convert received gift Diamonds into cash payouts once reaching 1,000 Diamonds ($15 USD equivalent) inside Settings -> Wallet. Standard payouts are settled within 24–26 hours.',
   },
   {
     q: 'What happens if my promoted post or ad is not approved?',
@@ -241,7 +241,7 @@ export function PublicContactClient() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@gmail.com"
+                    placeholder="you@example.com"
                     className="h-10"
                   />
                 </div>

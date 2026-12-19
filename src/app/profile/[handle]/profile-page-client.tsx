@@ -20,6 +20,7 @@ import CallView from '@/components/social/call-view';
 import type { ProfileData } from '@/components/social/edit-profile-dialog';
 import type { CurrentUser } from '@/components/social/social-dashboard';
 import { useAuthState } from 'react-firebase-hooks/auth';
+import type { PublicCreatorProfileData, SerializedPublicPost } from '@/lib/public-profile';
 
 
 interface UserProfile {
@@ -37,15 +38,46 @@ interface UserProfile {
 
 export type FriendStatus = 'not_friends' | 'pending_sent' | 'pending_received' | 'friends';
 
-function UserProfilePageInner() {
+export interface ProfilePageClientProps {
+    initialPublicProfile?: PublicCreatorProfileData;
+    initialPublicPosts?: SerializedPublicPost[];
+}
+
+const GUEST_VIEWER_PROFILE: CurrentUser = {
+    uid: '',
+    name: 'Guest Viewer',
+    handle: 'guest',
+    avatarUrl: '',
+    email: '',
+};
+
+function UserProfilePageInner({
+    initialPublicProfile,
+    initialPublicPosts = [],
+}: ProfilePageClientProps) {
     const params = useParams();
     const router = useRouter();
     const handle = params?.handle as string | undefined;
     const [loggedInUser, loadingAuth] = useAuthState(auth as any);
     const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-    const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
-    const [posts, setPosts] = useState<Post[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [profileUser, setProfileUser] = useState<UserProfile | null>(() =>
+        initialPublicProfile?.found
+            ? {
+                  uid: initialPublicProfile.uid,
+                  name: initialPublicProfile.name,
+                  handle: initialPublicProfile.handle,
+                  avatarUrl: initialPublicProfile.avatarUrl,
+                  coverUrl: initialPublicProfile.coverUrl,
+                  isProfessional: initialPublicProfile.isProfessional,
+                  friendsCount: initialPublicProfile.friendsCount,
+                  bio: initialPublicProfile.bio,
+                  businessUrl: initialPublicProfile.businessUrl,
+                  followerPrivacy: initialPublicProfile.followerPrivacy,
+              }
+            : null
+    );
+    const [posts, setPosts] = useState<Post[]>(() => (initialPublicPosts as unknown as Post[]));
+    const [isLoading, setIsLoading] = useState(() => !initialPublicProfile);
     const [userReactions, setUserReactions] = useState<Map<string, ReactionType>>(new Map());
     const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
     
@@ -56,19 +88,51 @@ function UserProfilePageInner() {
     const [callState, setCallState] = useState<{ active: boolean, type: 'audio' | 'video' }>({ active: false, type: 'video' });
 
      useEffect(() => {
-        if (!loggedInUser) return;
+        if (!loggedInUser) {
+            setCurrentUser(null);
+            return;
+        }
         const userDocRef = doc(db, 'users', loggedInUser.uid);
-        const unsubscribe = onSnapshot(userDocRef, (docSnap) => {
-            if (docSnap.exists()) {
-                setCurrentUser(docSnap.data() as CurrentUser);
-            }
-        });
+        const unsubscribe = onSnapshot(
+            userDocRef,
+            (docSnap) => {
+                if (docSnap.exists()) {
+                    setCurrentUser(docSnap.data() as CurrentUser);
+                }
+            },
+            () => {}
+        );
         return () => unsubscribe();
     }, [loggedInUser]);
 
 
      useEffect(() => {
-        if (!handle) return;
+        if (!handle || loadingAuth) return;
+
+        // Signed-out visitors view the sanitized SSR public profile & public posts
+        // without opening unauthenticated `users` collection listeners (forbidden by firestore.rules).
+        if (!loggedInUser) {
+            if (initialPublicProfile?.found) {
+                setProfileUser({
+                    uid: initialPublicProfile.uid,
+                    name: initialPublicProfile.name,
+                    handle: initialPublicProfile.handle,
+                    avatarUrl: initialPublicProfile.avatarUrl,
+                    coverUrl: initialPublicProfile.coverUrl,
+                    isProfessional: initialPublicProfile.isProfessional,
+                    friendsCount: initialPublicProfile.friendsCount,
+                    bio: initialPublicProfile.bio,
+                    businessUrl: initialPublicProfile.businessUrl,
+                    followerPrivacy: initialPublicProfile.followerPrivacy,
+                });
+                setPosts(initialPublicPosts as unknown as Post[]);
+            } else {
+                setProfileUser(null);
+                setPosts([]);
+            }
+            setIsLoading(false);
+            return;
+        }
     
         let profileUnsubscribe: (() => void) | null = null;
         let postsUnsubscribe: (() => void) | null = null;
@@ -136,7 +200,7 @@ function UserProfilePageInner() {
             if (profileUnsubscribe) profileUnsubscribe();
             if (postsUnsubscribe) postsUnsubscribe();
         };
-    }, [handle]);
+    }, [handle, loggedInUser, loadingAuth, initialPublicProfile, initialPublicPosts]);
     
     // This effect now sets up real-time listeners for user-specific data
     useEffect(() => {
@@ -589,34 +653,50 @@ function UserProfilePageInner() {
         }
     }
 
-    if (loadingAuth || isLoading || !currentUser) {
+    const promptGuestAuth = useCallback((actionLabel: string) => {
+        toast({
+            title: 'Sign in required',
+            description: `Sign in to ${actionLabel} on Lonkind.`,
+        });
+        const redirectTarget = handle ? `/profile/${encodeURIComponent(handle)}` : '/';
+        router.push(`/?redirect=${encodeURIComponent(redirectTarget)}`);
+    }, [handle, router]);
+
+    if (loadingAuth) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-background">
                 <Loader2 className="h-12 w-12 animate-spin text-primary" />
             </div>
         );
     }
-    
-    if (!loggedInUser) {
+
+    if (loggedInUser && (isLoading || !currentUser)) {
         return (
-            <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><Loader2 className="h-12 w-12 animate-spin text-primary" /></div>}>
-                <SocialHomePage />
-            </Suspense>
+            <div className="flex min-h-screen items-center justify-center bg-background">
+                <Loader2 className="h-12 w-12 animate-spin text-primary" />
+            </div>
         );
     }
 
     if (!profileUser && !isLoading) {
         return (
-            <div className="flex min-h-screen items-center justify-center bg-background">
-                <div className="text-center">
+            <div className="flex min-h-screen items-center justify-center bg-background px-4">
+                <div className="text-center max-w-md space-y-4">
                     <h1 className="text-4xl font-bold">User Not Found</h1>
-                    <p className="text-muted-foreground mt-4">Sorry, we couldn't find a profile for @{handle}.</p>
-                    <Link href="/" passHref>
-                      <Button className="mt-6">Go Home</Button>
-                    </Link>
+                    <p className="text-muted-foreground">Sorry, we couldn&apos;t find a profile for @{handle}.</p>
+                    <div className="flex items-center justify-center gap-3 pt-2">
+                        <Button asChild>
+                            <Link href="/">Go Home</Link>
+                        </Button>
+                        {!loggedInUser && (
+                            <Button asChild variant="outline">
+                                <Link href="/signup">Join Lonkind</Link>
+                            </Button>
+                        )}
+                    </div>
                 </div>
             </div>
-        )
+        );
     }
     
     if (!profileUser) {
@@ -627,6 +707,8 @@ function UserProfilePageInner() {
         );
     }
 
+    const isGuestVisitor = !loggedInUser;
+    const effectiveViewer: CurrentUser = currentUser || GUEST_VIEWER_PROFILE;
 
     return (
         <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><Loader2 className="h-12 w-12 animate-spin text-primary" /></div>}>
@@ -645,13 +727,26 @@ function UserProfilePageInner() {
                     </Link>
 
                     <div className="flex items-center gap-2">
-                        <Button asChild variant="outline" size="sm" className="rounded-xl text-xs font-semibold">
-                            <Link href="/">← Back to Feed</Link>
-                        </Button>
-                        {loggedInUser.uid === profileUser.uid && (
-                            <Button asChild size="sm" className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
-                                <Link href="/settings">Settings</Link>
-                            </Button>
+                        {isGuestVisitor ? (
+                            <>
+                                <Button asChild variant="outline" size="sm" className="rounded-xl text-xs font-semibold">
+                                    <Link href="/">Sign In</Link>
+                                </Button>
+                                <Button asChild size="sm" className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+                                    <Link href="/signup">Join Lonkind</Link>
+                                </Button>
+                            </>
+                        ) : (
+                            <>
+                                <Button asChild variant="outline" size="sm" className="rounded-xl text-xs font-semibold">
+                                    <Link href="/">← Back to Feed</Link>
+                                </Button>
+                                {loggedInUser.uid === profileUser.uid && (
+                                    <Button asChild size="sm" className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+                                        <Link href="/settings">Settings</Link>
+                                    </Button>
+                                )}
+                            </>
                         )}
                     </div>
                 </div>
@@ -661,21 +756,56 @@ function UserProfilePageInner() {
                     <ProfileView 
                         user={profileUser} 
                         posts={posts} 
-                        currentUser={currentUser}
-                        isCurrentUser={loggedInUser.uid === profileUser.uid}
+                        currentUser={effectiveViewer}
+                        isGuest={isGuestVisitor}
+                        isCurrentUser={!isGuestVisitor && loggedInUser.uid === profileUser.uid}
                         onReact={(postId, reaction) => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth('react to posts');
+                                return;
+                            }
                             const post = posts.find(p => p.id === postId);
                             if (post) handleReact(postId, reaction, post.author.uid);
                         }}
-                        onComment={setSelectedPostForComments}
-                        onSavePost={handleSavePost}
+                        onComment={(post) => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth('comment on posts');
+                                return;
+                            }
+                            setSelectedPostForComments(post);
+                        }}
+                        onSavePost={(postId) => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth('save posts');
+                                return;
+                            }
+                            handleSavePost(postId);
+                        }}
                         onDeletePost={handleDeletePost}
                         userReactions={userReactions}
                         savedPostIds={savedPostIds}
-                        onFriendAction={handleFriendAction}
-                        onMessage={handleStartMessage}
+                        onFriendAction={(action, targetUser) => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth('add friends');
+                                return;
+                            }
+                            handleFriendAction(action, targetUser);
+                        }}
+                        onMessage={() => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth(`message @${profileUser.handle}`);
+                                return;
+                            }
+                            handleStartMessage();
+                        }}
                         friendStatus={friendStatus}
-                        onStartCall={handleStartCall}
+                        onStartCall={(type) => {
+                            if (isGuestVisitor) {
+                                promptGuestAuth(`call @${profileUser.handle}`);
+                                return;
+                            }
+                            handleStartCall(type);
+                        }}
                         onUpdateProfile={handleUpdateProfile}
                     />
                 </main>
@@ -712,9 +842,17 @@ function UserProfilePageInner() {
     );
 }
 
-export default function UserProfilePage() {
+export default function UserProfilePage({
+    initialPublicProfile,
+    initialPublicPosts,
+}: ProfilePageClientProps) {
     if (!isFirebaseConfigValid) {
         return <div className="flex min-h-screen items-center justify-center bg-background"><div className="text-muted-foreground">App requires Firebase configuration.</div></div>;
     }
-    return <UserProfilePageInner />;
+    return (
+        <UserProfilePageInner
+            initialPublicProfile={initialPublicProfile}
+            initialPublicPosts={initialPublicPosts}
+        />
+    );
 }

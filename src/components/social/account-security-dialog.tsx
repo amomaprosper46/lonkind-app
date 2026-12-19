@@ -33,7 +33,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
-import { validateStrictGmail } from '@/lib/gmail-validation';
+import { validateLegitEmail } from '@/lib/gmail-validation';
 import { LONKIND_PASSWORD_HINT, validateLonkindPassword } from '@/lib/password-policy';
 import {
   completeEmailChangeWithGrant,
@@ -283,13 +283,13 @@ export function AccountSecurityDialog({
       return;
     }
 
-    const gmailCheck = validateStrictGmail(emNewEmail);
-    if (!gmailCheck.valid) {
-      setEmError(gmailCheck.error || 'Please enter a valid @gmail.com address.');
+    const emailCheck = validateLegitEmail(emNewEmail);
+    if (!emailCheck.valid) {
+      setEmError(emailCheck.error || 'Please enter a valid primary email address.');
       return;
     }
-    if (user.email && gmailCheck.normalizedEmail === user.email.toLowerCase()) {
-      setEmError('Please enter a different @gmail.com address from your current email.');
+    if (user.email && emailCheck.normalizedEmail === user.email.toLowerCase()) {
+      setEmError('Please enter a different email address from your current email.');
       return;
     }
 
@@ -299,16 +299,16 @@ export function AccountSecurityDialog({
       const res = await requestEmailOtp({
         purpose: 'email_change',
         user,
-        newEmail: gmailCheck.normalizedEmail,
+        newEmail: emailCheck.normalizedEmail,
       });
-      setEmNewEmail(gmailCheck.normalizedEmail);
+      setEmNewEmail(emailCheck.normalizedEmail);
       setEmRequestId(res.requestId);
       setEmOtp('');
       setEmCooldown(res.cooldownSeconds || 60);
       setEmStep('otp');
       toast({
         title: '6-Digit Code Sent',
-        description: `We sent a verification code to ${gmailCheck.normalizedEmail}.`,
+        description: `We sent a verification code to ${emailCheck.normalizedEmail}.`,
       });
     } catch (err: any) {
       setEmError(
@@ -676,13 +676,13 @@ export function AccountSecurityDialog({
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   Current email:{' '}
                   <strong className="text-foreground">{currentUser?.email || 'Not set'}</strong>.
-                  Enter your new <strong className="text-foreground">@gmail.com</strong> address and
-                  confirm your identity. We&apos;ll send a 6-digit code to the new Gmail inbox.
+                  Enter your new primary email address and confirm your identity. We&apos;ll send a
+                  6-digit code to your new inbox.
                 </p>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="sec-em-new" className="text-xs font-semibold">
-                    New Gmail Address
+                    New Email Address
                   </Label>
                   <Input
                     id="sec-em-new"
@@ -693,7 +693,7 @@ export function AccountSecurityDialog({
                       setEmNewEmail(e.target.value);
                       if (emError) setEmError(null);
                     }}
-                    placeholder="newname@gmail.com"
+                    placeholder="newname@example.com"
                     className="h-10 rounded-xl"
                   />
                 </div>

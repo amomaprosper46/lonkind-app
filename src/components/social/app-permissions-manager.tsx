@@ -23,6 +23,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useUserSettings } from '@/lib/settings-schema';
+import { ensurePushTokenForUser } from '@/lib/fcm';
+import { playNotificationSound } from '@/lib/notification-sound';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 
@@ -93,10 +95,21 @@ export function AppPermissionsManager({
           });
         } else {
           try {
-            const result = await Notification.requestPermission();
+            const pushResult = uid
+              ? await ensurePushTokenForUser(uid)
+              : { token: null, permission: await Notification.requestPermission() };
+            const result = pushResult.permission;
             browserPermission =
-              result === 'granted' ? 'granted' : result === 'denied' ? 'denied' : 'default';
-            if (browserPermission === 'denied') {
+              result === 'granted'
+                ? 'granted'
+                : result === 'denied'
+                ? 'denied'
+                : result === 'unsupported'
+                ? 'unsupported'
+                : 'default';
+            if (browserPermission === 'granted') {
+              void playNotificationSound({ force: true });
+            } else if (browserPermission === 'denied') {
               toast({
                 title: 'Browser Notifications Blocked',
                 description:

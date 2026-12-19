@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 
 export interface LiveUserProfile {
   uid: string;
@@ -103,7 +103,7 @@ export function useLiveUserProfile(
   });
 
   useEffect(() => {
-    if (!uid) {
+    if (!uid || !auth?.currentUser) {
       setLiveProfile(null);
       return;
     }

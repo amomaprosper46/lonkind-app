@@ -31,6 +31,10 @@ import {
   Loader2,
   Scissors,
   Store,
+  Flag,
+  VolumeX,
+  Volume2,
+  Ban,
 } from 'lucide-react';
 import type { Post, ReactionType } from './post-card';
 import PostCard from './post-card';
@@ -52,8 +56,8 @@ const CreatorMediaKitModal = dynamic(() => import('./creator-media-kit-modal'), 
 import type { CurrentUser } from './social-dashboard';
 import UnifiedReportDialog from './unified-report-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { collection, onSnapshot, doc, updateDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { collection, onSnapshot, doc, updateDoc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import { buildCanonicalShareUrl } from '@/lib/share-url';
 import { Input } from '@/components/ui/input';
@@ -96,6 +100,7 @@ interface ProfileViewProps {
   onOpenSettings?: () => void;
   onWatchLive?: (hostUid: string) => void;
   onStartScheduledLive?: (event: ScheduledStreamDoc) => void;
+  isGuest?: boolean;
 }
 
 const formatCount = (num: number = 0) => {
@@ -175,20 +180,55 @@ const ProfileView = ({
   onOpenSettings,
   onWatchLive,
   onStartScheduledLive,
+  isGuest = false,
 }: ProfileViewProps) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isMediaKitOpen, setIsMediaKitOpen] = useState(false);
   const [isFriendsDialogOpen, setIsFriendsDialogOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
+  const [isBlockedByViewer, setIsBlockedByViewer] = useState(false);
+  const [isBlockedByTarget, setIsBlockedByTarget] = useState(false);
+  const [isMutedByViewer, setIsMutedByViewer] = useState(false);
+  const [isSafetyActionBusy, setIsSafetyActionBusy] = useState(false);
   const [friendsList, setFriendsList] = useState<any[]>([]);
   const [isApprovedFollower, setIsApprovedFollower] = useState(false);
   const [isLoadingFriends, setIsLoadingFriends] = useState(true);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
   const [activeProfileTab, setActiveProfileTab] = useState<string>('posts');
 
+  // Monitor mutual block & mute status between viewer and profile owner
+  useEffect(() => {
+    if (!user?.uid || !currentUser?.uid || isCurrentUser || isGuest) {
+      setIsBlockedByViewer(false);
+      setIsBlockedByTarget(false);
+      setIsMutedByViewer(false);
+      return;
+    }
+    const unsubViewerBlock = onSnapshot(
+      doc(db, 'users', currentUser.uid, 'blockedUsers', user.uid),
+      (snap) => setIsBlockedByViewer(snap.exists()),
+      () => {}
+    );
+    const unsubTargetBlock = onSnapshot(
+      doc(db, 'blocks', `${user.uid}_${currentUser.uid}`),
+      (snap) => setIsBlockedByTarget(snap.exists()),
+      () => {}
+    );
+    const unsubMute = onSnapshot(
+      doc(db, 'users', currentUser.uid, 'mutedUsers', user.uid),
+      (snap) => setIsMutedByViewer(snap.exists()),
+      () => {}
+    );
+    return () => {
+      unsubViewerBlock();
+      unsubTargetBlock();
+      unsubMute();
+    };
+  }, [user?.uid, currentUser?.uid, isCurrentUser]);
+
   // Check real-time if currentUser is in this creator's `followers` subcollection
   useEffect(() => {
-    if (!user?.uid || !currentUser?.uid || isCurrentUser) {
+    if (!user?.uid || !currentUser?.uid || isCurrentUser || isGuest) {
       setIsApprovedFollower(isCurrentUser);
       return;
     }
@@ -198,11 +238,15 @@ const ProfileView = ({
       () => setIsApprovedFollower(false)
     );
     return () => unsub();
-  }, [user?.uid, currentUser?.uid, isCurrentUser]);
+  }, [user?.uid, currentUser?.uid, isCurrentUser, isGuest]);
 
-  // Real-time subscription to user's friends subcollection so count & Friends tab are always accurate
+  // Real-time subscription to user's friends subcollection so count & Friends tab are always accurate (signed-in only per firestore.rules)
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid || !currentUser?.uid || isGuest) {
+      setFriendsList([]);
+      setIsLoadingFriends(false);
+      return;
+    }
     setIsLoadingFriends(true);
     const friendsRef = collection(db, 'users', user.uid, 'friends');
     const unsub = onSnapshot(
@@ -216,7 +260,7 @@ const ProfileView = ({
       }
     );
     return () => unsub();
-  }, [user?.uid]);
+  }, [user?.uid, currentUser?.uid, isGuest]);
 
   const isCallerAdmin =
     currentUser?.name?.trim().toLowerCase() === 'lonkind' ||
@@ -267,6 +311,103 @@ const ProfileView = ({
     setIsFriendsDialogOpen(true);
   };
 
+  const handleToggleBlock = async () => {
+    if (!currentUser?.uid || !user?.uid || isCurrentUser) return;
+    setIsSafetyActionBusy(true);
+    const nextBlocked = !isBlockedByViewer;
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => '');
+      if (token) {
+        await fetch('/api/privacy/followers', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action: nextBlocked ? 'block_user' : 'unblock_user',
+            targetUid: user.uid,
+          }),
+        }).catch(() => null);
+      }
+      const userBlockRef = doc(db, 'users', currentUser.uid, 'blockedUsers', user.uid);
+      const topBlockRef = doc(db, 'blocks', `${currentUser.uid}_${user.uid}`);
+      if (nextBlocked) {
+        await Promise.all([
+          setDoc(userBlockRef, {
+            uid: user.uid,
+            name: user.name || 'User',
+            handle: user.handle || '',
+            avatarUrl: user.avatarUrl || '',
+            timestamp: serverTimestamp(),
+          }),
+          setDoc(topBlockRef, {
+            id: `${currentUser.uid}_${user.uid}`,
+            blocker_id: currentUser.uid,
+            blocked_id: user.uid,
+            created_at: serverTimestamp(),
+          }),
+        ]);
+        toast({
+          title: 'User Blocked',
+          description: `@${user.handle} cannot view your profile, comment, or message you.`,
+        });
+      } else {
+        await Promise.all([
+          deleteDoc(userBlockRef),
+          deleteDoc(topBlockRef).catch(() => {}),
+        ]);
+        toast({
+          title: 'User Unblocked',
+          description: `You unblocked @${user.handle}.`,
+        });
+      }
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Could not update block status. Please try again.',
+      });
+    } finally {
+      setIsSafetyActionBusy(false);
+    }
+  };
+
+  const handleToggleMute = async () => {
+    if (!currentUser?.uid || !user?.uid || isCurrentUser) return;
+    setIsSafetyActionBusy(true);
+    const nextMuted = !isMutedByViewer;
+    try {
+      const muteRef = doc(db, 'users', currentUser.uid, 'mutedUsers', user.uid);
+      if (nextMuted) {
+        await setDoc(muteRef, {
+          uid: user.uid,
+          name: user.name || 'User',
+          handle: user.handle || '',
+          timestamp: serverTimestamp(),
+        });
+        toast({
+          title: 'User Muted',
+          description: `Posts from @${user.handle} will be hidden from your feed.`,
+        });
+      } else {
+        await deleteDoc(muteRef);
+        toast({
+          title: 'User Unmuted',
+          description: `Posts from @${user.handle} can appear in your feed again.`,
+        });
+      }
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Could not update mute setting.',
+      });
+    } finally {
+      setIsSafetyActionBusy(false);
+    }
+  };
+
   const handleProfileUpdate = async (data: ProfileData) => {
     const success = await onUpdateProfile(data);
     if (success) {
@@ -275,8 +416,11 @@ const ProfileView = ({
     return success;
   };
 
-  const mediaPosts = posts.filter((post) => post.imageUrl || post.videoUrl);
-  const totalReactionsReceived = posts.reduce((acc, post) => {
+  const visiblePosts = isBlockedByViewer || isBlockedByTarget
+    ? []
+    : posts.filter((p) => !(p as any).isHidden || isCurrentUser);
+  const mediaPosts = visiblePosts.filter((post) => post.imageUrl || post.videoUrl);
+  const totalReactionsReceived = visiblePosts.reduce((acc, post) => {
     if (!post.reactions) return acc;
     return acc + Object.values(post.reactions).reduce((sum, n) => sum + (Number(n) || 0), 0);
   }, 0);
@@ -449,7 +593,7 @@ const ProfileView = ({
 
             {/* Action Buttons Row */}
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {!isCurrentUser && (
+              {!isCurrentUser && !isBlockedByViewer && !isBlockedByTarget && (
                 <>
                   <Button variant="outline" onClick={onMessage} className="rounded-xl font-semibold">
                     <MessageSquare className="mr-2 h-4 w-4 text-indigo-400" /> Message
@@ -475,7 +619,7 @@ const ProfileView = ({
                 </>
               )}
 
-              <RelationshipButton />
+              {(!isBlockedByViewer && !isBlockedByTarget) && <RelationshipButton />}
 
               {isCurrentUser && (
                 <Button
@@ -513,7 +657,7 @@ const ProfileView = ({
                   </TooltipContent>
                 </Tooltip>
 
-                {(!isCurrentUser || isCallerAdmin) && (
+                {((!isCurrentUser && !isGuest) || isCallerAdmin) && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="outline" size="icon" className="rounded-xl">
@@ -524,18 +668,33 @@ const ProfileView = ({
                       {!isCurrentUser && (
                         <>
                           <DropdownMenuItem onClick={() => setIsReportOpen(true)} className="cursor-pointer">
-                            Report User
+                            <Flag className="mr-2 h-4 w-4" />
+                            Report
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={handleToggleMute}
+                            disabled={isSafetyActionBusy}
+                            className="cursor-pointer"
+                          >
+                            {isMutedByViewer ? (
+                              <>
+                                <Volume2 className="mr-2 h-4 w-4" />
+                                Unmute User
+                              </>
+                            ) : (
+                              <>
+                                <VolumeX className="mr-2 h-4 w-4" />
+                                Mute User
+                              </>
+                            )}
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             className="text-destructive cursor-pointer"
-                            onClick={() =>
-                              toast({
-                                title: 'User Blocked',
-                                description: 'You will no longer see content from this user.',
-                              })
-                            }
+                            onClick={handleToggleBlock}
+                            disabled={isSafetyActionBusy}
                           >
-                            Block User
+                            <Ban className="mr-2 h-4 w-4" />
+                            {isBlockedByViewer ? 'Unblock User' : 'Block User'}
                           </DropdownMenuItem>
                         </>
                       )}
@@ -719,9 +878,28 @@ const ProfileView = ({
 
         {/* TAB 1: POSTS */}
         <TabsContent value="posts" className="mt-0 space-y-4 focus-visible:outline-none">
-          {posts.length > 0 ? (
+          {isBlockedByTarget || isBlockedByViewer ? (
+            <Card className="rounded-2xl border-border/60">
+              <CardContent className="p-10 text-center text-muted-foreground space-y-3">
+                <Ban className="h-10 w-10 mx-auto text-destructive/60" />
+                <CardTitle className="text-lg">
+                  {isBlockedByViewer ? `You blocked @${user.handle}` : 'Profile Unavailable'}
+                </CardTitle>
+                <CardDescription>
+                  {isBlockedByViewer
+                    ? 'You will not see posts or receive messages from this user. You can also manage blocked accounts in Settings.'
+                    : 'You cannot view posts, comment, or message this user.'}
+                </CardDescription>
+                {isBlockedByViewer && (
+                  <Button variant="outline" size="sm" onClick={handleToggleBlock} disabled={isSafetyActionBusy}>
+                    Unblock @{user.handle}
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          ) : visiblePosts.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {posts.map((post) => (
+              {visiblePosts.map((post) => (
                 <PostCard
                   key={post.id}
                   post={post}

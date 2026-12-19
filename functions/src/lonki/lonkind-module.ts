@@ -15,7 +15,7 @@ export const LONKIND_KNOWLEDGE_TOPICS = {
     content: [
       "- **18+ Global Requirement**: Lonkind (https://lonkind.com), operated worldwide by Lonkind Technologies, is strictly for users aged 18 and older.",
       "- **Real-Name Policy**: Accounts require a genuine First and Last Name.",
-      "- **Verified @gmail.com Signup & Phone Verification**: New members sign up with a verified @gmail.com email address (confirmed via a 6-digit verification code sent to Gmail) and complete phone verification to keep the community safe and authentic.",
+      "- **Verified Email Signup & Phone Verification**: New members sign up with a verified non-disposable email address (Gmail, Yahoo, Outlook, iCloud, etc. confirmed via a 6-digit verification code) and complete phone verification to keep the community safe and authentic.",
       "- **Private Account & Follow Requests**: Users can toggle Private Account on or off anytime in **Settings -> Privacy & Followers** to approve or decline Follow Requests and manage blocked/muted accounts.",
     ].join("\n"),
   },

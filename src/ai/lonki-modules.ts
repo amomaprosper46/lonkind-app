@@ -41,7 +41,7 @@ export const LONKIND_HOST_MODULES: LonkiPromptModule[] = [
     title: 'Lonkind Account, Eligibility & Privacy',
     content:
       '- Lonkind (https://lonkind.com), operated worldwide by Lonkind Technologies, is strictly 18+.\n' +
-      '- Requires real First & Last Name, verified @gmail.com email address (6-digit code), and phone verification.\n' +
+      '- Requires real First & Last Name, verified active email address (Gmail, Yahoo, Outlook, iCloud, etc. — no disposable emails), and phone verification.\n' +
       '- Private Account & Follow Requests can be toggled anytime in Settings -> Privacy & Followers.',
   },
   {

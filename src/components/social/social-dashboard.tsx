@@ -1517,7 +1517,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     const handleUnblockUser = async (uid: string) => {
         if (!currentUser) return;
         try {
-            await deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid));
+            await Promise.all([
+                deleteDoc(doc(db, 'users', currentUser.uid, 'blockedUsers', uid)),
+                deleteDoc(doc(db, 'blocks', `${currentUser.uid}_${uid}`)).catch(() => {}),
+            ]);
             setBlockedUsers((prev) => prev.filter((b) => b.uid !== uid));
         } catch (error) {
             console.error("Error unblocking user:", error);
@@ -2048,6 +2051,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                     onDeletePost={handleDeletePost}
                                     onReportPost={handleReportPost}
                                     onMuteUser={handleMuteUser}
+                                    mutedUids={mutedUidsSet}
+                                    blockedUids={blockedUidsSet}
                                     activeHashtag={activeHashtag}
                                     onClearHashtag={handleClearHashtag}
                                     onWatchLive={(hostUid) => {
@@ -2139,6 +2144,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                     onComment={(post) => setSelectedPostForComments(post)}
                                     onSavePost={handleSavePost}
                                     onDeletePost={handleDeletePost}
+                                    blockedUids={blockedUidsSet}
+                                    mutedUids={mutedUidsSet}
                                 />
                             </div>
                         )}
@@ -2437,6 +2444,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     onOpenChange={(open) => !open && setSelectedPostForComments(null)}
                     onCommentSubmit={handleComment}
                     currentUser={currentUser}
+                    blockedUids={blockedUidsSet}
                 />
             )}
         </div>

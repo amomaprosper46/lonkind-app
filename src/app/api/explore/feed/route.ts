@@ -211,7 +211,9 @@ export async function POST(request: Request) {
       });
     }
 
-    const candidates = Array.from(rawCandidatesMap.values());
+    const candidates = Array.from(rawCandidatesMap.values()).filter(
+      (c) => c?.isHidden !== true && c?.moderationStatus !== 'hidden'
+    );
 
     // 3. Rank and Diversify Candidates
     const rankedBatch = rankAndDiversifyPosts(candidates, profile, {

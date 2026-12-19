@@ -14,14 +14,17 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  const notificationTitle = payload?.notification?.title || 'Lonkind';
+  const notificationTitle = payload?.notification?.title || payload?.data?.title || 'Lonkind';
+  const data = payload?.data || {};
   const notificationOptions = {
-    body: payload?.notification?.body || '',
-    icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-72x72.png',
+    body: payload?.notification?.body || data.body || '',
+    icon: '/logo.png?v=5',
+    badge: '/logo.png?v=5',
+    vibrate: [150, 75, 150],
+    tag: data.notificationId || data.type || 'lonkind-alert',
+    renotify: true,
     // Deep-link data for click navigation
-    data: payload?.data || {},
-    // Show notification even if app is in focus (handled by foreground listener normally)
+    data,
     requireInteraction: false,
   };
 
@@ -35,15 +38,21 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification.data || {};
   let targetUrl = data.url || '/';
 
-  // Fallback for older notifications that didn't send data.url
+  // Fallback for notifications that didn't send an explicit data.url
   if (!data.url) {
-    if (data.type === 'new_comment' || data.type === 'new_reaction') {
+    if (data.type === 'new_comment' || data.type === 'new_reaction' || data.type === 'new_like') {
       targetUrl = '/?view=home';
     } else if (data.type === 'new_message' && data.conversationId) {
-      targetUrl = `/?view=messages&conversationId=${data.conversationId}`;
+      targetUrl = `/?view=messages&conversationId=${encodeURIComponent(data.conversationId)}`;
     } else if (data.type === 'new_follower' || data.type === 'friend_request') {
       targetUrl = '/?view=friends';
-    } else if (data.type === 'payout_approved' || data.type === 'payout_rejected') {
+    } else if (
+      data.type === 'payout_approved' ||
+      data.type === 'payout_rejected' ||
+      data.type === 'gift_received' ||
+      data.type === 'coin_gift' ||
+      data.type === 'tip_received'
+    ) {
       targetUrl = '/?view=wallet';
     } else if (data.type === 'scheduled_live_started' && data.hostUid) {
       targetUrl = `/?view=live&host=${encodeURIComponent(data.hostUid)}`;

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Copy, Trash2, Edit, MoreHorizontal } from 'lucide-react';
+import { Copy, Trash2, Edit, MoreHorizontal, Flag } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 
 interface MessageActionMenuProps {
@@ -11,6 +11,7 @@ interface MessageActionMenuProps {
   onDeleteForAll?: () => void; // optional, only for sender
   onEdit: () => void;
   onMore: () => void;
+  onReport?: () => void;
   isSender?: boolean;
 }
 
@@ -22,6 +23,7 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   onDeleteForAll,
   onEdit,
   onMore,
+  onReport,
   isSender,
 }) => {
   return (
@@ -40,6 +42,11 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
           {isSender && onDeleteForAll && (
             <Button variant="ghost" onClick={onDeleteForAll} className="justify-start">
               <Trash2 className="mr-2 h-4 w-4" /> Delete for everyone
+            </Button>
+          )}
+          {!isSender && onReport && (
+            <Button variant="ghost" onClick={onReport} className="justify-start text-destructive hover:text-destructive">
+              <Flag className="mr-2 h-4 w-4" /> Report Message
             </Button>
           )}
           <Button variant="ghost" onClick={onEdit} className="justify-start">

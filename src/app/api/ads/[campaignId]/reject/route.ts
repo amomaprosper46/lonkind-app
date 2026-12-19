@@ -35,7 +35,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(
   req: NextRequest,
-  context: { params: { campaignId: string } }
+  context: { params: Promise<{ campaignId: string }> }
 ) {
   const authCheck = await verifySuperAdminRequest(req);
   if (!authCheck.authorized) {
@@ -53,7 +53,8 @@ export async function POST(
   }
 
   try {
-    const campaignId = String(context?.params?.campaignId || '').trim();
+    const { campaignId: rawCampaignId } = await context.params;
+    const campaignId = String(rawCampaignId || '').trim();
     if (!campaignId) {
       return NextResponse.json({ error: 'Missing campaignId.' }, { status: 400 });
     }
@@ -341,8 +342,12 @@ export async function POST(
           .doc();
         tx.set(notifRef, {
           type: 'ad_rejected',
-          title: 'Promotion Not Approved — Coins Refunded',
-          message: `Your promotion "${data.title || 'Post'}" was not approved (${reason}). ${coinsToRefund.toLocaleString()} Coins have been refunded to your wallet.`,
+          title: isAdCreditPaid
+            ? 'Promotion Not Approved — Ads Credit Refunded'
+            : 'Promotion Not Approved — Coins Refunded',
+          message: isAdCreditPaid
+            ? `Your promotion "${data.title || 'Post'}" was not approved (${reason}). $${adCreditRefundUsd.toFixed(2)} USD has been refunded to your Ads Credit balance.`
+            : `Your promotion "${data.title || 'Post'}" was not approved (${reason}). ${coinsToRefund.toLocaleString()} Coins have been refunded to your wallet.`,
           campaignId,
           refundId,
           reason,

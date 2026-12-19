@@ -1,85 +1,728 @@
 import { z } from 'zod';
 
-export const GMAIL_ONLY_ERROR =
-  'Please use a valid @gmail.com address. Temporary or non-Gmail emails are not allowed.';
+export const EMAIL_VALIDATION_ERROR =
+  'Please enter a valid, active email address (e.g., Gmail, Yahoo, Outlook, iCloud, or work email). Disposable or temporary emails are not allowed.';
 
-export const GMAIL_ALIAS_ERROR =
-  'Gmail "+" aliases (e.g., name+1@gmail.com) are not allowed. Please use your primary @gmail.com address.';
+export const EMAIL_DISPOSABLE_ERROR =
+  'Temporary or disposable email addresses are not allowed. Please use a permanent personal or work email (e.g., Gmail, Yahoo, Outlook, iCloud).';
 
-export type GmailValidationResult =
+export const EMAIL_PLUS_ALIAS_ERROR =
+  'Email "+" aliases (e.g., name+1@example.com) are not allowed. Please use your primary email address.';
+
+// Backwards-compatible constant aliases retained so existing imports continue working smoothly.
+export const GMAIL_ONLY_ERROR = EMAIL_VALIDATION_ERROR;
+export const GMAIL_ALIAS_ERROR = EMAIL_PLUS_ALIAS_ERROR;
+
+export type LegitEmailValidationResult =
   | { valid: true; normalizedEmail: string; canonicalEmail: string }
   | { valid: false; error: string };
 
+export type GmailValidationResult = LegitEmailValidationResult;
+
 const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const GMAIL_LOCAL_PART_REGEX = /^[a-z0-9](?:[a-z0-9.]*[a-z0-9])?$/;
+const LOCAL_PART_REGEX = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
+const DOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const TLD_REGEX = /^[a-z]{2,24}$/;
+
+const RESERVED_OR_INVALID_DOMAINS = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'local',
+  'invalid',
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'test.local',
+]);
 
 /**
- * Strictly validates and normalizes a Google Gmail (@gmail.com) address.
- * - Normalizes via trim().toLowerCase()
- * - Rejects all non-gmail.com domains (including @googlemail.com, @yahoo.com,
- *   @outlook.com, custom domains, and all disposable/temp email domains)
- * - Rejects '+' sub-address aliases (e.g. username+1@gmail.com)
- * - Computes canonicalEmail by stripping dots from the local part
- *   (john.doe@gmail.com -> johndoe@gmail.com) for duplicate-account prevention
+ * Curated blocklist of known disposable, temporary, throwaway, and burner email providers.
+ * Checked both by exact domain match and parent-domain suffix match (blocks subdomains too).
+ * Legitimate consumer & custom domains (Gmail, Yahoo, Outlook/Hotmail, iCloud, Proton, AOL,
+ * Zoho, Fastmail, company, university, and country TLDs) are all permitted.
  */
-export function validateStrictGmail(rawInput: string): GmailValidationResult {
+export const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  '0-mail.com',
+  '0815.ru',
+  '0clickemail.com',
+  '0wnd.net',
+  '0wnd.org',
+  '10mail.org',
+  '10minut.com.pl',
+  '10minutemail.co.uk',
+  '10minutemail.co.za',
+  '10minutemail.com',
+  '10minutemail.de',
+  '10minutemail.net',
+  '10minutemail.org',
+  '10minmail.com',
+  '123-m.com',
+  '1chuan.com',
+  '1pad.de',
+  '20email.it',
+  '20mail.in',
+  '20minutemail.com',
+  '2prong.com',
+  '30minutemail.com',
+  '33mail.com',
+  '3d-painting.com',
+  '4warding.com',
+  '4warding.net',
+  '4warding.org',
+  '60minutemail.com',
+  '675hosting.com',
+  '6url.com',
+  '75hosting.com',
+  '7tags.com',
+  '9ox.net',
+  'a-bc.net',
+  'agedmail.com',
+  'ajaxapp.net',
+  'amilegit.com',
+  'amiri.net',
+  'amiriindustries.com',
+  'anonbox.net',
+  'anonymbox.com',
+  'antichef.com',
+  'antichef.net',
+  'antispam.de',
+  'armyspy.com',
+  'baxomale.ht.cx',
+  'beefmilk.com',
+  'binkmail.com',
+  'bio-muesli.net',
+  'bobmail.info',
+  'bodhi.lawlita.com',
+  'bofthew.com',
+  'brefmail.com',
+  'broadbandninja.com',
+  'bsnow.net',
+  'bugmenot.com',
+  'bumpymail.com',
+  'burner.kiwi',
+  'burnermail.io',
+  'casualdx.com',
+  'centermail.com',
+  'centermail.net',
+  'chammy.info',
+  'cheatmail.de',
+  'chogmail.com',
+  'choicemail1.com',
+  'cool.fr.nf',
+  'courriel.fr.nf',
+  'courrieltemporaire.com',
+  'crazymailing.com',
+  'cubiclink.com',
+  'curryworld.de',
+  'cust.in',
+  'cuvox.de',
+  'dacoolest.com',
+  'dandikmail.com',
+  'dayrep.com',
+  'dcemail.com',
+  'deadaddress.com',
+  'deadspam.com',
+  'delikkt.de',
+  'despam.it',
+  'despammed.com',
+  'devnullmail.com',
+  'dfgh.net',
+  'digitalsanctuary.com',
+  'discard.email',
+  'discardmail.com',
+  'discardmail.de',
+  'disposable-email.ml',
+  'disposableaddress.com',
+  'disposableemailaddresses.com',
+  'disposableinbox.com',
+  'dispose.it',
+  'disposeamail.com',
+  'disposemail.com',
+  'dispostable.com',
+  'dm.w3internet.co.uk',
+  'dodgeit.com',
+  'dodgit.com',
+  'dodgit.org',
+  'donemail.ru',
+  'dontreg.com',
+  'dontsendmespam.de',
+  'dropmail.me',
+  'dump-email.info',
+  'dumpandjunk.com',
+  'dumpmail.de',
+  'dumpyemail.com',
+  'e4ward.com',
+  'easytrashmail.com',
+  'einrot.com',
+  'email60.com',
+  'emaildienst.de',
+  'emailgo.de',
+  'emailias.com',
+  'emailigo.de',
+  'emailinfive.com',
+  'emaillime.com',
+  'emailmiser.com',
+  'emailondeck.com',
+  'emailsensei.com',
+  'emailtemporario.com.br',
+  'emailto.de',
+  'emailwarden.com',
+  'emailx.at.hm',
+  'emailxfer.com',
+  'emz.net',
+  'enterto.com',
+  'ephemail.net',
+  'etempmail.com',
+  'etranquil.com',
+  'etranquil.net',
+  'etranquil.org',
+  'explodemail.com',
+  'fakeinbox.com',
+  'fakeinformation.com',
+  'fakemail.fr',
+  'fakemailgenerator.com',
+  'fakemailz.com',
+  'fastacura.com',
+  'fastchevy.com',
+  'fastchrysler.com',
+  'fastkawasaki.com',
+  'fastmazda.com',
+  'fastmitsubishi.com',
+  'fastnissan.com',
+  'fastsubaru.com',
+  'fastsuzuki.com',
+  'fasttoyota.com',
+  'fastyamaha.com',
+  'filzmail.com',
+  'fizmail.com',
+  'fleckens.hu',
+  'fr33mail.info',
+  'frapmail.com',
+  'front14.org',
+  'fux0ringduh.com',
+  'garliclife.com',
+  'get1mail.com',
+  'get2mail.fr',
+  'getairmail.com',
+  'getmails.eu',
+  'getnada.com',
+  'getonemail.com',
+  'getonemail.net',
+  'ghosttexter.de',
+  'girlsundertheinfluence.com',
+  'gishpuppy.com',
+  'great-host.in',
+  'greensloth.com',
+  'grr.la',
+  'gsrv.co.uk',
+  'guerrillamail.biz',
+  'guerrillamail.com',
+  'guerrillamail.de',
+  'guerrillamail.info',
+  'guerrillamail.net',
+  'guerrillamail.org',
+  'guerrillamailblock.com',
+  'gustr.com',
+  'h.mintemail.com',
+  'h8s.org',
+  'haltospam.com',
+  'harakirimail.com',
+  'hatespam.org',
+  'hidemail.de',
+  'hochsitze.com',
+  'hotpop.com',
+  'hulapla.de',
+  'ieatspam.eu',
+  'ieatspam.info',
+  'ihateyoualot.info',
+  'iheartspam.org',
+  'imails.info',
+  'inboxbear.com',
+  'inboxclean.com',
+  'inboxclean.org',
+  'incognitomail.com',
+  'incognitomail.net',
+  'incognitomail.org',
+  'insorg-mail.info',
+  'ipoo.org',
+  'irish2me.com',
+  'iwi.net',
+  'jetable.com',
+  'jetable.fr.nf',
+  'jetable.net',
+  'jetable.org',
+  'jnxjn.com',
+  'jourrapide.com',
+  'jsrsolutions.com',
+  'junk1e.com',
+  'kasmail.com',
+  'kaspop.com',
+  'keepmymail.com',
+  'killmail.com',
+  'killmail.net',
+  'kir.ch.tc',
+  'klassmaster.com',
+  'klassmaster.net',
+  'klzlk.com',
+  'kulturbetrieb.info',
+  'kurzepost.de',
+  'letthemeatspam.com',
+  'lhsdv.com',
+  'lifebyfood.com',
+  'link2mail.net',
+  'litedrop.com',
+  'lol.ovpn.to',
+  'lookugly.com',
+  'lopl.co.cc',
+  'lortemail.dk',
+  'lr78.com',
+  'lroid.com',
+  'm4ilweb.info',
+  'maboard.com',
+  'mail-temporaire.fr',
+  'mail.by',
+  'mail.gw',
+  'mail.mezimages.net',
+  'mail.tm',
+  'mail2rss.org',
+  'mail333.com',
+  'mail4trash.com',
+  'mailbidon.com',
+  'mailblocks.com',
+  'mailbucket.org',
+  'mailcat.biz',
+  'mailcatch.com',
+  'maildrop.cc',
+  'maileater.com',
+  'mailexpire.com',
+  'mailfa.tk',
+  'mailforspam.com',
+  'mailfreeonline.com',
+  'mailguard.me',
+  'mailimate.com',
+  'mailin8r.com',
+  'mailinater.com',
+  'mailinator.com',
+  'mailinator.net',
+  'mailinator.org',
+  'mailinator2.com',
+  'mailincubator.com',
+  'mailismagic.com',
+  'mailme.ir',
+  'mailme.lv',
+  'mailmetrash.com',
+  'mailmoat.com',
+  'mailnator.com',
+  'mailnesia.com',
+  'mailnull.com',
+  'mailsac.com',
+  'mailscrap.com',
+  'mailshell.com',
+  'mailsiphon.com',
+  'mailslite.com',
+  'mailtemp.info',
+  'mailtemp.net',
+  'mailtothis.com',
+  'mailzilla.com',
+  'mailzilla.org',
+  'makemetheking.com',
+  'manybrain.com',
+  'mbx.cc',
+  'mega.zik.dj',
+  'meinspamschutz.de',
+  'meltmail.com',
+  'messagebeamer.de',
+  'mierdamail.com',
+  'mintemail.com',
+  'mjukglass.nu',
+  'moakt.com',
+  'mobi.web.id',
+  'moburl.com',
+  'mohmal.com',
+  'moncourrier.fr.nf',
+  'monemail.fr.nf',
+  'monmail.fr.nf',
+  'mt2009.com',
+  'mt2014.com',
+  'mt2015.com',
+  'mvrht.net',
+  'mx0.wwwnew.eu',
+  'mycleaninbox.net',
+  'mypartyclip.de',
+  'myphantomemail.com',
+  'myspaceinc.com',
+  'myspaceinc.net',
+  'myspaceinc.org',
+  'myspacepimpedup.com',
+  'myspamless.com',
+  'mytemp.email',
+  'mytrashmail.com',
+  'nada.email',
+  'neomailbox.com',
+  'nepwk.com',
+  'nervmich.net',
+  'nervtmich.net',
+  'netmails.com',
+  'netmails.net',
+  'netzidiot.de',
+  'neverbox.com',
+  'no-spam.ws',
+  'nobulk.com',
+  'noclickemail.com',
+  'nogmailspam.info',
+  'nomail.xl.cx',
+  'nomail2me.com',
+  'nomorespamemails.com',
+  'nospam.ze.tc',
+  'nospam4.us',
+  'nospamfor.us',
+  'nospamthanks.info',
+  'notmailinator.com',
+  'nowmymail.com',
+  'nurfuerspam.de',
+  'nus.edu.sg',
+  'nwldx.com',
+  'objectmail.com',
+  'obobbo.com',
+  'oneoffemail.com',
+  'onewaymail.com',
+  'online.ms',
+  'oopi.org',
+  'ordinaryamerican.net',
+  'otherinbox.com',
+  'ourklips.com',
+  'outlawspam.com',
+  'ovpn.to',
+  'owlpic.com',
+  'ownmail.net',
+  'pancakemail.com',
+  'pimpedupmyspace.com',
+  'pjjkp.com',
+  'politikerclub.de',
+  'poofy.org',
+  'pookmail.com',
+  'pokemail.net',
+  'privacy.net',
+  'proxymail.eu',
+  'prtnx.com',
+  'punkass.com',
+  'putthisinyourspamdatabase.com',
+  'quickinbox.com',
+  'rcpt.at',
+  'reallymymail.com',
+  'recode.me',
+  'recursor.net',
+  'regbypass.com',
+  'regbypass.comsafe-mail.net',
+  'rejectmail.com',
+  'rhyta.com',
+  'rklips.com',
+  'rmqkr.net',
+  'rppkn.com',
+  'rtrtr.com',
+  's0ny.net',
+  'safe-mail.net',
+  'safersignup.de',
+  'safetymail.info',
+  'safetypost.de',
+  'sandelf.de',
+  'saynotospams.com',
+  'selfdestructingmail.com',
+  'sendspamhere.com',
+  'sharklasers.com',
+  'shiftmail.com',
+  'shitmail.me',
+  'shortmail.net',
+  'sibmail.com',
+  'skeefmail.com',
+  'slaskpost.se',
+  'slopsbox.com',
+  'smellfear.com',
+  'snakemail.com',
+  'sneakemail.com',
+  'snkmail.com',
+  'sofimail.com',
+  'sofort-mail.de',
+  'sogetthis.com',
+  'soodonims.com',
+  'spam.la',
+  'spam.su',
+  'spam4.me',
+  'spamavert.com',
+  'spambob.com',
+  'spambob.net',
+  'spambob.org',
+  'spambog.com',
+  'spambog.de',
+  'spambog.ru',
+  'spambox.info',
+  'spambox.irishspringrealty.com',
+  'spambox.us',
+  'spamcannon.com',
+  'spamcannon.net',
+  'spamcero.com',
+  'spamcon.org',
+  'spamcorptastic.com',
+  'spamcowboy.com',
+  'spamcowboy.net',
+  'spamcowboy.org',
+  'spamday.com',
+  'spamex.com',
+  'spamfree.eu',
+  'spamfree24.com',
+  'spamfree24.de',
+  'spamfree24.eu',
+  'spamfree24.info',
+  'spamfree24.net',
+  'spamfree24.org',
+  'spamgoes.in',
+  'spamgourmet.com',
+  'spamgourmet.net',
+  'spamgourmet.org',
+  'spamherelots.com',
+  'spamhereplease.com',
+  'spamhole.com',
+  'spamify.com',
+  'spaminator.de',
+  'spamkill.info',
+  'spaml.com',
+  'spaml.de',
+  'spammotel.com',
+  'spamobox.com',
+  'spamoff.de',
+  'spamslicer.com',
+  'spamspot.com',
+  'spamthis.co.uk',
+  'spamthisplease.com',
+  'spamtrail.com',
+  'supergreatmail.com',
+  'supermailer.jp',
+  'superrito.com',
+  'suremail.info',
+  'tagyourself.com',
+  'teewars.org',
+  'teleosaurs.xyz',
+  'teleworm.com',
+  'teleworm.us',
+  'temp-mail.com',
+  'temp-mail.de',
+  'temp-mail.io',
+  'temp-mail.org',
+  'temp-mail.ru',
+  'tempail.com',
+  'tempalias.com',
+  'tempe-mail.com',
+  'tempemail.biz',
+  'tempemail.co.za',
+  'tempemail.com',
+  'tempemail.net',
+  'tempinbox.co.uk',
+  'tempinbox.com',
+  'tempinbox.xyz',
+  'tempmail.co',
+  'tempmail.com',
+  'tempmail.de',
+  'tempmail.eu',
+  'tempmail.it',
+  'tempmail.net',
+  'tempmail2.com',
+  'tempmaildemo.com',
+  'tempmailer.com',
+  'tempmailer.de',
+  'tempomail.fr',
+  'temporarily.de',
+  'temporarioemail.com.br',
+  'temporaryemail.net',
+  'temporaryforwarding.com',
+  'temporaryinbox.com',
+  'temporarymailaddress.com',
+  'thanksnospam.info',
+  'thankyou2010.com',
+  'thisisnotmyrealemail.com',
+  'throwam.com',
+  'throwawayemailaddress.com',
+  'throwawaymail.com',
+  'tilien.com',
+  'tmailinator.com',
+  'tmailor.com',
+  'tmpmail.net',
+  'tmpmail.org',
+  'tradermail.info',
+  'trash-amil.com',
+  'trash-mail.at',
+  'trash-mail.com',
+  'trash-mail.de',
+  'trash2009.com',
+  'trashemail.de',
+  'trashmail.at',
+  'trashmail.com',
+  'trashmail.de',
+  'trashmail.me',
+  'trashmail.net',
+  'trashmail.org',
+  'trashmail.ws',
+  'trashmailer.com',
+  'trashymail.com',
+  'trashymail.net',
+  'trillianpro.com',
+  'turual.com',
+  'twinmail.de',
+  'tyldd.com',
+  'uggsrock.com',
+  'upliftnow.com',
+  'uplipht.com',
+  'venompen.com',
+  'veryrealemail.com',
+  'viditag.com',
+  'viewcastmedia.com',
+  'viewcastmedia.net',
+  'viewcastmedia.org',
+  'webm4il.info',
+  'wegwerfadresse.de',
+  'wegwerfemail.com',
+  'wegwerfemail.de',
+  'wegwerfmail.de',
+  'wegwerfmail.net',
+  'wegwerfmail.org',
+  'wetrainbayarea.com',
+  'wetrainbayarea.org',
+  'wh4f.org',
+  'whyspam.me',
+  'willselfdestruct.com',
+  'winemaven.info',
+  'wronghead.com',
+  'wuzup.net',
+  'wuzupmail.net',
+  'www.e4ward.com',
+  'www.gishpuppy.com',
+  'www.mailinator.com',
+  'wwwnew.eu',
+  'xagloo.com',
+  'xemaps.com',
+  'xents.com',
+  'xmaily.com',
+  'xoxy.net',
+  'yep.it',
+  'yogamaven.com',
+  'yopmail.com',
+  'yopmail.fr',
+  'yopmail.gq',
+  'yopmail.net',
+  'yuurok.com',
+  'zehnminutenmail.de',
+  'zippymail.info',
+  'zoemail.com',
+  'zoemail.net',
+  'zoemail.org',
+]);
+
+/**
+ * Checks whether an email domain (or any parent suffix, e.g. sub.mailinator.com)
+ * belongs to a known disposable/temporary email provider.
+ */
+export function isDisposableEmailDomain(rawDomain: string): boolean {
+  const clean = String(rawDomain || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (DISPOSABLE_EMAIL_DOMAINS.has(clean)) return true;
+
+  const labels = clean.split('.');
+  for (let i = 1; i < labels.length - 1; i++) {
+    const parent = labels.slice(i).join('.');
+    if (DISPOSABLE_EMAIL_DOMAINS.has(parent)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates and normalizes any legitimate email address (Gmail, Yahoo, Outlook,
+ * iCloud, Proton, AOL, custom/business/school domains, etc.) while strictly blocking
+ * disposable/temporary email providers and `+` sub-address aliases.
+ *
+ * Canonical duplicate-prevention:
+ * - Gmail & Googlemail normalize dots in the local part (`john.doe@gmail.com` -> `johndoe@gmail.com`)
+ * - Other providers preserve exact lowercase `localPart@domain`.
+ */
+export function validateLegitEmail(rawInput: string): LegitEmailValidationResult {
   if (typeof rawInput !== 'string') {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
+    return { valid: false, error: EMAIL_VALIDATION_ERROR };
   }
 
   const normalizedEmail = rawInput.trim().toLowerCase();
 
-  if (!normalizedEmail || !BASIC_EMAIL_REGEX.test(normalizedEmail)) {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
+  if (!normalizedEmail || normalizedEmail.length > 254 || !BASIC_EMAIL_REGEX.test(normalizedEmail)) {
+    return { valid: false, error: EMAIL_VALIDATION_ERROR };
   }
 
   const parts = normalizedEmail.split('@');
   if (parts.length !== 2) {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
+    return { valid: false, error: EMAIL_VALIDATION_ERROR };
   }
 
   const [localPart, domain] = parts;
 
-  // Strictly require @gmail.com only (blocks @googlemail.com, Yahoo, Outlook, custom & disposable domains)
-  if (domain !== 'gmail.com') {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
-  }
-
-  // Block '+' aliases to prevent multi-account farming
+  // Block '+' sub-address aliases to prevent multi-account farming
   if (localPart.includes('+')) {
-    return { valid: false, error: GMAIL_ALIAS_ERROR };
+    return { valid: false, error: EMAIL_PLUS_ALIAS_ERROR };
   }
 
-  // Reject consecutive dots or invalid characters in Gmail local part
   if (
     localPart.includes('..') ||
-    !GMAIL_LOCAL_PART_REGEX.test(localPart) ||
-    localPart.length < 3 ||
+    !LOCAL_PART_REGEX.test(localPart) ||
+    localPart.length < 1 ||
     localPart.length > 64
   ) {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
+    return { valid: false, error: EMAIL_VALIDATION_ERROR };
   }
 
-  // Canonical Gmail address strips dots from local part (john.doe@gmail.com -> johndoe@gmail.com)
-  const canonicalLocalPart = localPart.replace(/\./g, '');
-  if (canonicalLocalPart.length < 3) {
-    return { valid: false, error: GMAIL_ONLY_ERROR };
+  const domainLabels = domain.split('.');
+  if (
+    domain.length > 253 ||
+    domainLabels.length < 2 ||
+    domainLabels.some((label) => !DOMAIN_LABEL_REGEX.test(label)) ||
+    !TLD_REGEX.test(domainLabels[domainLabels.length - 1])
+  ) {
+    return { valid: false, error: EMAIL_VALIDATION_ERROR };
   }
 
-  const canonicalEmail = `${canonicalLocalPart}@gmail.com`;
+  if (RESERVED_OR_INVALID_DOMAINS.has(domain)) {
+    return { valid: false, error: EMAIL_DISPOSABLE_ERROR };
+  }
+
+  if (isDisposableEmailDomain(domain)) {
+    return { valid: false, error: EMAIL_DISPOSABLE_ERROR };
+  }
+
+  // Preserve Gmail canonical dot-insensitivity & googlemail.com -> gmail.com folding
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    const canonicalLocal = localPart.replace(/\./g, '');
+    if (canonicalLocal.length < 3) {
+      return { valid: false, error: EMAIL_VALIDATION_ERROR };
+    }
+    return {
+      valid: true,
+      normalizedEmail,
+      canonicalEmail: `${canonicalLocal}@gmail.com`,
+    };
+  }
 
   return {
     valid: true,
     normalizedEmail,
-    canonicalEmail,
+    canonicalEmail: normalizedEmail,
   };
 }
+
+// Backwards-compatible function alias so existing imports keep working.
+export const validateStrictGmail = validateLegitEmail;
 
 /**
  * Zod schema for frontend Signup & Email-Change forms.
  */
-export const strictGmailSchema = z.string().superRefine((val, ctx) => {
-  const result = validateStrictGmail(val);
+export const legitEmailSchema = z.string().superRefine((val, ctx) => {
+  const result = validateLegitEmail(val);
   if (!result.valid) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -87,3 +730,6 @@ export const strictGmailSchema = z.string().superRefine((val, ctx) => {
     });
   }
 });
+
+// Backwards-compatible Zod alias
+export const strictGmailSchema = legitEmailSchema;

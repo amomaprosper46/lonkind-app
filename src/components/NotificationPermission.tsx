@@ -1,11 +1,17 @@
 "use client";
 import { useEffect, useState } from 'react';
 import { auth } from '@/lib/firebase';
-import { ensurePushTokenForUser } from '@/lib/fcm';
+import { ensurePushTokenForUser, setupForegroundMessageListener } from '@/lib/fcm';
+import { playNotificationSound } from '@/lib/notification-sound';
+import { toast } from '@/hooks/use-toast';
 
 const PUSH_BANNER_DISMISS_PREF = 'lonkind-push-dismissed';
 
-export const NotificationPermission = () => {
+interface NotificationPermissionProps {
+  onPermissionChange?: (permission: NotificationPermission | 'unsupported') => void;
+}
+
+export const NotificationPermission = ({ onPermissionChange }: NotificationPermissionProps = {}) => {
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported' | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [dismissed, setDismissed] = useState(true);
@@ -32,6 +38,17 @@ export const NotificationPermission = () => {
     if (!uid) return;
     const result = await ensurePushTokenForUser(uid);
     setPermission(result.permission);
+    onPermissionChange?.(result.permission);
+    if (result.permission === 'granted') {
+      await setupForegroundMessageListener((title, body) => {
+        toast({ title, description: body });
+      });
+      void playNotificationSound({ force: true });
+      toast({
+        title: 'Push Alerts Enabled',
+        description: 'You will now receive Lonkind alerts with our custom notification chime.',
+      });
+    }
   };
 
   const handleDismiss = () => {

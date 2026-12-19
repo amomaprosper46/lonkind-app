@@ -7,7 +7,7 @@ import {
   VALID_OTP_PURPOSES,
   type EmailOtpPurpose,
 } from '@/lib/email-otp-service';
-import { validateStrictGmail } from '@/lib/gmail-validation';
+import { validateLegitEmail } from '@/lib/gmail-validation';
 import {
   checkRateLimit,
   getClientIp,
@@ -217,40 +217,40 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // For `email_change`, validate the NEW @gmail.com address & ensure it is not already taken
+    // For `email_change`, validate the NEW email address & ensure it is not already taken
     let destinationEmail = currentEmail;
     let pendingEmail: string | undefined;
 
     if (purpose === 'email_change') {
-      const gmailCheck = validateStrictGmail(String(body?.newEmail || ''));
-      if (!gmailCheck.valid) {
-        return NextResponse.json({ error: gmailCheck.error }, { status: 400 });
+      const emailCheck = validateLegitEmail(String(body?.newEmail || ''));
+      if (!emailCheck.valid) {
+        return NextResponse.json({ error: emailCheck.error }, { status: 400 });
       }
-      if (gmailCheck.normalizedEmail === currentEmail) {
+      if (emailCheck.normalizedEmail === currentEmail) {
         return NextResponse.json(
-          { error: 'Please enter a different @gmail.com address than your current email.' },
+          { error: 'Please enter a different email address than your current email.' },
           { status: 400 }
         );
       }
 
-      // Ensure new email (and canonical dot-variant) is not already in use
+      // Ensure new email (and canonical variant) is not already in use
       const existingByCanonical = await adminDb
         .collection('users')
-        .where('canonicalEmail', '==', gmailCheck.canonicalEmail)
+        .where('canonicalEmail', '==', emailCheck.canonicalEmail)
         .limit(1)
         .get();
       const takenByOther = existingByCanonical.docs.some((d) => d.id !== uid);
       if (takenByOther) {
         return NextResponse.json(
-          { error: 'That Gmail address is already associated with another Lonkind account.' },
+          { error: 'That email address is already associated with another Lonkind account.' },
           { status: 409 }
         );
       }
       try {
-        const existingAuth = await adminAuth.getUserByEmail(gmailCheck.normalizedEmail);
+        const existingAuth = await adminAuth.getUserByEmail(emailCheck.normalizedEmail);
         if (existingAuth.uid !== uid) {
           return NextResponse.json(
-            { error: 'That Gmail address is already associated with another Lonkind account.' },
+            { error: 'That email address is already associated with another Lonkind account.' },
             { status: 409 }
           );
         }
@@ -258,8 +258,8 @@ export async function POST(req: NextRequest) {
         // Good — email is not taken in Firebase Auth
       }
 
-      destinationEmail = gmailCheck.normalizedEmail;
-      pendingEmail = gmailCheck.normalizedEmail;
+      destinationEmail = emailCheck.normalizedEmail;
+      pendingEmail = emailCheck.normalizedEmail;
     }
 
     if (!destinationEmail || !isBasicEmailValid(destinationEmail)) {

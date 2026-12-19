@@ -1618,7 +1618,7 @@ export default function PreLiveStudio({
         </section>
       </main>
 
-      {/* Clean 6-Digit Email Verification Popup for Unverified New Gmail Accounts */}
+      {/* Clean 6-Digit Email Verification Popup for Unverified New Email Accounts */}
       <Dialog open={showEmailVerifyDialog} onOpenChange={setShowEmailVerifyDialog}>
         <DialogContent className="max-w-md rounded-2xl border-zinc-800 bg-zinc-950 text-zinc-100">
           <DialogHeader>
@@ -1626,12 +1626,12 @@ export default function PreLiveStudio({
               <Mail className="h-6 w-6 text-indigo-400" />
             </div>
             <DialogTitle className="text-center text-lg font-extrabold text-white">
-              Please verify your Gmail address before going live
+              Please verify your email address before going live
             </DialogTitle>
             <DialogDescription className="text-center text-xs sm:text-sm text-zinc-400 leading-relaxed pt-1">
               Enter the 6-digit verification code sent to{' '}
               <span className="font-semibold text-zinc-200">
-                {auth.currentUser?.email || 'your Gmail address'}
+                {auth.currentUser?.email || 'your email address'}
               </span>{' '}
               (check your Inbox or Spam folder).
             </DialogDescription>

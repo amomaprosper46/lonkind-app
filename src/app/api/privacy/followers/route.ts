@@ -614,13 +614,20 @@ export async function POST(req: NextRequest) {
           { merge: true }
         );
 
-        // Add to owner's blockedUsers subcollection & clean up any pending request or active friendship
+        // Add to owner's blockedUsers subcollection & top-level `blocks` table, then clean up friendship
         batch.set(ownerRef.collection('blockedUsers').doc(body.targetUid), {
           uid: body.targetUid,
           name: blockName,
           handle: blockHandle,
           avatarUrl: blockAvatar,
           timestamp: FieldValue.serverTimestamp(),
+        });
+        const blockDocId = `${targetUid}_${body.targetUid}`;
+        batch.set(adminDb.collection('blocks').doc(blockDocId), {
+          id: blockDocId,
+          blocker_id: targetUid,
+          blocked_id: body.targetUid,
+          created_at: FieldValue.serverTimestamp(),
         });
         batch.delete(ownerRef.collection('friendRequests').doc(body.targetUid));
         batch.delete(ownerRef.collection('friends').doc(body.targetUid));
@@ -633,6 +640,7 @@ export async function POST(req: NextRequest) {
       case 'unblock_user': {
         const batch = adminDb.batch();
         batch.delete(ownerRef.collection('blockedUsers').doc(body.targetUid));
+        batch.delete(adminDb.collection('blocks').doc(`${targetUid}_${body.targetUid}`));
         batch.delete(adminDb.collection('follows').doc(`${body.targetUid}_${targetUid}`));
         await batch.commit();
         return NextResponse.json({ success: true, unblockedUid: body.targetUid });
