@@ -191,10 +191,44 @@ function mapCodeOrMessageToSafeText(
   }
 
   if (
+    lowerCode === 'auth/invalid-phone-number' ||
+    lowerCode === 'auth/missing-phone-number' ||
+    combined.includes('invalid-phone-number')
+  ) {
+    return 'Please enter a valid mobile phone number with your country code.';
+  }
+
+  if (
+    lowerCode === 'auth/unsupported-country-code' ||
+    lowerMsg.includes('sms unable to be sent') ||
+    (lowerMsg.includes('sms') && lowerMsg.includes('region')) ||
+    lowerMsg.includes('allowlist') ||
+    lowerMsg.includes('sms pumping')
+  ) {
+    return 'SMS verification could not be sent to this phone number right now. Please try Email verification or double-check your number.';
+  }
+
+  if (
+    lowerCode === 'auth/credential-already-in-use' ||
+    lowerCode === 'auth/account-exists-with-different-credential' ||
+    lowerCode === 'auth/provider-already-linked'
+  ) {
+    return 'This phone number is already linked to a Lonkind account. Please sign in or use a different phone number.';
+  }
+
+  if (
+    lowerCode === 'auth/captcha-check-failed' ||
+    lowerCode === 'auth/missing-client-identifier' ||
+    lowerCode === 'auth/quota-exceeded'
+  ) {
+    return 'Phone verification could not be completed right now. Please refresh and try again, or use Email verification.';
+  }
+
+  if (
     lowerCode === 'auth/operation-not-allowed' ||
     lowerCode === 'auth/admin-restricted-operation'
   ) {
-    return 'This sign-up method is temporarily unavailable. Please try again shortly or use Google Sign-In.';
+    return 'This verification method is currently unavailable. Please use Email verification or try again shortly.';
   }
 
   if (

@@ -24,11 +24,10 @@ import {
 import { countries } from '@/lib/countries';
 import { auth } from '@/lib/firebase';
 import {
-  linkWithPhoneNumber,
-  RecaptchaVerifier,
   signOut,
   type ConfirmationResult,
 } from 'firebase/auth';
+import { clearFirebaseRecaptcha, sendFirebasePhoneCode } from '@/lib/firebase-phone-client';
 import { SixDigitOtpInput } from './six-digit-otp-input';
 import { toast } from '@/hooks/use-toast';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
@@ -58,7 +57,12 @@ export function PhoneOtpVerificationScreen({
   const [triedProviders, setTriedProviders] = useState<ProviderId[]>([]);
   const [verifiedE164, setVerifiedE164] = useState<string>('');
   const firebaseConfirmRef = useRef<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+
+  useEffect(() => {
+    return () => {
+      clearFirebaseRecaptcha('phone-otp-recaptcha');
+    };
+  }, []);
 
   // 45-second countdown timer for Resend via Backup Provider
   useEffect(() => {
@@ -124,18 +128,13 @@ export function PhoneOtpVerificationScreen({
       setVerifiedE164(data.phoneE164 || e164);
 
       if (data.mode === 'firebase_client') {
-        // Attempt Priority 1: Firebase Phone Auth; silently fail over to Provider 2/3 on any error!
+        // Attempt Priority 1: Firebase Phone Auth; silently fail over to Provider 2/3 on any delivery error
         try {
-          if (!recaptchaRef.current) {
-            recaptchaRef.current = new RecaptchaVerifier(auth, 'phone-otp-recaptcha', {
-              size: 'invisible',
-            });
-          }
-          const confirmation = await linkWithPhoneNumber(
-            user,
-            data.phoneE164 || e164,
-            recaptchaRef.current
-          );
+          const confirmation = await sendFirebasePhoneCode({
+            containerId: 'phone-otp-recaptcha',
+            phoneE164: data.phoneE164 || e164,
+            userToLink: user,
+          });
           firebaseConfirmRef.current = confirmation;
           setActiveProvider('firebase');
           setActiveProviderLabel('SMS Delivery');
@@ -148,6 +147,16 @@ export function PhoneOtpVerificationScreen({
           });
           return;
         } catch (fbErr: any) {
+          const fbCode = String(fbErr?.code || '');
+          // Surface user-fixable errors immediately without burning backup SMS calls
+          if (
+            fbCode === 'auth/invalid-phone-number' ||
+            fbCode === 'auth/missing-phone-number' ||
+            fbCode === 'auth/credential-already-in-use' ||
+            fbCode === 'auth/provider-already-linked'
+          ) {
+            throw fbErr;
+          }
           // Silent automatic failover to secondary SMS gateway
           firebaseConfirmRef.current = null;
           const nextSkip: ProviderId[] = Array.from(
@@ -157,7 +166,7 @@ export function PhoneOtpVerificationScreen({
             skipProviders: nextSkip,
             failedClientProvider: {
               id: 'firebase',
-              error: fbErr?.code || fbErr?.message || 'Client OTP delivery failed',
+              error: fbCode || fbErr?.message || 'Client OTP delivery failed',
             },
           });
           return;

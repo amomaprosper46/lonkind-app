@@ -43,7 +43,8 @@ export async function assertPhoneVerifiedForAction(
     }
 
     const isPhoneVerified = Boolean(data.phoneVerified === true && data.phoneNumber);
-    if (isPhoneVerified) {
+    const isEmailVerified = Boolean(data.emailVerified === true && data.email);
+    if (isPhoneVerified || isEmailVerified) {
       return { allowed: true };
     }
 

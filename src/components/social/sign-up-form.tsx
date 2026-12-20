@@ -45,8 +45,10 @@ import {
   signInWithCustomToken,
   updateProfile,
   signOut,
+  type ConfirmationResult,
   type User as FirebaseUser,
 } from 'firebase/auth';
+import { clearFirebaseRecaptcha, sendFirebasePhoneCode } from '@/lib/firebase-phone-client';
 import { doc, setDoc } from 'firebase/firestore';
 import {
   Select,
@@ -446,6 +448,13 @@ export function SignUpForm({
   const [deliveryChannel, setDeliveryChannel] = useState<'sms' | 'whatsapp'>('sms');
   const [phoneOtpCode, setPhoneOtpCode] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const firebasePhoneConfirmRef = useRef<ConfirmationResult | null>(null);
+
+  useEffect(() => {
+    return () => {
+      clearFirebaseRecaptcha('signup-phone-recaptcha');
+    };
+  }, []);
 
   const [postSignupStep, setPostSignupStep] = useState<
     | { stage: 'email_otp'; email: string; codeSent: boolean; requestId?: string }
@@ -647,6 +656,22 @@ export function SignUpForm({
       setIsLoading(true);
       onSignupStart?.();
       try {
+        if (deliveryChannel === 'sms') {
+          const confirmation = await sendFirebasePhoneCode({
+            containerId: 'signup-phone-recaptcha',
+            phoneE164: fullPhone,
+          });
+          firebasePhoneConfirmRef.current = confirmation;
+          setPhoneOtpCode('');
+          setPostSignupStep({ stage: 'phone_signup_otp', phone: fullPhone, formattedName });
+          toast({
+            title: '6-Digit Code Sent!',
+            description: `We sent a 6-digit SMS verification code to ${fullPhone}.`,
+          });
+          return;
+        }
+
+        firebasePhoneConfirmRef.current = null;
         const res = await fetch('/api/sendchamp/send-otp', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -668,6 +693,7 @@ export function SignUpForm({
           description: resData?.message || `We sent a 6-digit verification code to ${fullPhone}.`,
         });
       } catch (err: any) {
+        firebasePhoneConfirmRef.current = null;
         const msg = safeErrorMessage(
           err,
           'Could not send your 6-digit verification code. Please check your phone number and try again.'
@@ -898,9 +924,19 @@ export function SignUpForm({
         ageVerified: true,
         realNameAndGuidelinesAccepted: true,
       };
+      const activeConfirm = firebasePhoneConfirmRef.current;
+      let idToken: string | null = null;
+      if (activeConfirm) {
+        await activeConfirm.confirm(submittedCode);
+        idToken = (await auth.currentUser?.getIdToken(true)) || null;
+      }
+
       const res = await fetch('/api/sendchamp/verify-otp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           phoneNumber: postSignupStep.phone,
           code: submittedCode,
@@ -908,15 +944,24 @@ export function SignUpForm({
           dob: dobString,
           isSignup: true,
           legalConsent,
+          ...(activeConfirm ? { verifiedByFirebaseAuth: true } : {}),
         }),
       });
       const contentType = res.headers.get('content-type') || '';
       const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
-      if (!res.ok || resData?.error || !resData?.customToken) {
+      if (!res.ok || resData?.error || (!resData?.alreadySignedIn && !resData?.customToken)) {
+        if (activeConfirm) {
+          await signOut(auth).catch(() => {});
+          firebasePhoneConfirmRef.current = null;
+        }
         throw new Error(resData?.error || 'Invalid or expired 6-digit verification code.');
       }
 
-      await signInWithCustomToken(auth, resData.customToken);
+      if (!resData?.alreadySignedIn && resData?.customToken) {
+        await signInWithCustomToken(auth, resData.customToken);
+      }
+      firebasePhoneConfirmRef.current = null;
+      clearSignupDraft();
       onSignupAbort?.();
       setPostSignupStep(null);
       toast({
@@ -938,6 +983,20 @@ export function SignUpForm({
     setPhoneError(null);
     setIsLoading(true);
     try {
+      if (deliveryChannel === 'sms') {
+        const confirmation = await sendFirebasePhoneCode({
+          containerId: 'signup-phone-recaptcha',
+          phoneE164: postSignupStep.phone,
+        });
+        firebasePhoneConfirmRef.current = confirmation;
+        setPhoneOtpCode('');
+        toast({
+          title: 'New 6-Digit Code Sent',
+          description: `We sent a fresh SMS code to ${postSignupStep.phone}.`,
+        });
+        return 60;
+      }
+
       const res = await fetch('/api/sendchamp/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -985,32 +1044,36 @@ export function SignUpForm({
 
   if (postSignupStep?.stage === 'phone_signup_otp') {
     return (
-      <OtpVerificationPanel
-        title="Verify Your Phone Number"
-        description={`Enter the 6-digit code we sent via ${deliveryChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to finish creating your Lonkind account.`}
-        email={postSignupStep.phone}
-        code={phoneOtpCode}
-        onCodeChange={(val) => {
-          setPhoneOtpCode(val);
-          if (phoneError) setPhoneError(null);
-        }}
-        onVerify={handleVerifyPhoneSignupOtp}
-        onResend={handleResendPhoneSignupOtp}
-        isVerifying={isLoading}
-        isResending={isLoading}
-        errorMessage={phoneError}
-        initialCooldownSeconds={60}
-        expiresLabel="Code expires in 5 minutes"
-        verifyButtonLabel="Verify & Create Account"
-        backLabel="Edit phone number or switch to Email"
-        onBack={() => {
-          onSignupAbort?.();
-          setPostSignupStep(null);
-          setPhoneOtpCode('');
-          setPhoneError(null);
-        }}
-        icon={<Phone className="h-7 w-7" />}
-      />
+      <>
+        <div id="signup-phone-recaptcha" />
+        <OtpVerificationPanel
+          title="Verify Your Phone Number"
+          description={`Enter the 6-digit code we sent via ${deliveryChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to finish creating your Lonkind account.`}
+          email={postSignupStep.phone}
+          code={phoneOtpCode}
+          onCodeChange={(val) => {
+            setPhoneOtpCode(val);
+            if (phoneError) setPhoneError(null);
+          }}
+          onVerify={handleVerifyPhoneSignupOtp}
+          onResend={handleResendPhoneSignupOtp}
+          isVerifying={isLoading}
+          isResending={isLoading}
+          errorMessage={phoneError}
+          initialCooldownSeconds={60}
+          expiresLabel="Code expires in 5 minutes"
+          verifyButtonLabel="Verify & Create Account"
+          backLabel="Edit phone number or switch to Email"
+          onBack={() => {
+            firebasePhoneConfirmRef.current = null;
+            onSignupAbort?.();
+            setPostSignupStep(null);
+            setPhoneOtpCode('');
+            setPhoneError(null);
+          }}
+          icon={<Phone className="h-7 w-7" />}
+        />
+      </>
     );
   }
 
@@ -1020,6 +1083,7 @@ export function SignUpForm({
 
   return (
     <div className="space-y-4">
+      <div id="signup-phone-recaptcha" />
       {invitedByHandle && (
         <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
           <span>Invited by @{invitedByHandle}</span>

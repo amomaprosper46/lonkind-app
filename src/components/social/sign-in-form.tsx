@@ -23,8 +23,10 @@ import { auth } from '@/lib/firebase';
 import {
   signInWithEmailAndPassword,
   signInWithCustomToken,
+  signOut,
   type ConfirmationResult,
 } from 'firebase/auth';
+import { clearFirebaseRecaptcha, sendFirebasePhoneCode } from '@/lib/firebase-phone-client';
 import {
   Select,
   SelectContent,
@@ -70,6 +72,13 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
   const [phoneForOtp, setPhoneForOtp] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const firebaseConfirmRef = React.useRef<ConfirmationResult | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      clearFirebaseRecaptcha('signin-phone-recaptcha');
+    };
+  }, []);
 
   const emailForm = useForm<z.infer<typeof emailSignInSchema>>({
     resolver: zodResolver(emailSignInSchema),
@@ -108,6 +117,23 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
     setPhoneError(null);
     setIsLoading(true);
     try {
+      if (deliveryChannel === 'sms') {
+        const confirmation = await sendFirebasePhoneCode({
+          containerId: 'signin-phone-recaptcha',
+          phoneE164: targetPhone,
+        });
+        firebaseConfirmRef.current = confirmation;
+        setPhoneForOtp(targetPhone);
+        setOtpCode('');
+        setPhoneStep('enter_code');
+        toast({
+          title: 'Verification Code Sent',
+          description: `We sent a 6-digit SMS verification code to ${targetPhone}.`,
+        });
+        return true;
+      }
+
+      firebaseConfirmRef.current = null;
       const res = await fetch('/api/sendchamp/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -134,6 +160,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
       });
       return true;
     } catch (error: any) {
+      firebaseConfirmRef.current = null;
       const msg = safeErrorMessage(
         error,
         'Could not send verification code. Please check your phone number and try again.'
@@ -161,22 +188,40 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
     setPhoneError(null);
     setIsLoading(true);
     try {
+      const activeConfirm = firebaseConfirmRef.current;
+      let idToken: string | null = null;
+      if (activeConfirm) {
+        await activeConfirm.confirm(submittedCode);
+        idToken = (await auth.currentUser?.getIdToken(true)) || null;
+      }
+
       const res = await fetch('/api/sendchamp/verify-otp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           phoneNumber: phoneForOtp,
           code: submittedCode,
+          ...(activeConfirm ? { verifiedByFirebaseAuth: true } : {}),
         }),
       });
       const contentType = res.headers.get('content-type') || '';
       const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
 
-      if (!res.ok || resData?.error || !resData?.customToken) {
+      if (!res.ok || resData?.error || (!resData?.alreadySignedIn && !resData?.customToken)) {
+        if (activeConfirm) {
+          await signOut(auth).catch(() => {});
+          firebaseConfirmRef.current = null;
+        }
         throw new Error(resData?.error || 'Invalid or expired 6-digit code. Please try again.');
       }
 
-      await signInWithCustomToken(auth, resData.customToken);
+      if (!resData?.alreadySignedIn && resData?.customToken) {
+        await signInWithCustomToken(auth, resData.customToken);
+      }
+      firebaseConfirmRef.current = null;
       toast({
         title: 'Signed In!',
         description: 'Welcome back to Lonkind!',
@@ -203,6 +248,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
 
   return (
     <div className="space-y-4">
+      <div id="signin-phone-recaptcha" />
       {/* Seamless In-Card Email / Phone Segmented Switcher */}
       <div
         role="tablist"

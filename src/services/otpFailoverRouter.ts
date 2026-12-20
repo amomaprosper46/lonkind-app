@@ -25,9 +25,9 @@ export interface OtpProviderConfig {
 
 export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
   {
-    id: 'whatsapp',
-    label: 'WhatsApp Business API (Primary OTP)',
-    description: 'Primary — WHATSAPP_API_URL / WHATSAPP_API_KEY (Meta Cloud API or custom WhatsApp gateway)',
+    id: 'firebase',
+    label: 'Firebase Phone Auth',
+    description: 'Primary — Active via Firebase Phone Auth',
     enabled: true,
     priority: 1,
     health: 'active',
@@ -35,9 +35,9 @@ export const DEFAULT_OTP_PROVIDERS: OtpProviderConfig[] = [
     lastFailedAt: null,
   },
   {
-    id: 'firebase',
-    label: 'Firebase Phone Auth',
-    description: 'Secondary — Active immediately out of the box via Firebase Phone Auth',
+    id: 'whatsapp',
+    label: 'WhatsApp Business API',
+    description: 'Secondary — WHATSAPP_API_URL / WHATSAPP_API_KEY (Meta Cloud API or custom WhatsApp gateway)',
     enabled: true,
     priority: 2,
     health: 'active',

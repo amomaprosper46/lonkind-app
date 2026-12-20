@@ -16,6 +16,7 @@ const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
 
 const mockUsers = {
   u_no_phone: { role: 'user', phoneVerified: false },
+  u_verified_email: { role: 'user', phoneVerified: false, emailVerified: true, email: 'creator@example.com' },
   u_with_phone: { role: 'user', phoneVerified: true, phoneNumber: '+2348012345678' },
   u_super_admin: { role: 'super_admin', phoneVerified: false },
 };
@@ -436,6 +437,37 @@ async function main() {
     const swSrc = readSrc('public/firebase-messaging-sw.js');
     assert(swSrc.includes('authDomain: "lonkind.com"'), 'FCM SW must use lonkind.com authDomain');
     assert(!swSrc.includes('impactful-ideas.firebaseapp.com'), 'FCM SW must not expose impactful-ideas.firebaseapp.com');
+  });
+
+  await runTest('21. Firebase Phone Auth covers Sign-In, Sign-Up & Linking without locking worldwide Email users or leaking allowlists', async () => {
+    process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION = 'true';
+    try {
+      const emailOk = await phoneGate.assertPhoneVerifiedForAction('u_verified_email', 'requesting payouts', {
+        enforceForLegacyPayouts: true,
+      });
+      assert.strictEqual(emailOk.allowed, true, 'Verified email users must not be blocked from payouts');
+    } finally {
+      delete process.env.NEXT_PUBLIC_ENABLE_PHONE_VERIFICATION;
+    }
+
+    const regionErr = safeError.safeErrorMessage({
+      code: 'auth/unsupported-country-code',
+      message: 'SMS unable to be sent because region allowlist policy',
+    });
+    assert(!/allowlist|firebase|auth\//i.test(regionErr), 'Must not leak allowlist or Firebase details');
+
+    const signInSrc = readSrc('src/components/social/sign-in-form.tsx');
+    assert(signInSrc.includes('sendFirebasePhoneCode'), 'SignInForm must use Firebase Phone Auth for SMS');
+
+    const signUpSrc = readSrc('src/components/social/sign-up-form.tsx');
+    assert(signUpSrc.includes('sendFirebasePhoneCode'), 'SignUpForm must use Firebase Phone Auth for SMS');
+
+    const verifySrc = readSrc('src/app/api/sendchamp/verify-otp/route.ts');
+    assert(verifySrc.includes('decoded.phone_number !== normalized'), 'verify-otp must match verified Firebase phone_number');
+    assert(verifySrc.includes('ACCOUNT_NOT_FOUND'), 'verify-otp must reject nonexistent accounts on sign-in');
+
+    const privacySrc = readSrc('src/app/privacy-policy/page.tsx');
+    assert(!/allowlist|smsRegionConfig/i.test(privacySrc), 'Privacy policy must never expose internal SMS allowlist settings');
   });
 
   const failed = results.filter((r) => !r.passed).length;

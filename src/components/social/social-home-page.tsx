@@ -289,6 +289,7 @@ function SocialHomePageInner() {
   const [isGuestAuthModalOpen, setIsGuestAuthModalOpen] = React.useState(false);
   const guestIdRef = React.useRef<string>(`guest_${Math.floor(100000 + Math.random() * 900000)}`);
   const isSubmittingModalSignupRef = React.useRef(false);
+  const [profileCheckTick, setProfileCheckTick] = React.useState(0);
   
   const recaptchaContainerRef = React.useRef<HTMLDivElement>(null);
   const { t } = useLocalization();
@@ -371,10 +372,10 @@ function SocialHomePageInner() {
           const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
           let userDoc = initialDoc;
 
-          // Brief retry if initial signup `setDoc` is still in flight right after `createUserWithEmailAndPassword`
+          // Brief retry if initial signup/signin server write or sign-out is still in flight
           if (!userDoc.exists()) {
-            await new Promise((resolve) => setTimeout(resolve, 450));
-            if (cancelled) return;
+            await new Promise((resolve) => setTimeout(resolve, user.phoneNumber ? 1100 : 450));
+            if (cancelled || !auth.currentUser) return;
             userDoc = await getDoc(userDocRef);
           }
 
@@ -472,10 +473,11 @@ function SocialHomePageInner() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, profileCheckTick]);
 
   const handleAuthSuccess = () => {
     setIsGuestAuthModalOpen(false);
+    setProfileCheckTick((n) => n + 1);
   };
 
   const handleSignOut = async () => {

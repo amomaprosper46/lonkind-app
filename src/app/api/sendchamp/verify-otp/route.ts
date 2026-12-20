@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb as db } from '@/lib/firebase-admin';
-import { verifyPhoneAuthOtp } from '@/services/otpFailoverRouter';
+import { normalizeToE164, verifyPhoneAuthOtp } from '@/services/otpFailoverRouter';
 import {
   isPhoneVerificationLocked,
   PHONE_VERIFICATION_LOCKED_CODE,
@@ -38,9 +38,10 @@ export async function POST(req: NextRequest) {
   }
   try {
     const body = await req.json().catch(() => null);
-    const { phoneNumber, code, name, isSignup, legalConsent, dob } = body || {};
+    const { phoneNumber, code, name, isSignup, legalConsent, dob, verifiedByFirebaseAuth } = body || {};
+    const useFirebaseAuthToken = verifiedByFirebaseAuth === true;
 
-    if (!phoneNumber || !code) {
+    if (!phoneNumber || (!useFirebaseAuthToken && !code)) {
       return NextResponse.json(
         { error: 'Phone number and verification code are required.' },
         { status: 400 }
@@ -123,48 +124,124 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Atomic HMAC-verified single-use OTP check (replay & race protected)
-    const verifyResult = await verifyPhoneAuthOtp({
-      rawPhone: String(phoneNumber),
-      code: String(code),
-    });
-
-    if (!verifyResult.ok) {
-      return NextResponse.json(
-        {
-          error: verifyResult.error,
-          code: verifyResult.code,
-          ...(typeof verifyResult.attemptsRemaining === 'number'
-            ? { attemptsRemaining: verifyResult.attemptsRemaining }
-            : {}),
-        },
-        { status: verifyResult.status }
-      );
-    }
-
-    const cleanPhone = verifyResult.phoneE164;
-
-    // Look up or create Firebase Auth user by E.164 phone number
+    let cleanPhone: string;
+    let verifiedProvider = 'firebase';
     let userRecord;
-    try {
-      userRecord = await adminAuth.getUserByPhoneNumber(cleanPhone);
-      if (validatedFormattedName && userRecord.displayName !== validatedFormattedName) {
+
+    if (useFirebaseAuthToken) {
+      const authHeader = req.headers.get('Authorization') || '';
+      if (!authHeader.startsWith('Bearer ')) {
+        return NextResponse.json({ error: 'Authentication session required.' }, { status: 401 });
+      }
+      const normalized = normalizeToE164(String(phoneNumber));
+      if (!normalized) {
+        return NextResponse.json({ error: 'Please enter a valid mobile phone number.' }, { status: 400 });
+      }
+      let decoded;
+      try {
+        decoded = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+      } catch {
+        return NextResponse.json({ error: 'Invalid or expired verification session.' }, { status: 401 });
+      }
+      if (!decoded.phone_number || decoded.phone_number !== normalized) {
+        return NextResponse.json(
+          { error: 'Verified phone number does not match this session.' },
+          { status: 403 }
+        );
+      }
+      cleanPhone = normalized;
+      userRecord = await adminAuth.getUser(decoded.uid);
+      if (isSignup && validatedFormattedName && userRecord.displayName !== validatedFormattedName) {
         userRecord = await adminAuth.updateUser(userRecord.uid, {
           displayName: validatedFormattedName,
         });
       }
-    } catch {
-      const initialDisplayName = validatedFormattedName || `User_${cleanPhone.slice(-4)}`;
-      userRecord = await adminAuth.createUser({
-        phoneNumber: cleanPhone,
-        displayName: initialDisplayName,
+    } else {
+      // Atomic HMAC-verified single-use OTP check (replay & race protected)
+      const verifyResult = await verifyPhoneAuthOtp({
+        rawPhone: String(phoneNumber),
+        code: String(code),
       });
+
+      if (!verifyResult.ok) {
+        return NextResponse.json(
+          {
+            error: verifyResult.error,
+            code: verifyResult.code,
+            ...(typeof verifyResult.attemptsRemaining === 'number'
+              ? { attemptsRemaining: verifyResult.attemptsRemaining }
+              : {}),
+          },
+          { status: verifyResult.status }
+        );
+      }
+
+      cleanPhone = verifyResult.phoneE164;
+      verifiedProvider = verifyResult.providerUsed;
+
+      // Look up or create Firebase Auth user by E.164 phone number
+      try {
+        userRecord = await adminAuth.getUserByPhoneNumber(cleanPhone);
+        if (validatedFormattedName && userRecord.displayName !== validatedFormattedName) {
+          userRecord = await adminAuth.updateUser(userRecord.uid, {
+            displayName: validatedFormattedName,
+          });
+        }
+      } catch {
+        if (!isSignup) {
+          return NextResponse.json(
+            {
+              error: 'No Lonkind account is registered with this phone number yet. Please Sign Up first.',
+              code: 'ACCOUNT_NOT_FOUND',
+            },
+            { status: 404 }
+          );
+        }
+        const initialDisplayName = validatedFormattedName || `User_${cleanPhone.slice(-4)}`;
+        userRecord = await adminAuth.createUser({
+          phoneNumber: cleanPhone,
+          displayName: initialDisplayName,
+        });
+      }
     }
 
     // Ensure Firestore user document & unique `phone_registry/{e164}` entry exist
     const userDocRef = db.collection('users').doc(userRecord.uid);
     const registryRef = db.collection('phone_registry').doc(cleanPhone);
     const [userSnap, registrySnap] = await Promise.all([userDocRef.get(), registryRef.get()]);
+
+    if (registrySnap.exists && registrySnap.data()?.uid && registrySnap.data()?.uid !== userRecord.uid) {
+      return NextResponse.json(
+        { error: 'This phone number is already registered to another Lonkind account.' },
+        { status: 409 }
+      );
+    }
+
+    if (isSignup && userSnap.exists) {
+      return NextResponse.json(
+        { error: 'An account with this phone number already exists. Please Sign In instead.' },
+        { status: 409 }
+      );
+    }
+
+    if (!isSignup && !userSnap.exists) {
+      const createdAtMs = Date.parse(userRecord.metadata?.creationTime || '');
+      const isFreshOrphanShell =
+        useFirebaseAuthToken &&
+        !userRecord.email &&
+        Number.isFinite(createdAtMs) &&
+        Date.now() - createdAtMs < 5 * 60 * 1000;
+      if (isFreshOrphanShell) {
+        await adminAuth.deleteUser(userRecord.uid).catch(() => {});
+      }
+      return NextResponse.json(
+        {
+          error: 'No Lonkind account is registered with this phone number yet. Please Sign Up first.',
+          code: 'ACCOUNT_NOT_FOUND',
+        },
+        { status: 404 }
+      );
+    }
 
     if (!userSnap.exists) {
       const finalName =
@@ -184,7 +261,7 @@ export async function POST(req: NextRequest) {
         phone: cleanPhone,
         phoneNumber: cleanPhone,
         phoneVerified: true,
-        phoneVerificationProvider: verifyResult.providerUsed,
+        phoneVerificationProvider: verifiedProvider,
         phoneVerifiedAt: new Date().toISOString(),
         phoneVerificationRequired: false,
         role: 'user',
@@ -221,7 +298,7 @@ export async function POST(req: NextRequest) {
             phone: cleanPhone,
             phoneNumber: cleanPhone,
             phoneVerified: true,
-            phoneVerificationProvider: verifyResult.providerUsed,
+            phoneVerificationProvider: verifiedProvider,
             phoneVerifiedAt: new Date().toISOString(),
           },
           { merge: true }
@@ -234,18 +311,19 @@ export async function POST(req: NextRequest) {
         .set({
           uid: userRecord.uid,
           phoneE164: cleanPhone,
-          providerUsed: verifyResult.providerUsed,
+          providerUsed: verifiedProvider,
           verifiedAt: FieldValue.serverTimestamp(),
         })
         .catch(() => {});
     }
 
-    const customToken = await adminAuth.createCustomToken(userRecord.uid);
+    const customToken = useFirebaseAuthToken ? undefined : await adminAuth.createCustomToken(userRecord.uid);
 
     return NextResponse.json({
       success: true,
       message: 'Phone number verified successfully!',
-      customToken,
+      alreadySignedIn: useFirebaseAuthToken,
+      ...(customToken ? { customToken } : {}),
       uid: userRecord.uid,
       formattedName: validatedFormattedName || userRecord.displayName || undefined,
     });

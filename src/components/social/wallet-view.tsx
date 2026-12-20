@@ -219,8 +219,11 @@ export default function WalletView({ currentUser }: WalletViewProps) {
     ((currentUser as any)?.phoneVerified === true && (currentUser as any)?.phoneNumber
       ? String((currentUser as any).phoneNumber)
       : null);
+  const isEmailVerifiedForPayout = Boolean(
+    (currentUser as any)?.emailVerified === true && currentUser?.email
+  );
   const isPhoneVerifiedForPayout = Boolean(
-    isPhoneVerificationLocked() || verifiedPhone || isSuperAdmin
+    isPhoneVerificationLocked() || verifiedPhone || isEmailVerifiedForPayout || isSuperAdmin
   );
 
   // Keep payment gateway truthful to selected region
