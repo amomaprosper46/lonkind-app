@@ -29,6 +29,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
 import { buildCanonicalShareUrl } from '@/lib/share-url';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 import KingLionGift from './gifts/KingLionGift';
 import GoldenLionSvgGift, { GoldenLionSvgPreview } from './gifts/GoldenLionSvgGift';
 import RoyalCrownSvgGift, { RoyalCrownSvgPreview } from './gifts/RoyalCrownSvgGift';
@@ -779,6 +780,12 @@ function LiveStreamViewInner({
       }
 
       try {
+        const recoverPerm = await requestLonkindPermission(
+          streamMode === 'video' ? 'camera_microphone' : 'microphone',
+          { contextLabel: 'Live Broadcast', bypassIfPreApproved: true }
+        );
+        if (!recoverPerm.allowed) return;
+
         const freshStream =
           streamMode === 'video'
             ? await navigator.mediaDevices.getUserMedia({
@@ -2052,6 +2059,11 @@ function LiveStreamViewInner({
     const nextFacing = cameraFacingMode === 'user' ? 'environment' : 'user';
     setCameraFacingMode(nextFacing);
     try {
+      const camPerm = await requestLonkindPermission('camera', {
+        contextLabel: 'Flip Camera',
+        bypassIfPreApproved: true,
+      });
+      if (!camPerm.allowed) return;
       const newMedia = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
@@ -2114,6 +2126,17 @@ function LiveStreamViewInner({
 
       let stream: MediaStream | null = null;
       try {
+        const livePerm = await requestLonkindPermission(
+          streamMode === 'video' ? 'camera_microphone' : 'microphone',
+          { contextLabel: 'Go Live', bypassIfPreApproved: true }
+        );
+        if (!livePerm.allowed) {
+          if (!isCancelled) {
+            setConnectionError('Please allow Lonkind to use your camera and microphone when ready to go live.');
+            setIsConnecting(false);
+          }
+          return;
+        }
         if (streamMode === 'video') {
           try {
             stream = await navigator.mediaDevices.getUserMedia({
@@ -2277,6 +2300,13 @@ function LiveStreamViewInner({
       // If Viewer was accepted as a Co-Host, capture their camera & mic and stream back to Host
       if (isCoHostAccepted) {
         try {
+          const coPerm = await requestLonkindPermission(
+            streamMode === 'video' ? 'camera_microphone' : 'microphone',
+            { contextLabel: 'Join Stage as Co-Host' }
+          );
+          if (!coPerm.allowed) {
+            throw new Error('Permission deferred by user');
+          }
           const coStream = await navigator.mediaDevices.getUserMedia({
             video: streamMode === 'video' ? { facingMode: cameraFacingMode, width: { ideal: 640 }, height: { ideal: 480 } } : false,
             audio: true,

@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { collection, addDoc, doc, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, db, storage } from '@/lib/firebase';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 import { SixDigitOtpInput } from './six-digit-otp-input';
 import { sendReliableVerificationEmail, verifyEmailOtpCode } from './sign-up-form';
 import { Button } from '@/components/ui/button';
@@ -263,6 +264,20 @@ export default function PreLiveStudio({
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setMediaError('Your browser does not support camera/microphone access.');
       setStreamStats({ label: 'Browser Unsupported', healthy: false });
+      return;
+    }
+
+    const perm = await requestLonkindPermission(
+      streamMode === 'audio' ? 'microphone' : 'camera_microphone',
+      { contextLabel: 'Go Live Studio' }
+    );
+    if (!perm.allowed) {
+      setMediaError(
+        perm.status === 'blocked_in_browser'
+          ? 'Camera or microphone permission is blocked in your browser for lonkind.com. Allow access in site settings and tap Retry.'
+          : 'Tap Retry when you are ready to allow camera and microphone preview.'
+      );
+      setStreamStats({ label: 'Permission Needed', healthy: false });
       return;
     }
 

@@ -541,7 +541,7 @@ service cloud.firestore {
     /* ====================================================================== */
 
     match /posts/{postId} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow create: if isSignedIn() && request.resource.data.author.uid == request.auth.uid;
       allow update: if isSignedIn() && (
         isAdmin() ||
@@ -559,7 +559,7 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow read: if true;
+        allow read: if isSignedIn();
         allow create: if isSignedIn() && request.resource.data.author.uid == request.auth.uid;
         allow update, delete: if isSignedIn() && (request.auth.uid == resource.data.author.uid || isAdmin());
       }
@@ -574,13 +574,13 @@ service cloud.firestore {
     }
 
     match /stories/{storyId} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow create: if isSignedIn() && request.resource.data.authorUid == request.auth.uid;
       allow update, delete: if isSignedIn() && (request.auth.uid == resource.data.authorUid || isAdmin());
     }
 
     match /groups/{groupId} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow create: if isSignedIn();
       allow update: if isSignedIn();
       allow delete: if isAdmin() || (isSignedIn() && resource.data.createdBy == request.auth.uid);
@@ -994,7 +994,7 @@ service cloud.firestore {
 
     // Everyday Public Community Hangout Rooms (text-only rate-limited topic chat)
     match /hangout_rooms/{roomId}/messages/{messageId} {
-      allow read: if true;
+      allow read: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.text is string

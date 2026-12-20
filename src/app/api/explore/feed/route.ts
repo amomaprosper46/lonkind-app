@@ -29,8 +29,18 @@ export async function POST(request: Request) {
         const decoded = await adminAuth.verifyIdToken(token);
         uid = decoded.uid;
       } catch {
-        // Unverified tokens fall back strictly to anonymous discovery
+        return NextResponse.json(
+          { error: 'Please sign in to browse the Explore feed.' },
+          { status: 401 }
+        );
       }
+    }
+
+    if (!uid) {
+      return NextResponse.json(
+        { error: 'Authentication required to access the Explore feed.' },
+        { status: 401 }
+      );
     }
 
     const batchSize = Math.min(Math.max(Number(body.limit) || 8, 5), 12);

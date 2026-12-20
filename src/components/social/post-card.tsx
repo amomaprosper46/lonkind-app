@@ -333,7 +333,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
         return 'Just now';
     }, [timestamp]);
 
-    const postShareUrl = buildCanonicalShareUrl(`/post/${encodeURIComponent(post.id)}`);
+    const postShareUrl = buildCanonicalShareUrl(`/?post=${encodeURIComponent(post.id)}`);
 
     const handleCopyPostLink = async () => {
         try {

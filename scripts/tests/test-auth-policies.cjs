@@ -289,20 +289,23 @@ async function main() {
 
     const exploreSrc = readSrc('src/app/api/explore/feed/route.ts');
     assert(!exploreSrc.includes('body.uid'), 'Explore feed must never accept unverified body.uid impersonation');
+    assert(exploreSrc.includes('status: 401'), 'Explore feed must reject unauthenticated callers with 401');
   });
 
-  await runTest('14. Browse-first guest feed & shared post routes exist without login gate', async () => {
+  await runTest('14. Homepage strictly requires login before loading feeds & unauthenticated feed routes are removed', async () => {
     const homeSrc = readSrc('src/app/page.tsx');
-    assert(homeSrc.includes('fetchPublicGuestDiscoveryPayload'), 'HomePage SSR must preload public guest discovery feed');
+    assert(!homeSrc.includes('fetchPublicGuestDiscoveryPayload'), 'HomePage SSR must not load feed posts for signed-out visitors');
 
     const socialHomeSrc = readSrc('src/components/social/social-home-page.tsx');
-    assert(socialHomeSrc.includes('GuestDiscoveryFeed'), 'SocialHomePage must render GuestDiscoveryFeed for logged-out visitors');
+    assert(!socialHomeSrc.includes('GuestDiscoveryFeed'), 'SocialHomePage must not render GuestDiscoveryFeed for logged-out visitors');
+    assert(socialHomeSrc.includes('SignInForm'), 'SocialHomePage must require SignInForm before loading feeds');
 
-    const publicFeedApiSrc = readSrc('src/app/api/public/feed/route.ts');
-    assert(publicFeedApiSrc.includes('checkRateLimit'), 'Public feed API must enforce rate limiting');
+    assert.strictEqual(fs.existsSync(path.join(repoRoot, 'src/app/api/public/feed/route.ts')), false, 'Public feed API must stay removed');
+    assert.strictEqual(fs.existsSync(path.join(repoRoot, 'src/lib/public-feed-server.ts')), false, 'Public guest feed server helper must stay removed');
+    assert.strictEqual(fs.existsSync(path.join(repoRoot, 'src/app/post/[postId]/page.tsx')), false, 'Unauthenticated /post/[postId] page must stay removed');
 
-    const sharedPostPageSrc = readSrc('src/app/post/[postId]/page.tsx');
-    assert(sharedPostPageSrc.includes('generateMetadata') && sharedPostPageSrc.includes('initialFocusedPostId'), '/post/[postId] must render SEO metadata and spotlighted public post');
+    const rules = readSrc('firestore.rules');
+    assert(rules.includes('match /posts/{postId}') && !/match \/posts\/\{postId\}\s*\{\s*allow read:\s*if true;/.test(rules), 'posts collection must require sign-in to read');
   });
 
   await runTest('15. Referral policy blocks unverified, self, duplicate-email, and repeat claims cleanly', async () => {
@@ -412,6 +415,27 @@ async function main() {
     const rules = readSrc('firestore.rules');
     assert(rules.includes('match /{path=**}/reactions/{reactionId}'), 'firestore.rules must include collectionGroup reactions read rule');
     assert(rules.includes('allow read: if isSignedIn();'), 'collectionGroup reactions read must require sign-in');
+  });
+
+  await runTest('20. Lonkind pre-permission gate asks before browser prompts and removes impactful-ideas authDomain from SW', async () => {
+    const permLib = readSrc('src/lib/lonkind-permissions.ts');
+    assert(permLib.includes('requestLonkindPermission') && permLib.includes('isPermissionGrantedSilently'));
+
+    const layoutSrc = readSrc('src/app/layout.tsx');
+    assert(layoutSrc.includes('LonkindPermissionDialog'), 'RootLayout must mount LonkindPermissionDialog');
+
+    const fcmSrc = readSrc('src/lib/fcm.ts');
+    assert(fcmSrc.includes('requestLonkindPermission'), 'FCM push helper must prompt Lonkind dialog before Notification.requestPermission');
+
+    const nearbySrc = readSrc('src/components/social/nearby-view.tsx');
+    assert(nearbySrc.includes('requestLonkindPermission'), 'NearbyView must prompt Lonkind dialog before geolocation');
+
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    assert(homeFeedSrc.includes("isPermissionGrantedSilently('location')"), 'HomeFeed post creation must never surprise-prompt geolocation');
+
+    const swSrc = readSrc('public/firebase-messaging-sw.js');
+    assert(swSrc.includes('authDomain: "lonkind.com"'), 'FCM SW must use lonkind.com authDomain');
+    assert(!swSrc.includes('impactful-ideas.firebaseapp.com'), 'FCM SW must not expose impactful-ideas.firebaseapp.com');
   });
 
   const failed = results.filter((r) => !r.passed).length;

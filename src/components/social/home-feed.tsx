@@ -29,6 +29,7 @@ import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
 import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
+import { isPermissionGrantedSilently } from '@/lib/lonkind-permissions';
 
 interface NewPostMedia {
     file: File;
@@ -56,7 +57,11 @@ interface HomeFeedProps {
     sharedActiveStreams?: any[];
 }
 
-const getUserLocation = (): Promise<GeolocationPosition> => {
+const getUserLocation = async (): Promise<GeolocationPosition> => {
+    const alreadyGranted = await isPermissionGrantedSilently('location');
+    if (!alreadyGranted) {
+        throw new Error('Location permission not enabled yet.');
+    }
     return new Promise((resolve, reject) => {
         if (!navigator.geolocation) {
             reject(new Error("Geolocation is not supported by your browser."));

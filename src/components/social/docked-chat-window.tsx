@@ -24,6 +24,7 @@ import { sendPushNotification } from '@/app/actions/sendNotification';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { CallButton } from './CallButton';
 import { toast } from '@/hooks/use-toast';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 
 interface Message {
     id: string;
@@ -209,6 +210,10 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
         }
 
         try {
+            const micPerm = await requestLonkindPermission('microphone', {
+                contextLabel: 'Voice Note',
+            });
+            if (!micPerm.allowed) return;
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             const recorder = new MediaRecorder(stream);
             mediaRecorderRef.current = recorder;

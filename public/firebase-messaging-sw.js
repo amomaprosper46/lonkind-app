@@ -2,8 +2,8 @@ importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 
 firebase.initializeApp({
-  apiKey: "AIzaSyAk4DcDNed4OWSahdV56ll1wI973-0wgS4",
-  authDomain: "impactful-ideas.firebaseapp.com",
+  apiKey: "AIzaSyDmwi40uYRO5Bl8YpqOd_pfwT63FCppyUc",
+  authDomain: "lonkind.com",
   databaseURL: "https://impactful-ideas-default-rtdb.firebaseio.com",
   projectId: "impactful-ideas",
   storageBucket: "impactful-ideas.firebasestorage.app",

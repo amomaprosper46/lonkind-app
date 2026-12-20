@@ -24,6 +24,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 
 interface UserProfile {
   uid: string;
@@ -210,6 +211,17 @@ export default function CallView({
     const myDocRef = doc(db, 'live_streams', signalingRoomId, 'viewers', userId);
 
     const startCall = async () => {
+      const callPerm = await requestLonkindPermission(
+        callType === 'video' ? 'camera_microphone' : 'microphone',
+        { contextLabel: callType === 'video' ? 'Video Call' : 'Audio Call' }
+      );
+      if (!callPerm.allowed) {
+        if (!isCancelled) {
+          setAuthError('Tap Try Again when you are ready to allow microphone/camera access on Lonkind.');
+        }
+        return;
+      }
+
       let stream: MediaStream | null = null;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -490,6 +502,11 @@ export default function CallView({
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
     setFacingMode(nextFacing);
     try {
+      const camPerm = await requestLonkindPermission('camera', {
+        contextLabel: 'Flip Camera',
+        bypassIfPreApproved: true,
+      });
+      if (!camPerm.allowed) return;
       const s = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,

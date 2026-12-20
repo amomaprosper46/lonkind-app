@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useUserSettings } from '@/lib/settings-schema';
 import { ensurePushTokenForUser } from '@/lib/fcm';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 import { playNotificationSound } from '@/lib/notification-sound';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -95,7 +96,12 @@ export function AppPermissionsManager({
           });
         } else {
           try {
-            const pushResult = uid
+            const preAuth = uid
+              ? { allowed: true, status: 'granted' as const }
+              : await requestLonkindPermission('notifications', { contextLabel: 'App Permissions' });
+            const pushResult = !preAuth.allowed
+              ? { token: null, permission: 'default' as NotificationPermission }
+              : uid
               ? await ensurePushTokenForUser(uid)
               : { token: null, permission: await Notification.requestPermission() };
             const result = pushResult.permission;
@@ -189,18 +195,26 @@ export function AppPermissionsManager({
             description: 'No camera API was detected on this browser. You can still upload photos and videos.',
           });
         } else {
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            stream.getTracks().forEach((track) => track.stop());
-            cameraStatus = 'granted';
-          } catch {
-            cameraStatus = 'denied';
+          const preAuth = await requestLonkindPermission('camera', {
+            contextLabel: 'Camera Access',
+          });
+          if (!preAuth.allowed) {
+            cameraStatus = preAuth.status === 'blocked_in_browser' ? 'denied' : 'prompt';
             enabled = false;
-            toast({
-              title: 'Camera Permission Denied',
-              description:
-                'Live streaming and camera capture are paused until you allow camera access in browser settings.',
-            });
+          } else {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+              stream.getTracks().forEach((track) => track.stop());
+              cameraStatus = 'granted';
+            } catch {
+              cameraStatus = 'denied';
+              enabled = false;
+              toast({
+                title: 'Camera Permission Denied',
+                description:
+                  'Live streaming and camera capture are paused until you allow camera access in browser settings.',
+              });
+            }
           }
         }
       }
@@ -238,18 +252,26 @@ export function AppPermissionsManager({
             description: 'Audio capture is not available on this browser.',
           });
         } else {
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            stream.getTracks().forEach((track) => track.stop());
-            microphoneStatus = 'granted';
-          } catch {
-            microphoneStatus = 'denied';
+          const preAuth = await requestLonkindPermission('microphone', {
+            contextLabel: 'Microphone Access',
+          });
+          if (!preAuth.allowed) {
+            microphoneStatus = preAuth.status === 'blocked_in_browser' ? 'denied' : 'prompt';
             enabled = false;
-            toast({
-              title: 'Microphone Permission Denied',
-              description:
-                'Voice calls and live audio will stay muted until you allow microphone access in browser settings.',
-            });
+          } else {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              stream.getTracks().forEach((track) => track.stop());
+              microphoneStatus = 'granted';
+            } catch {
+              microphoneStatus = 'denied';
+              enabled = false;
+              toast({
+                title: 'Microphone Permission Denied',
+                description:
+                  'Voice calls and live audio will stay muted until you allow microphone access in browser settings.',
+              });
+            }
           }
         }
       }

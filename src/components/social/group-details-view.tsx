@@ -8,6 +8,7 @@ import { Loader2, Users, UserPlus, Mail, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { toast } from '@/hooks/use-toast';
+import { isPermissionGrantedSilently } from '@/lib/lonkind-permissions';
 import CreatePostCard from './create-post-card';
 import PostCard from './post-card';
 import type { Post, ReactionType } from './post-card';
@@ -35,7 +36,11 @@ interface GroupDetailsViewProps {
     savedPostIds: Set<string>;
 }
 
-const getUserLocation = (): Promise<GeolocationPosition> => {
+const getUserLocation = async (): Promise<GeolocationPosition> => {
+    const alreadyGranted = await isPermissionGrantedSilently('location');
+    if (!alreadyGranted) {
+        throw new Error('Location permission not enabled yet.');
+    }
     return new Promise((resolve, reject) => {
         if (!navigator.geolocation) {
             reject(new Error("Geolocation is not supported by your browser."));

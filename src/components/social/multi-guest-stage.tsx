@@ -35,6 +35,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 
 export const MAX_ACTIVE_GUESTS = 3;
 
@@ -187,6 +188,13 @@ export function useMultiGuestSystem({
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
       try {
         const isVoiceSeat = myGuestSlot?.seatType === 'audio';
+        const stagePerm = await requestLonkindPermission(
+          isVoiceSeat ? 'microphone' : 'camera_microphone',
+          { contextLabel: isVoiceSeat ? 'Voice Seat' : 'Join Live Stage' }
+        );
+        if (!stagePerm.allowed) {
+          return;
+        }
         const media = await navigator.mediaDevices.getUserMedia({
           video: isVoiceSeat
             ? false

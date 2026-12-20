@@ -49,34 +49,6 @@ export interface SerializedPublicPost {
   };
 }
 
-export interface PublicLiveStreamSummary {
-  roomId: string;
-  hostUid: string;
-  hostName: string;
-  hostHandle: string;
-  hostAvatar: string;
-  streamTitle: string;
-  viewerCount: number;
-  category: string;
-}
-
-export interface PublicCreatorSpotlight {
-  uid: string;
-  name: string;
-  handle: string;
-  avatarUrl: string;
-  isProfessional: boolean;
-}
-
-export interface PublicGuestFeedPayload {
-  posts: SerializedPublicPost[];
-  liveStreams: PublicLiveStreamSummary[];
-  risingCreators: PublicCreatorSpotlight[];
-  focusedPost: SerializedPublicPost | null;
-  nextCursor: string | null;
-  hasMore: boolean;
-}
-
 function coerceTimestamp(rawTs: unknown): SerializedTimestamp {
   if (rawTs && typeof rawTs === 'object') {
     const anyTs = rawTs as { toMillis?: () => number; seconds?: number; _seconds?: number; nanoseconds?: number; _nanoseconds?: number };

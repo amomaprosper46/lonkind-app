@@ -8,6 +8,7 @@ import { searchNearbyPosts, SearchNearbyPostsOutput } from '@/ai/flows/search-ne
 import { Button } from '../ui/button';
 import ngeohash from 'ngeohash';
 import { toast } from '@/hooks/use-toast';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 import type { CurrentUser } from './social-dashboard';
 
 
@@ -29,15 +30,24 @@ export default function NearbyView({ currentUser, onReact, onComment, onSavePost
     const [isPostsLoading, setIsPostsLoading] = useState(false);
 
     const fetchNearbyPosts = useCallback(async () => {
-        setLocationState('loading');
-        setIsPostsLoading(true);
-
         if (!navigator.geolocation) {
             setLocationState('error');
             toast({ variant: 'destructive', title: 'Location Error', description: 'Geolocation is not supported by your browser.' });
             setIsPostsLoading(false);
             return;
         }
+
+        const perm = await requestLonkindPermission('location', {
+            contextLabel: 'Nearby Posts',
+        });
+        if (!perm.allowed) {
+            setLocationState(perm.status === 'blocked_in_browser' ? 'denied' : 'prompt');
+            setIsPostsLoading(false);
+            return;
+        }
+
+        setLocationState('loading');
+        setIsPostsLoading(true);
 
         navigator.geolocation.getCurrentPosition(
             async (position) => {

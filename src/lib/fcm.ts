@@ -2,6 +2,7 @@ import { getMessagingInstance, db } from './firebase';
 import { getToken, onMessage, type Unsubscribe } from 'firebase/messaging';
 import { doc, setDoc } from 'firebase/firestore';
 import { initNotificationAudioUnlock, playNotificationSound } from './notification-sound';
+import { requestLonkindPermission } from './lonkind-permissions';
 import {
   detectClientDeviceLabelAsync,
   getOrCreateClientDeviceId,
@@ -56,7 +57,21 @@ export async function ensurePushTokenForUser(uid: string): Promise<PushTokenResu
   try {
     let permission: NotificationPermission = Notification.permission;
     if (permission === 'default') {
+      const preAuth = await requestLonkindPermission('notifications', {
+        contextLabel: 'Push Alerts',
+      });
+      if (!preAuth.allowed) {
+        return {
+          token: null,
+          permission: preAuth.status === 'blocked_in_browser' ? 'denied' : 'default',
+        };
+      }
       permission = await Notification.requestPermission();
+    } else if (permission === 'denied') {
+      await requestLonkindPermission('notifications', {
+        contextLabel: 'Push Alerts',
+      });
+      return { token: null, permission: 'denied' };
     }
     if (permission !== 'granted') {
       return { token: null, permission };

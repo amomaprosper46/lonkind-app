@@ -23,6 +23,7 @@ import { MessageActionMenu } from '@/components/social/MessageActionMenu';
 import UnifiedReportDialog from '@/components/social/unified-report-dialog';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
+import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 
 function isParticipantTyping(convo: Conversation | null | undefined, uid?: string): boolean {
     if (!convo || !uid) return false;
@@ -908,6 +909,10 @@ const handleSendMessage = async () => {
 
     const startRecording = async () => {
         try {
+            const micPerm = await requestLonkindPermission('microphone', {
+                contextLabel: 'Voice Note',
+            });
+            if (!micPerm.allowed) return;
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             const preferredMimeTypes = [
                 'audio/webm;codecs=opus',

@@ -7,6 +7,7 @@ import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import ConnectivityProvider from '@/components/connectivity-provider';
 import PwaInstaller from '@/components/pwa-installer';
 import GlobalCallListener from '@/components/social/global-call-listener';
+import { LonkindPermissionDialog } from '@/components/lonkind-permission-dialog';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
@@ -117,6 +118,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <FirebaseErrorListener />
+          <LonkindPermissionDialog />
 
           <ConnectivityProvider>
             <div className="min-h-screen flex flex-col bg-background text-foreground">
