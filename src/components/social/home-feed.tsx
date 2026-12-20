@@ -23,6 +23,7 @@ import dynamic from 'next/dynamic';
 import { compressImage } from '@/lib/image-compression';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
 const DailyStreakWidget = dynamic(() => import('./daily-streak-widget'), { ssr: false });
+const InviteFriendsCard = dynamic(() => import('./invite-friends-card'), { ssr: false });
 import { SponsoredAdCard } from './sponsored-ad-card';
 import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
@@ -401,12 +402,19 @@ export default function HomeFeed({
     }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, blockedUids, mutedUids]);
 
     const handleCreatePost = async (extraSettings?: any) => {
-        if (!currentUser || (!newPostContent.trim() && !newPostMedia)) return;
+        if (!currentUser || (!newPostContent.trim() && !newPostMedia && !extraSettings?.poll)) return;
         setIsCreatingPost(true);
 
         try {
             // Proactive Pre-Publish AI Content Safety Check
-            const safetyCheck = await runPrePublishSafetyCheck('post', newPostContent, Boolean(newPostMedia));
+            const pollCheckText = extraSettings?.poll
+                ? `${extraSettings.poll.question} ${(extraSettings.poll.options || []).map((o: any) => o.label).join(' ')}`
+                : '';
+            const safetyCheck = await runPrePublishSafetyCheck(
+                'post',
+                `${newPostContent} ${pollCheckText}`.trim(),
+                Boolean(newPostMedia)
+            );
             if (!safetyCheck.allowed) {
                 toast({
                     variant: 'destructive',
@@ -473,6 +481,9 @@ export default function HomeFeed({
                 postData.causeTitle = extraSettings.causeTitle || 'Community Cause';
                 postData.targetCoins = extraSettings.targetCoins || 5000;
                 postData.raisedCoins = 0;
+            }
+            if (extraSettings?.poll) {
+                postData.poll = extraSettings.poll;
             }
 
             // ── Auto-index for search ─────────────────────────────────────
@@ -634,6 +645,9 @@ export default function HomeFeed({
 
             {/* Phase 6: Daily Check-In Streak & Creator Missions */}
             <DailyStreakWidget onGoLive={onGoLive} />
+
+            {/* Invite Friends & Ambassador Referral Progress */}
+            <InviteFriendsCard />
 
             {/* Upcoming Scheduled Lives Horizontal Row */}
             <UpcomingLivesBanner

@@ -35,6 +35,10 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { isPhoneVerificationLocked } from '@/lib/phone-verification-lock';
+import {
+  captureReferralFromUrl,
+  claimPendingReferralIfVerified,
+} from '@/lib/referral-client';
 import { auth, db } from '@/lib/firebase';
 import {
   createUserWithEmailAndPassword,
@@ -257,9 +261,14 @@ export function EmailVerificationPendingScreen({
     setIsVerifying(true);
     try {
       await verifyEmailOtpCode(current, submittedCode, requestId);
+      const refClaim = await claimPendingReferralIfVerified().catch(() => ({
+        claimed: false as const,
+      }));
       toast({
-        title: 'Gmail Verified!',
-        description: 'Your email address has been verified securely.',
+        title: 'Email Verified!',
+        description: refClaim.claimed
+          ? `Your email is verified & you unlocked +${refClaim.inviteeXpAwarded || 100} Welcome XP from @${refClaim.referrerHandle}'s invite!`
+          : 'Your email address has been verified securely.',
       });
       onVerified();
     } catch (err: any) {
@@ -294,7 +303,7 @@ export function EmailVerificationPendingScreen({
       setCode('');
       toast({
         title: '6-Digit Code Sent',
-        description: 'We sent a fresh 6-digit verification code to your Gmail via Lonkind.',
+        description: 'We sent a fresh 6-digit verification code to your email via Lonkind.',
       });
       return res.cooldownSeconds || 60;
     } catch (err: any) {
@@ -421,7 +430,15 @@ export function SignUpForm({
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [invitedByHandle, setInvitedByHandle] = useState('');
   const phoneLocked = isPhoneVerificationLocked();
+
+  React.useEffect(() => {
+    const refHandle = captureReferralFromUrl();
+    if (refHandle) {
+      setInvitedByHandle(refHandle);
+    }
+  }, []);
 
   // Seamless in-card Phone Sign-Up state (zero page redirects)
   const [countryCode, setCountryCode] = useState('+234');
@@ -833,14 +850,14 @@ export function SignUpForm({
       toast({
         title: 'Account Created!',
         description:
-          'We sent a 6-digit verification code to your Gmail via Lonkind. Enter it below to verify your account.',
+          'We sent a 6-digit verification code to your email via Lonkind. Enter it below to verify your account.',
       });
     } catch (emailErr: any) {
       console.error('[SignUp:ResendOtp] Verification code dispatch failed:', emailErr);
       toast({
         title: 'Account Created!',
         description:
-          'Your account is ready! Tap "Resend 6-Digit Code" on the next screen to receive your Gmail code.',
+          'Your account is ready! Tap "Resend 6-Digit Code" on the next screen to receive your verification code.',
       });
     }
 
@@ -1003,6 +1020,12 @@ export function SignUpForm({
 
   return (
     <div className="space-y-4">
+      {invitedByHandle && (
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
+          <span>Invited by @{invitedByHandle}</span>
+          <span className="text-[11px] font-bold">+100 Welcome XP</span>
+        </div>
+      )}
       {/* Step Progress Header */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">

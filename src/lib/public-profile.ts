@@ -36,6 +36,45 @@ export interface SerializedPublicPost {
   commentsCount?: number;
   sharesCount?: number;
   isPublic?: boolean;
+  isVipOnly?: boolean;
+  unlockCoins?: number;
+  isCause?: boolean;
+  causeTitle?: string;
+  targetCoins?: number;
+  raisedCoins?: number;
+  poll?: {
+    question: string;
+    options: Array<{ id: string; label: string; votes: number }>;
+    totalVotes: number;
+  };
+}
+
+export interface PublicLiveStreamSummary {
+  roomId: string;
+  hostUid: string;
+  hostName: string;
+  hostHandle: string;
+  hostAvatar: string;
+  streamTitle: string;
+  viewerCount: number;
+  category: string;
+}
+
+export interface PublicCreatorSpotlight {
+  uid: string;
+  name: string;
+  handle: string;
+  avatarUrl: string;
+  isProfessional: boolean;
+}
+
+export interface PublicGuestFeedPayload {
+  posts: SerializedPublicPost[];
+  liveStreams: PublicLiveStreamSummary[];
+  risingCreators: PublicCreatorSpotlight[];
+  focusedPost: SerializedPublicPost | null;
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 
 function coerceTimestamp(rawTs: unknown): SerializedTimestamp {
@@ -122,17 +161,41 @@ export function sanitizePublicCreatorProfile(
 
 /**
  * Serializes a public creator post document into a plain JSON object safe for Server->Client props.
- * Hidden, deleted, or explicitly private posts return null.
+ * Hidden, deleted, moderation-hidden, or explicitly private posts return null.
+ * Paywalled VIP posts withhold locked content/media from unauthenticated SSR payloads.
  */
 export function serializePublicPost(
   id: string,
   raw: Record<string, any> | undefined | null
 ): SerializedPublicPost | null {
-  if (!raw || raw.isHidden === true || raw.isDeleted === true || raw.visibility === 'private') {
+  if (
+    !raw ||
+    raw.isHidden === true ||
+    raw.isDeleted === true ||
+    raw.moderationStatus === 'hidden' ||
+    raw.visibility === 'private'
+  ) {
     return null;
   }
 
   const authorRaw = raw.author && typeof raw.author === 'object' ? raw.author : {};
+  const isVipOnly = Boolean(raw.isVipOnly);
+  const safeComments = Array.isArray(raw.comments)
+    ? raw.comments.slice(0, 10).map((c: any) => ({
+        id: String(c?.id || ''),
+        text: typeof c?.text === 'string' ? c.text : '',
+        author: c?.author && typeof c.author === 'object'
+          ? {
+              uid: String(c.author.uid || ''),
+              name: String(c.author.name || 'Member'),
+              handle: String(c.author.handle || ''),
+              avatarUrl: String(c.author.avatarUrl || ''),
+            }
+          : undefined,
+        timestamp: coerceTimestamp(c?.timestamp),
+      }))
+    : undefined;
+
   return {
     id: String(id),
     author: {
@@ -142,18 +205,42 @@ export function serializePublicPost(
       avatarUrl: String(authorRaw.avatarUrl || ''),
       isProfessional: Boolean(authorRaw.isProfessional),
     },
-    content: typeof raw.content === 'string' ? raw.content : '',
-    ...(typeof raw.imageUrl === 'string' && raw.imageUrl ? { imageUrl: raw.imageUrl } : {}),
-    ...(typeof raw.videoUrl === 'string' && raw.videoUrl ? { videoUrl: raw.videoUrl } : {}),
+    content: isVipOnly ? '' : (typeof raw.content === 'string' ? raw.content : ''),
+    ...(!isVipOnly && typeof raw.imageUrl === 'string' && raw.imageUrl ? { imageUrl: raw.imageUrl } : {}),
+    ...(!isVipOnly && typeof raw.videoUrl === 'string' && raw.videoUrl ? { videoUrl: raw.videoUrl } : {}),
     timestamp: coerceTimestamp(raw.timestamp || raw.createdAt),
     ...(raw.reactions && typeof raw.reactions === 'object'
       ? { reactions: toJsonSafe(raw.reactions) as Record<string, number> }
       : {}),
-    ...(Array.isArray(raw.comments)
-      ? { comments: toJsonSafe(raw.comments.slice(0, 15)) as any[] }
-      : {}),
+    ...(safeComments ? { comments: safeComments } : {}),
     ...(typeof raw.likesCount === 'number' ? { likesCount: raw.likesCount } : {}),
     ...(typeof raw.commentsCount === 'number' ? { commentsCount: raw.commentsCount } : {}),
     ...(typeof raw.sharesCount === 'number' ? { sharesCount: raw.sharesCount } : {}),
+    ...(isVipOnly ? { isVipOnly: true, unlockCoins: Number(raw.unlockCoins || 50) } : {}),
+    ...(raw.isCause
+      ? {
+          isCause: true,
+          causeTitle: typeof raw.causeTitle === 'string' ? raw.causeTitle : 'Community Cause',
+          targetCoins: Number(raw.targetCoins || 5000),
+          raisedCoins: Number(raw.raisedCoins || 0),
+        }
+      : {}),
+    ...(!isVipOnly &&
+    raw.poll &&
+    typeof raw.poll === 'object' &&
+    Array.isArray(raw.poll.options) &&
+    raw.poll.options.length >= 2
+      ? {
+          poll: {
+            question: String(raw.poll.question || ''),
+            options: raw.poll.options.slice(0, 4).map((o: any, idx: number) => ({
+              id: String(o?.id || `opt_${idx + 1}`),
+              label: String(o?.label || ''),
+              votes: Math.max(0, Number(o?.votes || 0)),
+            })),
+            totalVotes: Math.max(0, Number(raw.poll.totalVotes || 0)),
+          },
+        }
+      : {}),
   };
 }

@@ -79,13 +79,24 @@ function mapCodeOrMessageToSafeText(
   const lowerMsg = message.toLowerCase().trim();
   const combined = `${lowerCode} ${lowerMsg}`;
 
-  // 1. Permission / Security Rule errors
+  // 1. Auth service configuration / domain restrictions (check BEFORE generic permission-denied)
+  if (
+    lowerCode.startsWith('auth/permission-denied-on-the-service') ||
+    lowerMsg.includes('permission denied on the service')
+  ) {
+    return 'Sign-up and sign-in service is temporarily unavailable. Please try again shortly.';
+  }
+
+  if (lowerCode === 'auth/unauthorized-domain' || lowerMsg.includes('unauthorized-domain')) {
+    return 'This sign-in action is not authorized on this domain right now. Please open https://lonkind.com or try again shortly.';
+  }
+
+  // 2. Permission / Security Rule errors
   if (
     lowerCode === 'permission-denied' ||
     lowerCode === 'firestore/permission-denied' ||
     lowerCode === 'functions/permission-denied' ||
     lowerCode === 'storage/unauthorized' ||
-    lowerCode === 'auth/unauthorized-domain' ||
     lowerMsg.includes('permission-denied') ||
     lowerMsg.includes('missing or insufficient permissions') ||
     lowerMsg.includes('insufficient permissions') ||

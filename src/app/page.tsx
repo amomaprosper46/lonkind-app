@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import SocialHomePage from '@/components/social/social-home-page';
 import { adminDb } from '@/lib/firebase-admin';
+import { fetchPublicGuestDiscoveryPayload } from '@/lib/public-feed-server';
 
 type HomePageProps = {
   searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -110,6 +111,20 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   };
 }
 
-export default function HomePage() {
-  return <SocialHomePage />;
+export default async function HomePage({ searchParams }: HomePageProps) {
+  const resolvedSearchParams = (await searchParams) ?? {};
+  const postParam =
+    typeof resolvedSearchParams.post === 'string' ? resolvedSearchParams.post.trim() : undefined;
+
+  const initialGuestFeed = await fetchPublicGuestDiscoveryPayload({
+    postId: postParam,
+    limit: 12,
+  });
+
+  return (
+    <SocialHomePage
+      initialGuestFeed={initialGuestFeed}
+      initialFocusedPostId={postParam}
+    />
+  );
 }

@@ -5,11 +5,12 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle } from 'lucide-react';
+import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle, BarChart3, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { sanitizePollInput } from '@/lib/post-polls';
 
 interface CurrentUser {
     name: string;
@@ -60,6 +61,11 @@ export default function CreatePostCard({
     const [isCause, setIsCause] = React.useState(false);
     const [causeTitle, setCauseTitle] = React.useState('');
     const [targetCoins, setTargetCoins] = React.useState(5000);
+    const [isPollEnabled, setIsPollEnabled] = React.useState(false);
+    const [pollQuestion, setPollQuestion] = React.useState('');
+    const [pollOptions, setPollOptions] = React.useState<string[]>(['', '']);
+
+    const cleanPollPreview = isPollEnabled ? sanitizePollInput(pollQuestion, pollOptions) : null;
 
     const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
@@ -349,9 +355,94 @@ export default function CreatePostCard({
                                 </div>
                             </PopoverContent>
                         </Popover>
+
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    className={`rounded-lg h-9 px-3 text-xs md:text-sm transition-all ${isPollEnabled ? 'bg-indigo-500/10 text-indigo-500 font-semibold border border-indigo-500/30' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                                    disabled={isCreatingPost}
+                                >
+                                    <BarChart3 className="mr-1.5 h-4 w-4 text-indigo-500" />
+                                    Poll
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-80 p-4 shadow-xl border-indigo-500/30" align="start">
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h4 className="font-bold text-sm text-indigo-500 flex items-center gap-1.5">
+                                            <BarChart3 className="h-4 w-4" /> Ask a Poll
+                                        </h4>
+                                        <input
+                                            type="checkbox"
+                                            checked={isPollEnabled}
+                                            onChange={(e) => setIsPollEnabled(e.target.checked)}
+                                            className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                        />
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">
+                                        Let friends and viewers vote 1-tap right inside the feed.
+                                    </p>
+                                    {isPollEnabled && (
+                                        <div className="space-y-2 pt-2 border-t border-border">
+                                            <div>
+                                                <Label className="text-xs font-semibold">Poll Question</Label>
+                                                <Input
+                                                    placeholder="e.g. Who wins Sunday's game?"
+                                                    value={pollQuestion}
+                                                    onChange={(e) => setPollQuestion(e.target.value)}
+                                                    maxLength={140}
+                                                    className="h-8 text-sm mt-1"
+                                                />
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                <Label className="text-xs font-semibold">Options (2–4)</Label>
+                                                {pollOptions.map((opt, idx) => (
+                                                    <div key={idx} className="flex items-center gap-1.5">
+                                                        <Input
+                                                            placeholder={`Option ${idx + 1}`}
+                                                            value={opt}
+                                                            maxLength={60}
+                                                            onChange={(e) => {
+                                                                const next = [...pollOptions];
+                                                                next[idx] = e.target.value;
+                                                                setPollOptions(next);
+                                                            }}
+                                                            className="h-8 text-sm"
+                                                        />
+                                                        {pollOptions.length > 2 && (
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                className="h-8 w-8 shrink-0"
+                                                                onClick={() => setPollOptions(pollOptions.filter((_, i) => i !== idx))}
+                                                            >
+                                                                <X className="h-3.5 w-3.5" />
+                                                            </Button>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                                {pollOptions.length < 4 && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => setPollOptions([...pollOptions, ''])}
+                                                        className="w-full h-7 text-xs"
+                                                    >
+                                                        <Plus className="h-3 w-3 mr-1" /> Add Option
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </PopoverContent>
+                        </Popover>
                     </div>
                     
-                    { (newPostContent.trim() || newPostMedia) && (
+                    { (newPostContent.trim() || newPostMedia || cleanPollPreview) && (
                         <Button 
                             onClick={() => {
                                 handleCreatePost({
@@ -360,12 +451,16 @@ export default function CreatePostCard({
                                     isCause,
                                     causeTitle: isCause ? (causeTitle || 'Community Cause') : undefined,
                                     targetCoins: isCause ? targetCoins : undefined,
+                                    poll: cleanPollPreview || undefined,
                                 });
                                 setIsVipOnly(false);
                                 setIsCause(false);
                                 setCauseTitle('');
+                                setIsPollEnabled(false);
+                                setPollQuestion('');
+                                setPollOptions(['', '']);
                             }} 
-                            disabled={isCreatingPost || (isCause && !causeTitle.trim())}
+                            disabled={isCreatingPost || (isCause && !causeTitle.trim()) || (isPollEnabled && !cleanPollPreview)}
                             className="font-semibold w-20 md:w-24 transition-all bg-gradient-to-r from-primary to-indigo-600 hover:from-primary/90 hover:to-indigo-600/90 shadow-md"
                         >
                             {isCreatingPost ? <Loader2 className="h-4 w-4 animate-spin" /> : "Post"}

@@ -163,6 +163,7 @@ const SuggestionsPage = dynamic(() => import('@/app/suggestions/page').then(m =>
 const FriendRequestsPage = dynamic(() => import('@/app/friend-requests/page').then(m => m.default), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
 const LiveStreamView = dynamic(() => import('./live-stream-view'), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
 const CreatorMatchingView = dynamic(() => import('./creator-matching-view'), { loading: () => <LiveStreamGridSkeleton count={4} />, ssr: false });
+const TopicHangoutsView = dynamic(() => import('./topic-hangouts-view'), { loading: () => <SettingsRowSkeleton count={4} />, ssr: false });
 
 // Background & Hover/Touch Chunk Preloader Registry for Native-Speed Tab Switching
 const VIEW_CHUNK_LOADERS: Partial<Record<View, () => Promise<unknown>>> = {
@@ -178,6 +179,7 @@ const VIEW_CHUNK_LOADERS: Partial<Record<View, () => Promise<unknown>>> = {
   saved: () => import('./saved-view'),
   live: () => import('./live-stream-view'),
   matching: () => import('./creator-matching-view'),
+  hangouts: () => import('./topic-hangouts-view'),
   leaderboard: () => import('./leaderboard-view'),
   admin: () => import('./admin-dashboard-view'),
 };
@@ -198,7 +200,7 @@ type SocialDashboardProps = {
   onSignOut: () => void;
 };
 
-type View = 'home' | 'explore' | 'groups' | 'friends' | 'suggestions' | 'friend-requests' | 'messages' | 'videos' | 'saved' | 'settings' | 'ai-command-center' | 'personal-ai' | 'story-writer' | 'spaces' | 'nearby' | 'group-details' | 'wallet' | 'profile' | 'leaderboard' | 'admin' | 'live' | 'matching';
+type View = 'home' | 'explore' | 'groups' | 'friends' | 'suggestions' | 'friend-requests' | 'messages' | 'videos' | 'saved' | 'settings' | 'ai-command-center' | 'personal-ai' | 'story-writer' | 'spaces' | 'nearby' | 'group-details' | 'wallet' | 'profile' | 'leaderboard' | 'admin' | 'live' | 'matching' | 'hangouts';
 
 export interface SuggestedUser {
     id: string;
@@ -516,6 +518,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     const conversationId = searchParams.get('conversationId');
     const groupId = searchParams.get('groupId');
     const tag = searchParams.get('hashtag') || searchParams.get('tag');
+    const postParam = searchParams.get('post');
     const liveHost = searchParams.get('live') || searchParams.get('host');
     const scheduleId = searchParams.get('scheduleId');
 
@@ -575,6 +578,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     if (groupId) {
       setActiveGroupId(groupId);
       setCurrentView('group-details');
+    }
+    if (postParam) {
+      getDoc(doc(db, 'posts', postParam))
+        .then((snap) => {
+          if (snap.exists() && snap.data()?.isHidden !== true && snap.data()?.isDeleted !== true) {
+            setSelectedPostForComments({ id: snap.id, ...snap.data() } as Post);
+            setCurrentView('home');
+          }
+        })
+        .catch(() => {});
     }
 
   }, [searchParams]);
@@ -1961,6 +1974,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         onPreload={() => preloadViewChunk('matching')}
                         onClick={() => changeView('matching')}
                     />
+                    <NavigationItem
+                        label="Hangouts"
+                        icon={Sparkles}
+                        active={currentView === 'hangouts'}
+                        onPreload={() => preloadViewChunk('hangouts')}
+                        onClick={() => changeView('hangouts')}
+                    />
                     <NavigationItem label="Lonkind AI" icon={BrainCircuit} active={currentView === 'personal-ai'} onPreload={() => preloadViewChunk('personal-ai')} onClick={() => changeView('personal-ai')} />
                     <NavigationItem label="Profile" icon={User} active={currentView === 'profile'} onPreload={() => preloadViewChunk('profile')} onClick={() => changeView('profile')} />
 
@@ -2172,6 +2192,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                             </div>
                         )}
                         {currentView === 'spaces' && <div className="lonkind-view-enter"><SpacesView currentUser={currentUser} /></div>}
+                        {currentView === 'hangouts' && <div className="lonkind-view-enter"><TopicHangoutsView currentUser={currentUser} /></div>}
                         {currentView === 'wallet' && <div className="lonkind-view-enter"><WalletView currentUser={currentUser} /></div>}
                         {currentView === 'leaderboard' && <div className="lonkind-view-enter"><LeaderboardView /></div>}
                         {currentView === 'matching' && (

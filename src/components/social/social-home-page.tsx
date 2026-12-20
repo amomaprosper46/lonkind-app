@@ -40,6 +40,25 @@ import { useLocalization } from '@/hooks/use-localization';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import placeholderImages from '@/lib/placeholder-images.json';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
+import {
+  captureReferralFromUrl,
+  claimPendingReferralIfVerified,
+} from '@/lib/referral-client';
+import { validateRealFullName } from '@/lib/real-name-validation';
+import type { PublicGuestFeedPayload } from '@/lib/public-profile';
+
+const GuestDiscoveryFeed = dynamic(() => import('./guest-discovery-feed'), {
+  ssr: true,
+});
+
+const EMPTY_GUEST_FEED: PublicGuestFeedPayload = {
+  posts: [],
+  liveStreams: [],
+  risingCreators: [],
+  focusedPost: null,
+  nextCursor: null,
+  hasMore: false,
+};
 
 const VERIFIED_SESSION_UID_KEY = 'lonkind_verified_session_uid_v1';
 
@@ -139,17 +158,23 @@ const WelcomeDialog = ({ user, onProfileCreated }: { user: User, onProfileCreate
     const [isSaving, setIsSaving] = React.useState(false);
 
     const handleSaveProfile = async () => {
-        if (!name.trim()) {
-            toast({ variant: 'destructive', title: 'Error', description: 'Please fill out your name.' });
+        const nameCheck = validateRealFullName(name);
+        if (!nameCheck.valid || !nameCheck.formattedName) {
+            toast({
+                variant: 'destructive',
+                title: 'Full Name Required',
+                description: nameCheck.error || 'Please enter your real First and Last Name.',
+            });
             return;
         }
-        
+        const formattedName = nameCheck.formattedName;
+
         setIsSaving(true);
         try {
             const usersRef = collection(db, 'users');
             let finalHandle = '';
             let isHandleUnique = false;
-            const baseHandle = name.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
+            const baseHandle = formattedName.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '') || 'member';
 
             try {
                 // Try up to 10 times to find a unique handle
@@ -176,33 +201,52 @@ const WelcomeDialog = ({ user, onProfileCreated }: { user: User, onProfileCreate
                  return;
             }
 
-            const avatarUrl = placeholderImages.avatar.url.replace('<seed>', name.charAt(0));
+            const avatarUrl = placeholderImages.avatar.url.replace('<seed>', formattedName.charAt(0));
 
             try {
                 const userDocRef = doc(db, "users", user.uid);
-                await setDoc(userDocRef, {
-                    uid: user.uid,
-                    name: name.trim(),
-                    handle: finalHandle,
-                    avatarUrl: avatarUrl,
-                    ...(user.email && { email: user.email.toLowerCase() }),
-                    ...(user.phoneNumber && { phoneNumber: user.phoneNumber }),
-                    bio: 'Hey there! I am using Lonkind.',
-                    followersCount: 0,
-                    followingCount: 0,
-                    coins: 0,
-                    diamonds: 0,
-                });
+                const existingSnap = await getDoc(userDocRef).catch(() => null);
+                if (existingSnap?.exists()) {
+                    await setDoc(userDocRef, {
+                        uid: user.uid,
+                        name: formattedName,
+                        fullName: formattedName,
+                        handle: finalHandle,
+                        avatarUrl: avatarUrl,
+                        ...(user.email && { email: user.email.toLowerCase() }),
+                        ...(user.phoneNumber && { phoneNumber: user.phoneNumber }),
+                        bio: existingSnap.data()?.bio || 'Hey there! I am using Lonkind.',
+                        updatedAt: new Date().toISOString(),
+                    }, { merge: true });
+                } else {
+                    await setDoc(userDocRef, {
+                        uid: user.uid,
+                        name: formattedName,
+                        fullName: formattedName,
+                        handle: finalHandle,
+                        avatarUrl: avatarUrl,
+                        ...(user.email && { email: user.email.toLowerCase() }),
+                        ...(user.phoneNumber && { phoneNumber: user.phoneNumber }),
+                        bio: 'Hey there! I am using Lonkind.',
+                        followersCount: 0,
+                        followingCount: 0,
+                        role: 'user',
+                        coinBalance: 0,
+                        coins: 0,
+                        diamonds: 0,
+                        isAdult: true,
+                    });
+                }
             } catch (e: any) {
                 console.error("Error during user setDoc:", e);
-                throw new Error("User doc creation failed: " + e.message);
+                throw new Error(safeErrorMessage(e, 'Could not save your profile right now. Please try again.'));
             }
 
             try {
-                await updateProfile(user, { displayName: name.trim(), photoURL: avatarUrl });
+                await updateProfile(user, { displayName: formattedName, photoURL: avatarUrl });
             } catch (e: any) {
                 console.error("Error during updateProfile:", e);
-                throw new Error("Auth profile update failed: " + e.message);
+                throw new Error(safeErrorMessage(e, 'Could not finish setting up your profile right now.'));
             }
 
             toast({ title: 'Welcome to Lonkind!', description: `Your profile has been created with handle @${finalHandle}` });
@@ -210,7 +254,7 @@ const WelcomeDialog = ({ user, onProfileCreated }: { user: User, onProfileCreate
 
         } catch (error: any) {
             console.error("Error creating profile:", error);
-            toast({ variant: 'destructive', title: 'Error', description: error.message || 'Could not create your profile.' });
+            toast({ variant: 'destructive', title: 'Error', description: safeErrorMessage(error, 'Could not create your profile.') });
         } finally {
             setIsSaving(false);
         }
@@ -241,10 +285,19 @@ const WelcomeDialog = ({ user, onProfileCreated }: { user: User, onProfileCreate
 };
 
 
-function SocialHomePageInner() {
+export interface SocialHomePageProps {
+  initialGuestFeed?: PublicGuestFeedPayload;
+  initialFocusedPostId?: string;
+}
+
+function SocialHomePageInner({
+  initialGuestFeed,
+  initialFocusedPostId,
+}: SocialHomePageProps) {
   const router = useRouter();
   const [user, isLoading, error] = useAuthState(auth as any);
   const [authView, setAuthView] = React.useState<'signIn' | 'signUp'>('signIn');
+  const [authActionPrompt, setAuthActionPrompt] = React.useState<string>('');
   const [isOnline, setIsOnline] = React.useState(true);
   const [isCheckingProfile, setIsCheckingProfile] = React.useState(false);
   const [checkedUid, setCheckedUid] = React.useState<string | null>(null);
@@ -258,6 +311,7 @@ function SocialHomePageInner() {
   const [guestLiveHostUid, setGuestLiveHostUid] = React.useState<string | null>(null);
   const [isGuestAuthModalOpen, setIsGuestAuthModalOpen] = React.useState(false);
   const guestIdRef = React.useRef<string>(`guest_${Math.floor(100000 + Math.random() * 900000)}`);
+  const isSubmittingModalSignupRef = React.useRef(false);
   
   const recaptchaContainerRef = React.useRef<HTMLDivElement>(null);
   const { t } = useLocalization();
@@ -271,8 +325,9 @@ function SocialHomePageInner() {
         setIsOnline(window.navigator.onLine);
     }
 
-    // Check URL for shared live link (?live=HOST_UID or ?host=HOST_UID) or direct signup link (?mode=signup)
+    // Check URL for shared live link (?live=HOST_UID or ?host=HOST_UID), referral invite (?ref=), signup/signin modal triggers
     if (typeof window !== 'undefined') {
+      captureReferralFromUrl();
       const params = new URLSearchParams(window.location.search);
       const liveParam = params.get('live') || params.get('host');
       if (liveParam) {
@@ -280,6 +335,10 @@ function SocialHomePageInner() {
       }
       if (params.get('mode') === 'signup') {
         setAuthView('signUp');
+        setIsGuestAuthModalOpen(true);
+      } else if (params.get('auth') === 'signin' || params.get('redirect')) {
+        setAuthView('signIn');
+        setIsGuestAuthModalOpen(true);
       }
     }
     
@@ -306,6 +365,7 @@ function SocialHomePageInner() {
   React.useEffect(() => {
     let cancelled = false;
     const checkIsNewUser = async () => {
+      if (isSubmittingModalSignupRef.current) return;
       if (user) {
         // Fast-path: if this UID was already verified on this device,
         // mount SocialDashboard immediately while silently revalidating in the background.
@@ -394,14 +454,19 @@ function SocialHomePageInner() {
                 window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
               } catch {}
               setNeedsEmailVerification(true);
+              setIsNewUser(false);
+            } else if (!uData.name || !uData.handle) {
+              setNeedsEmailVerification(false);
+              setIsNewUser(true);
             } else {
               setNeedsEmailVerification(false);
               try {
                 window.localStorage.setItem(VERIFIED_SESSION_UID_KEY, user.uid);
                 window.sessionStorage.setItem(VERIFIED_SESSION_UID_KEY, user.uid);
               } catch {}
+              claimPendingReferralIfVerified().catch(() => {});
+              setIsNewUser(false);
             }
-            setIsNewUser(false);
           }
         } catch (error: any) {
           console.error('Error fetching user profile:', error);
@@ -537,133 +602,38 @@ function SocialHomePageInner() {
             }}
             onRequireAuth={() => {
               setAuthView('signUp');
+              setAuthActionPrompt('chat live, connect with creators, and send virtual gifts');
               setIsGuestAuthModalOpen(true);
             }}
           />
         </div>
-
-        <Dialog open={isGuestAuthModalOpen} onOpenChange={setIsGuestAuthModalOpen}>
-          <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-xl font-extrabold">
-                <span>{authView === 'signUp' ? 'Join Lonkind' : t('sign_in_header')}</span>
-              </DialogTitle>
-              <DialogDescription>
-                {authView === 'signUp'
-                  ? 'Create your account to chat live, connect with creators, and send virtual gifts!'
-                  : t('sign_in_desc')}
-              </DialogDescription>
-            </DialogHeader>
-            {authView === 'signIn' ? (
-              <SignInForm
-                onSignIn={handleAuthSuccess}
-                onForgotPassword={() => {
-                  setIsGuestAuthModalOpen(false);
-                  setIsResetDialogOpen(true);
-                }}
-                onShowSignUp={() => setAuthView('signUp')}
-              />
-            ) : (
-              <SignUpForm
-                onSignUp={handleAuthSuccess}
-                onShowSignIn={() => setAuthView('signIn')}
-              />
-            )}
-          </DialogContent>
-        </Dialog>
       </>
     );
   } else {
     mainContent = (
       <>
         <div ref={recaptchaContainerRef}></div>
-        <div className="flex flex-col min-h-screen bg-background text-foreground relative overflow-hidden">
-          {/* Subtle Ambient Background Glow */}
-          <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-            <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[520px] h-[340px] rounded-full bg-indigo-500/10 blur-[120px]" />
-            <div className="absolute bottom-0 right-1/4 w-[380px] h-[260px] rounded-full bg-sky-500/5 blur-[100px]" />
-          </div>
-
-          {/* Direct Centered Sign In / Sign Up Entry View (Zero Splash Screen or Get Started Barrier) */}
-          <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10 sm:py-12">
-            <div className="w-full max-w-md space-y-6">
-              {/* Lonkind Brand Header */}
-              <div className="flex flex-col items-center text-center space-y-2.5">
-                <Link href="/" className="inline-flex flex-col items-center gap-2 group">
-                  <Image
-                    src="/logo.png"
-                    alt="Lonkind Logo"
-                    width={56}
-                    height={56}
-                    priority
-                    className="h-14 w-14 rounded-2xl object-cover border border-cyan-400/40 shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
-                  />
-                  <span className="text-2xl font-black tracking-tight text-foreground">
-                    Lonkind
-                  </span>
-                </Link>
-                <p className="text-sm text-muted-foreground">
-                  {authView === 'signIn'
-                    ? 'Sign in to connect, share, message, and explore Lonkind.'
-                    : 'Create your Lonkind account in under a minute.'}
-                </p>
-              </div>
-
-              {/* Centered Auth Card */}
-              <Card className="w-full rounded-2xl border-border/70 bg-card/95 backdrop-blur-xl shadow-2xl">
-                {authView === 'signIn' ? (
-                  <>
-                    <CardHeader className="pb-3 text-center">
-                      <CardTitle className="text-xl font-extrabold">Sign In</CardTitle>
-                      <CardDescription className="text-xs sm:text-sm">
-                        Sign in with your email or phone number to access Lonkind.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <SignInForm
-                        onSignIn={handleAuthSuccess}
-                        onForgotPassword={() => setIsResetDialogOpen(true)}
-                        onShowSignUp={() => router.push('/signup')}
-                      />
-                    </CardContent>
-                  </>
-                ) : (
-                  <>
-                    <CardHeader className="pb-3 text-center">
-                      <CardTitle className="text-xl font-extrabold">Create an Account</CardTitle>
-                      <CardDescription className="text-xs sm:text-sm">
-                        Join Lonkind — your all-in-one global social media platform.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <SignUpForm
-                        onSignUp={handleAuthSuccess}
-                        onShowSignIn={() => setAuthView('signIn')}
-                      />
-                    </CardContent>
-                  </>
-                )}
-              </Card>
-            </div>
-          </main>
-
-          {/* Public Legal & SEO Footer (Accessible Without Login) */}
-          <footer className="relative z-10 py-5 border-t border-border/60 bg-background/80 backdrop-blur-sm">
-            <div className="container max-w-4xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
-              <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
-            </div>
-          </footer>
-        </div>
+        <GuestDiscoveryFeed
+          initialFeed={initialGuestFeed || EMPTY_GUEST_FEED}
+          initialFocusedPostId={initialFocusedPostId}
+          onOpenAuthModal={(view, actionLabel) => {
+            setAuthView(view);
+            setAuthActionPrompt(actionLabel || '');
+            setIsGuestAuthModalOpen(true);
+          }}
+          onWatchLive={(hostUid) => {
+            const cleanUid = hostUid.replace(/^live_/, '');
+            setGuestLiveHostUid(cleanUid);
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.set('live', cleanUid);
+              window.history.replaceState({}, '', url.toString());
+            }
+          }}
+          onSignInSuccess={handleAuthSuccess}
+          onForgotPassword={() => setIsResetDialogOpen(true)}
+          onGoToSignUp={() => router.push('/signup')}
+        />
       </>
     );
   }
@@ -672,6 +642,48 @@ function SocialHomePageInner() {
     <>
       {!isOnline && <OfflineIndicator />}
       {mainContent}
+      <Dialog open={isGuestAuthModalOpen} onOpenChange={setIsGuestAuthModalOpen}>
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-xl font-extrabold">
+              <span>{authView === 'signUp' ? 'Join Lonkind' : t('sign_in_header')}</span>
+            </DialogTitle>
+            <DialogDescription>
+              {authView === 'signUp'
+                ? authActionPrompt
+                  ? `Create your free account in 30 seconds to ${authActionPrompt}.`
+                  : 'Create your account to chat live, connect with creators, and send virtual gifts!'
+                : t('sign_in_desc')}
+            </DialogDescription>
+          </DialogHeader>
+          {authView === 'signIn' ? (
+            <SignInForm
+              onSignIn={handleAuthSuccess}
+              onForgotPassword={() => {
+                setIsGuestAuthModalOpen(false);
+                setIsResetDialogOpen(true);
+              }}
+              onShowSignUp={() => setAuthView('signUp')}
+            />
+          ) : (
+            <SignUpForm
+              onSignUp={handleAuthSuccess}
+              onShowSignIn={() => setAuthView('signIn')}
+              onSignupStart={() => {
+                isSubmittingModalSignupRef.current = true;
+              }}
+              onSignupAbort={() => {
+                isSubmittingModalSignupRef.current = false;
+              }}
+              onSignupComplete={() => {
+                isSubmittingModalSignupRef.current = false;
+                setIsGuestAuthModalOpen(false);
+                setNeedsEmailVerification(true);
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
       <ForgotPasswordOtpDialog
         open={isResetDialogOpen}
         onOpenChange={setIsResetDialogOpen}
@@ -680,9 +692,17 @@ function SocialHomePageInner() {
   );
 }
 
-export default function SocialHomePage() {
+export default function SocialHomePage({
+  initialGuestFeed,
+  initialFocusedPostId,
+}: SocialHomePageProps) {
   if (!isFirebaseConfigValid) {
     return <FirebaseConfigError />;
   }
-  return <SocialHomePageInner />;
+  return (
+    <SocialHomePageInner
+      initialGuestFeed={initialGuestFeed}
+      initialFocusedPostId={initialFocusedPostId}
+    />
+  );
 }

@@ -8,6 +8,9 @@ const { loadTsModule } = require('./helpers.cjs');
 const passwordPolicy = loadTsModule('src/lib/password-policy.ts');
 const emailPolicy = loadTsModule('src/lib/gmail-validation.ts');
 const publicProfile = loadTsModule('src/lib/public-profile.ts');
+const shareUrl = loadTsModule('src/lib/share-url.ts');
+const referrals = loadTsModule('src/lib/referrals.ts', { '@/lib/share-url': shareUrl });
+const postPolls = loadTsModule('src/lib/post-polls.ts');
 const safeError = loadTsModule('src/utils/safeErrorMessage.ts');
 const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
 
@@ -255,6 +258,160 @@ async function main() {
 
     const liveViewSrc = readSrc('src/components/social/live-stream-view.tsx');
     assert(liveViewSrc.includes("if (!validUserId || isGuest || validUserId.startsWith('guest_')) return;"), 'Live stream view must skip users/{guestId} coin snapshot');
+  });
+
+  await runTest('13. Public guest feed strips VIP locked content and explores anonymous safely', async () => {
+    assert.strictEqual(
+      publicProfile.serializePublicPost('vip_1', {
+        isVipOnly: true,
+        unlockCoins: 150,
+        content: 'SECRET_VIP_TEXT',
+        imageUrl: 'https://cdn.example.com/vip-secret.jpg',
+        videoUrl: 'https://cdn.example.com/vip-secret.mp4',
+        author: { uid: 'c1', name: 'Creator', handle: 'creator', avatarUrl: '' },
+      }).content,
+      '',
+      'VIP paywalled post content must be withheld from unauthenticated SSR payload'
+    );
+    const vipPost = publicProfile.serializePublicPost('vip_1', {
+      isVipOnly: true,
+      unlockCoins: 150,
+      content: 'SECRET_VIP_TEXT',
+      imageUrl: 'https://cdn.example.com/vip-secret.jpg',
+      author: { uid: 'c1', name: 'Creator', handle: 'creator', avatarUrl: '' },
+    });
+    assert.strictEqual(vipPost.imageUrl, undefined);
+    assert.strictEqual(vipPost.unlockCoins, 150);
+    assert.strictEqual(
+      publicProfile.serializePublicPost('mod_hidden', { moderationStatus: 'hidden', content: 'hidden' }),
+      null
+    );
+
+    const exploreSrc = readSrc('src/app/api/explore/feed/route.ts');
+    assert(!exploreSrc.includes('body.uid'), 'Explore feed must never accept unverified body.uid impersonation');
+  });
+
+  await runTest('14. Browse-first guest feed & shared post routes exist without login gate', async () => {
+    const homeSrc = readSrc('src/app/page.tsx');
+    assert(homeSrc.includes('fetchPublicGuestDiscoveryPayload'), 'HomePage SSR must preload public guest discovery feed');
+
+    const socialHomeSrc = readSrc('src/components/social/social-home-page.tsx');
+    assert(socialHomeSrc.includes('GuestDiscoveryFeed'), 'SocialHomePage must render GuestDiscoveryFeed for logged-out visitors');
+
+    const publicFeedApiSrc = readSrc('src/app/api/public/feed/route.ts');
+    assert(publicFeedApiSrc.includes('checkRateLimit'), 'Public feed API must enforce rate limiting');
+
+    const sharedPostPageSrc = readSrc('src/app/post/[postId]/page.tsx');
+    assert(sharedPostPageSrc.includes('generateMetadata') && sharedPostPageSrc.includes('initialFocusedPostId'), '/post/[postId] must render SEO metadata and spotlighted public post');
+  });
+
+  await runTest('15. Referral policy blocks unverified, self, duplicate-email, and repeat claims cleanly', async () => {
+    assert.strictEqual(referrals.buildReferralInviteUrl('@Mow'), 'https://lonkind.com/signup?ref=mow');
+    assert(referrals.buildWhatsAppReferralShareUrl('mow', 'Prosper').includes('https://wa.me/?text='));
+
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u2',
+        callerEmailVerified: false,
+        referrerUid: 'u1',
+        alreadyReferred: false,
+      }).ok,
+      false
+    );
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u1',
+        callerEmailVerified: true,
+        referrerUid: 'u1',
+        alreadyReferred: false,
+      }).ok,
+      false
+    );
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u2',
+        callerEmailVerified: true,
+        callerCanonicalEmail: 'sameperson@gmail.com',
+        referrerUid: 'u1',
+        referrerCanonicalEmail: 'sameperson@gmail.com',
+        alreadyReferred: false,
+      }).ok,
+      false
+    );
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u2',
+        callerEmailVerified: true,
+        referrerUid: 'u1',
+        alreadyReferred: true,
+      }).ok,
+      false
+    );
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u2',
+        callerEmailVerified: true,
+        callerCanonicalEmail: 'alice@yahoo.com',
+        referrerUid: 'u1',
+        referrerCanonicalEmail: 'mow@lonkind.com',
+        alreadyReferred: false,
+      }).ok,
+      true
+    );
+
+    const rules = readSrc('firestore.rules');
+    assert(rules.includes('match /referrals/{referredUid}') && rules.includes("'verifiedReferralCount'"), 'firestore.rules must protect referral counters & ledger');
+  });
+
+  await runTest('16. Interactive Feed Polls validate unique options, compute % accurately, and serialize cleanly', async () => {
+    assert.strictEqual(postPolls.sanitizePollInput('Hi', ['Yes', 'No']), null);
+    assert.strictEqual(postPolls.sanitizePollInput('Best team?', ['Only One']), null);
+    const poll = postPolls.sanitizePollInput('Who wins Sunday?', ['Super Eagles', 'super eagles', 'Black Stars', 'Draw']);
+    assert(poll && poll.options.length === 3, 'Duplicate poll options must be deduplicated cleanly');
+    const pcts = postPolls.computePollPercentages({
+      question: 'Who wins Sunday?',
+      options: [
+        { id: 'opt_1', label: 'A', votes: 3 },
+        { id: 'opt_2', label: 'B', votes: 1 },
+      ],
+      totalVotes: 4,
+    });
+    assert.strictEqual(pcts[0].percent, 75);
+    assert.strictEqual(pcts[1].percent, 25);
+
+    const pollApiSrc = readSrc('src/app/api/posts/poll-vote/route.ts');
+    assert(pollApiSrc.includes('adminAuth.verifyIdToken') && pollApiSrc.includes('runTransaction'), 'Poll vote endpoint must verify Firebase Auth & use ACID transaction');
+  });
+
+  await runTest('17. Community Hangout rooms enforce text bounds, velocity throttle, and pre-check moderation', async () => {
+    const rules = readSrc('firestore.rules');
+    assert(rules.includes('match /hangout_rooms/{roomId}/messages/{messageId}'), 'firestore.rules must define hangout_rooms message rules');
+    assert(rules.includes('request.resource.data.text.size() <= 500') && rules.includes('isNotVelocityThrottled()'), 'Hangout chat must enforce max message size & velocity throttling');
+
+    const hangoutsSrc = readSrc('src/components/social/topic-hangouts-view.tsx');
+    assert(hangoutsSrc.includes('runPrePublishSafetyCheck') && hangoutsSrc.includes('HANGOUT_ROOMS'), 'TopicHangoutsView must run pre-publish safety filter across public rooms');
+  });
+
+  await runTest('18. Auth service/domain errors never falsely claim user lacks permission & signup modal prevents auth race', async () => {
+    const svcErr = safeError.safeErrorMessage({
+      code: 'auth/permission-denied-on-the-service.',
+      message: 'Firebase: Error (auth/permission-denied-on-the-service.).',
+    });
+    assert(!/permission-denied|firebase|auth\//i.test(svcErr), 'Must scrub raw auth/permission-denied-on-the-service details');
+    assert(svcErr !== safeError.SAFE_ERROR_MESSAGES.PERMISSION, 'Service-level error must not show user permission error');
+
+    const homeSrc = readSrc('src/components/social/social-home-page.tsx');
+    assert(homeSrc.includes('isSubmittingModalSignupRef'), 'SocialHomePage must guard modal signup against auth state race');
+    assert(homeSrc.includes('validateRealFullName'), 'WelcomeDialog must validate real full name before writing users/{uid}');
+
+    const nextCfg = readSrc('next.config.mjs');
+    assert(nextCfg.includes('geolocation=(self)'), 'Permissions-Policy must allow first-party geolocation=(self) for Nearby feature');
+  });
+
+  await runTest('19. firestore.rules supports collectionGroup(reactions) read for signed-in users without allowing wildcard writes', async () => {
+    const rules = readSrc('firestore.rules');
+    assert(rules.includes('match /{path=**}/reactions/{reactionId}'), 'firestore.rules must include collectionGroup reactions read rule');
+    assert(rules.includes('allow read: if isSignedIn();'), 'collectionGroup reactions read must require sign-in');
   });
 
   const failed = results.filter((r) => !r.passed).length;

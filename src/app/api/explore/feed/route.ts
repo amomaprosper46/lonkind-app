@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
 
-    let uid: string = body.uid || '';
+    let uid = '';
     const authHeader = request.headers.get('authorization');
     if (authHeader?.startsWith('Bearer ')) {
       try {
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
         const decoded = await adminAuth.verifyIdToken(token);
         uid = decoded.uid;
       } catch {
-        // Fallback to body.uid if token verification fails in local dev
+        // Unverified tokens fall back strictly to anonymous discovery
       }
     }
 

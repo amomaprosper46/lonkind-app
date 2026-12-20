@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy } from 'lucide-react';
+import { computePollPercentages, type FeedPollData } from '@/lib/post-polls';
 import { PromoteDialog } from './promote-dialog';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -79,6 +80,7 @@ export interface Post {
     sourceStreamId?: string;
     clipDurationSec?: number;
     clippedByName?: string;
+    poll?: FeedPollData | null;
 }
 
 interface PostCardProps {
@@ -97,6 +99,8 @@ interface PostCardProps {
     recommendationReason?: string;
     recommendationBadgeType?: 'interest' | 'creator' | 'rising' | 'trending' | 'discovery' | 'similar';
     onNotInterested?: (post: Post) => void;
+    isGuest?: boolean;
+    onRequireAuth?: () => void;
 }
 
 const reactionIcons: { [key in ReactionType]: React.ElementType } = {
@@ -121,7 +125,8 @@ const ReactionButton = ({ reaction, onReact, isActive }: { reaction: ReactionTyp
     )
 };
 
-export default function PostCard({ post, currentUser, onReact, onCommentClick, onSavePost, onDeletePost, userReaction, isSaved, onReportPost, onMuteUser, isAuthorLive, onWatchLive, recommendationReason, recommendationBadgeType, onNotInterested }: PostCardProps) {
+export default function PostCard({ post, currentUser, onReact, onCommentClick, onSavePost, onDeletePost, userReaction, isSaved, onReportPost, onMuteUser, isAuthorLive, onWatchLive, recommendationReason, recommendationBadgeType, onNotInterested, isGuest = false, onRequireAuth }: PostCardProps) {
+    const isGuestVisitor = Boolean(isGuest || !currentUser?.uid);
     const rawAuthor = post?.author || { name: 'Lonkind Member', handle: 'member', avatarUrl: '', uid: '' };
     const liveAuthor = useLiveUserProfile(
         rawAuthor.uid,
@@ -162,6 +167,13 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const videoPlayStartMsRef = useRef<number | null>(null);
 
     const [isPromoteOpen, setIsPromoteOpen] = useState(false);
+    const [pollState, setPollState] = useState<FeedPollData | null>(post.poll || null);
+    const [selectedPollOptionId, setSelectedPollOptionId] = useState<string | null>(null);
+    const [isVotingPoll, setIsVotingPoll] = useState(false);
+
+    useEffect(() => {
+        setPollState(post.poll || null);
+    }, [post.poll]);
 
     const isAuthor = author.uid === currentUser.uid;
     const isOwnerPost = isAuthor;
@@ -258,6 +270,10 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     };
 
     const handleUnlockVip = async () => {
+        if (isGuestVisitor) {
+            onRequireAuth?.();
+            return;
+        }
         if (!currentUser) {
             toast({ variant: 'destructive', title: 'Error', description: 'You must be logged in to unlock VIP content.' });
             return;
@@ -317,26 +333,14 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
         return 'Just now';
     }, [timestamp]);
 
-    const handleShare = async () => {
-        const postUrl = buildCanonicalShareUrl(`/?post=${encodeURIComponent(post.id)}`);
-        const shareTitle = `${author.name} (@${author.handle}) on Lonkind`;
+    const postShareUrl = buildCanonicalShareUrl(`/post/${encodeURIComponent(post.id)}`);
+
+    const handleCopyPostLink = async () => {
         try {
-            if (typeof navigator !== 'undefined' && navigator.share) {
-                await navigator.share({
-                    title: shareTitle,
-                    text: (content || `Check out ${author.name}'s post on Lonkind!`).slice(0, 140),
-                    url: postUrl,
-                });
-                return;
-            }
-        } catch {
-            // Fall back to clipboard copy
-        }
-        try {
-            await navigator.clipboard.writeText(postUrl);
+            await navigator.clipboard.writeText(postShareUrl);
             toast({
                 title: 'Post Link Copied!',
-                description: `${postUrl} has been copied to your clipboard.`,
+                description: `${postShareUrl} has been copied to your clipboard.`,
             });
         } catch (err) {
             console.error('Failed to copy: ', err);
@@ -345,6 +349,72 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                 title: 'Failed to Copy',
                 description: 'Could not copy the link.',
             });
+        }
+    };
+
+    const handleShareWhatsApp = () => {
+        const snippet = (content || pollState?.question || `Check out @${author.handle}'s post on Lonkind!`).slice(0, 120);
+        const waText = `${snippet} — see it on Lonkind: ${postShareUrl}`;
+        if (typeof window !== 'undefined') {
+            window.open(`https://wa.me/?text=${encodeURIComponent(waText)}`, '_blank', 'noopener,noreferrer');
+        }
+    };
+
+    const handleShare = async () => {
+        const shareTitle = `${author.name} (@${author.handle}) on Lonkind`;
+        try {
+            if (typeof navigator !== 'undefined' && navigator.share) {
+                await navigator.share({
+                    title: shareTitle,
+                    text: (content || pollState?.question || `Check out ${author.name}'s post on Lonkind!`).slice(0, 140),
+                    url: postShareUrl,
+                });
+                return;
+            }
+        } catch {
+            // Fall back to clipboard copy
+        }
+        await handleCopyPostLink();
+    };
+
+    const handleVotePoll = async (optionId: string) => {
+        if (isGuestVisitor) {
+            onRequireAuth?.();
+            return;
+        }
+        if (isVotingPoll || selectedPollOptionId) return;
+        setIsVotingPoll(true);
+        try {
+            const idToken = await auth.currentUser?.getIdToken();
+            if (!idToken) {
+                onRequireAuth?.();
+                return;
+            }
+            const res = await fetch('/api/posts/poll-vote', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ postId: post.id, optionId }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 409 && data.poll) {
+                setPollState(data.poll);
+                if (data.selectedOptionId) setSelectedPollOptionId(data.selectedOptionId);
+                toast({ title: 'Already Voted', description: 'Your vote on this poll is already recorded.' });
+                return;
+            }
+            if (!res.ok || !data.poll) {
+                throw new Error(data.error || 'Could not record vote.');
+            }
+            setPollState(data.poll);
+            setSelectedPollOptionId(data.selectedOptionId || optionId);
+            toast({ title: 'Vote Counted!', description: 'Thanks for voting on this Lonkind poll.' });
+        } catch (err: any) {
+            toast({ variant: 'destructive', title: 'Vote Failed', description: err.message || 'Could not vote.' });
+        } finally {
+            setIsVotingPoll(false);
         }
     };
 
@@ -370,6 +440,10 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     
     const handleTranslateImage = async () => {
         if (!imageUrl) return;
+        if (isGuestVisitor) {
+            onRequireAuth?.();
+            return;
+        }
         if (translatedImageText) {
             setShowImageTranslation(!showImageTranslation);
             return;
@@ -405,8 +479,8 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
 
     return (
         <Card ref={cardRef} className={cn("overflow-hidden rounded-2xl border-border/70 hover:border-border shadow-sm transition-all duration-150")}>
-            {currentUser && <TipDialog isOpen={isTipOpen} onOpenChange={setIsTipOpen} currentUser={currentUser} recipient={post.author} postId={post.id} isCauseDonation={post.isCause} />}
-            {currentUser && (
+            {!isGuestVisitor && currentUser && <TipDialog isOpen={isTipOpen} onOpenChange={setIsTipOpen} currentUser={currentUser} recipient={post.author} postId={post.id} isCauseDonation={post.isCause} />}
+            {!isGuestVisitor && currentUser && (
                 <UnifiedReportDialog
                     isOpen={isReportOpen}
                     onClose={() => setIsReportOpen(false)}
@@ -526,11 +600,20 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                     Not Interested
                                 </DropdownMenuItem>
                             )}
-                            <DropdownMenuItem onClick={() => setIsReportOpen(true)} className="text-destructive cursor-pointer">
+                            <DropdownMenuItem
+                                onClick={() => {
+                                    if (isGuestVisitor) {
+                                        onRequireAuth?.();
+                                        return;
+                                    }
+                                    setIsReportOpen(true);
+                                }}
+                                className="text-destructive cursor-pointer"
+                            >
                                 <AlertTriangle className="mr-2 h-4 w-4" />
                                 Report Post
                             </DropdownMenuItem>
-                            {!isAuthor && (
+                            {!isAuthor && !isGuestVisitor && (
                                 <DropdownMenuItem onClick={() => onMuteUser?.(author)}>
                                     <VolumeX className="mr-2 h-4 w-4" />
                                     Mute @{author.handle}
@@ -762,6 +845,61 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     </>
                 )}
 
+                {pollState && canViewVip && Array.isArray(pollState.options) && pollState.options.length >= 2 && (
+                    <div className="my-3 rounded-2xl border border-indigo-500/25 bg-indigo-500/[0.04] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-bold text-foreground flex items-center gap-1.5">
+                                <BarChart3 className="h-4 w-4 text-indigo-400 shrink-0" />
+                                <span>{pollState.question}</span>
+                            </p>
+                            <span className="text-[11px] font-semibold text-muted-foreground shrink-0">
+                                {Number(pollState.totalVotes || 0).toLocaleString()} votes
+                            </span>
+                        </div>
+                        <div className="space-y-1.5">
+                            {computePollPercentages(pollState).map((opt) => {
+                                const isChosen = selectedPollOptionId === opt.id;
+                                const showResults = Boolean(selectedPollOptionId) || isAuthor;
+                                return (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        disabled={isVotingPoll || Boolean(selectedPollOptionId)}
+                                        onClick={() => handleVotePoll(opt.id)}
+                                        className={cn(
+                                            'relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all',
+                                            isChosen
+                                                ? 'border-indigo-500 bg-indigo-500/10 text-foreground'
+                                                : 'border-border/70 hover:border-indigo-400/60 bg-background/60'
+                                        )}
+                                    >
+                                        {showResults && (
+                                            <div
+                                                className={cn(
+                                                    'absolute inset-y-0 left-0 transition-all duration-500',
+                                                    isChosen ? 'bg-indigo-500/25' : 'bg-muted/70'
+                                                )}
+                                                style={{ width: `${opt.percent}%` }}
+                                            />
+                                        )}
+                                        <div className="relative z-10 flex items-center justify-between gap-2">
+                                            <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                                {isChosen && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400 shrink-0" />}
+                                                <span className="truncate">{opt.label}</span>
+                                            </span>
+                                            {showResults && (
+                                                <span className="font-extrabold text-[11px] shrink-0">
+                                                    {opt.percent}%
+                                                </span>
+                                            )}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 {post.isCause && (
                     <div className="my-4 p-4 rounded-xl bg-gradient-to-r from-pink-500/10 via-rose-500/5 to-purple-500/10 border border-pink-500/30 shadow-sm">
                         <div className="flex items-center justify-between mb-2">
@@ -785,7 +923,13 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         </div>
                         <Button 
                             size="sm" 
-                            onClick={() => setIsTipOpen(true)}
+                            onClick={() => {
+                                if (isGuestVisitor) {
+                                    onRequireAuth?.();
+                                    return;
+                                }
+                                setIsTipOpen(true);
+                            }}
                             className="w-full bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-600 hover:to-rose-700 text-white font-bold shadow-md rounded-lg transition-all transform hover:scale-[1.01]"
                         >
                             💖 Donate Coins to Support Cause
@@ -841,7 +985,19 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                 </div>
                  <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     {!isAuthor && (
-                         <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-amber-500 active:scale-95 transition-transform" onClick={() => setIsTipOpen(true)} title="Tip Creator with Coins">
+                         <Button
+                            variant="ghost"
+                            size="sm"
+                            className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-amber-500 active:scale-95 transition-transform"
+                            onClick={() => {
+                                if (isGuestVisitor) {
+                                    onRequireAuth?.();
+                                    return;
+                                }
+                                setIsTipOpen(true);
+                            }}
+                            title="Tip Creator with Coins"
+                        >
                             <Coins className="h-4 w-4 sm:h-5 sm:w-5" />
                             <span className="text-xs font-semibold hidden sm:inline">Tip</span>
                         </Button>
@@ -902,10 +1058,33 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         <Bookmark className={cn("h-4 w-4 sm:h-5 sm:w-5", isSaved && "fill-current")} />
                     </Button>
 
-                    <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform" onClick={handleShare} title="Share Post">
-                        <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
-                        <span className="text-xs font-semibold hidden sm:inline">Share</span>
-                    </Button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform"
+                                title="Share Post"
+                            >
+                                <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                                <span className="text-xs font-semibold hidden sm:inline">Share</span>
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="rounded-xl">
+                            <DropdownMenuItem onClick={handleShareWhatsApp} className="cursor-pointer font-semibold text-emerald-500">
+                                <MessageCircle className="mr-2 h-4 w-4" />
+                                Share on WhatsApp
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={handleCopyPostLink} className="cursor-pointer">
+                                <Copy className="mr-2 h-4 w-4" />
+                                Copy Post Link
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={handleShare} className="cursor-pointer">
+                                <Share2 className="mr-2 h-4 w-4" />
+                                More Share Options
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </CardFooter>
 

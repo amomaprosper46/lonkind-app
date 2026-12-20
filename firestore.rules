@@ -54,7 +54,10 @@ service cloud.firestore {
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
         'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
         'isAdmin', 'isVerified', 'isOfficialBrand', 'kycVerified', 'payoutTier', 'isTopCreator', 'role',
-        'isProfessional', 'fraudFlagged', 'velocityFlagged', 'createdAt'
+        'isProfessional', 'fraudFlagged', 'velocityFlagged', 'isBanned', 'phoneVerified',
+        'isAdult', 'age', 'dob', 'dateOfBirth', 'birthMonth', 'birthDay', 'birthYear',
+        'createdAt',
+        'verifiedReferralCount', 'referredByUid', 'referredByHandle', 'ambassadorBadges', 'xp'
       ];
     }
 
@@ -66,22 +69,30 @@ service cloud.firestore {
         'hasMadeFirstPurchase', 'firstPurchaseAt', 'promoBonusCoinsReceived',
         'isPro', 'proTier', 'proPlan', 'proExpiresAt', 'proActivatedAt',
         'isAdmin', 'isVerified', 'isOfficialBrand', 'kycVerified', 'payoutTier', 'isTopCreator',
-        'isProfessional', 'fraudFlagged', 'velocityFlagged'
+        'isProfessional', 'fraudFlagged', 'velocityFlagged', 'isBanned',
+        'verifiedReferralCount', 'referredByUid', 'referredByHandle', 'ambassadorBadges', 'xp'
       ]) &&
       (!('role' in request.resource.data) || request.resource.data.role == 'user') &&
       (!('coinBalance' in request.resource.data) || request.resource.data.coinBalance == 0) &&
       (!('coins' in request.resource.data) || request.resource.data.coins == 0) &&
-      (!('diamonds' in request.resource.data) || request.resource.data.diamonds == 0);
+      (!('diamonds' in request.resource.data) || request.resource.data.diamonds == 0) &&
+      (!('phoneVerified' in request.resource.data) || request.resource.data.phoneVerified == false) &&
+      (!('emailVerified' in request.resource.data) ||
+        request.resource.data.emailVerified == false ||
+        request.auth.token.email_verified == true);
+    }
+
+    function isValidNonAliasEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.lower().matches('^[^\\s@+]+@[^\\s@]+\\.[^\\s@]{2,}$');
     }
 
     // Enforce 18+ age verification flag and valid permanent non-alias email format (when email is supplied) on new client signups
     function hasValidAdultAndEmailSignup() {
-      return (!('email' in request.resource.data) ||
-        (request.resource.data.email is string &&
-          request.resource.data.email.size() >= 5 &&
-          request.resource.data.email.size() <= 254 &&
-          request.resource.data.email.lower().matches('^[^\\s@+]+@[^\\s@]+\\.[^\\s@]{2,}$'))) &&
-        (!('isAdult' in request.resource.data) || request.resource.data.isAdult == true) &&
+      return (!('email' in request.resource.data) || isValidNonAliasEmail(request.resource.data.email)) &&
+        request.resource.data.isAdult == true &&
         (!('age' in request.resource.data) || (request.resource.data.age is number && request.resource.data.age >= 18));
     }
 
@@ -156,7 +167,13 @@ service cloud.firestore {
       // Users may ONLY edit their own non-financial profile/privacy/blockedWords fields
       allow update: if isSignedIn() && (
         isAdmin() ||
-        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedUserKeys())) ||
+        (isOwner(userId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedUserKeys()) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid']) || request.resource.data.uid == userId) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) || isValidNonAliasEmail(request.resource.data.email)) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['emailVerified']) ||
+            request.resource.data.emailVerified == false ||
+            request.auth.token.email_verified == true)) ||
         // Safe follower counter updates from accepted follows
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followersCount'])
       );
@@ -546,6 +563,14 @@ service cloud.firestore {
         allow create: if isSignedIn() && request.resource.data.author.uid == request.auth.uid;
         allow update, delete: if isSignedIn() && (request.auth.uid == resource.data.author.uid || isAdmin());
       }
+    }
+
+    // CollectionGroup read support for `collectionGroup(db, 'reactions')` queries
+    // (`social-dashboard.tsx`, `likes-view.tsx`, `profile-page-client.tsx`, `settings-context.tsx`).
+    // Writes remain strictly scoped to `/posts/{postId}/reactions/{reactionId}`.
+    match /{path=**}/reactions/{reactionId} {
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
     match /stories/{storyId} {
@@ -955,6 +980,29 @@ service cloud.firestore {
     match /coin_transactions/{txId} {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create, update, delete: if false;
+    }
+
+    // Verified Referral Invites Ledger (Admin SDK writes only via /api/referrals/claim)
+    match /referrals/{referredUid} {
+      allow read: if isSuperAdmin() || (isSignedIn() && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUid == request.auth.uid ||
+        request.auth.uid == referredUid
+      ));
+      allow write: if false;
+    }
+
+    // Everyday Public Community Hangout Rooms (text-only rate-limited topic chat)
+    match /hangout_rooms/{roomId}/messages/{messageId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 500
+        && isNotVelocityThrottled();
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.senderId == request.auth.uid);
+      allow update: if false;
     }
 
     /* ====================================================================== */
