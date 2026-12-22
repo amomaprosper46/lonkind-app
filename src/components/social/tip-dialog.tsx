@@ -8,7 +8,7 @@ import { auth } from '@/lib/firebase';
 import { Loader2, Gem, Coins, Sparkles } from 'lucide-react';
 import { type CurrentUser } from './social-dashboard';
 import { Card, CardContent } from '../ui/card';
-import { sendPushNotification } from '@/app/actions/sendNotification';
+import { sendClientPushNotification } from '@/lib/push-client';
 import confetti from 'canvas-confetti';
 
 interface TipDialogProps {
@@ -120,7 +120,7 @@ export default function TipDialog({ isOpen, onOpenChange, currentUser, recipient
             }
             
             // Fire push notification in the background
-            sendPushNotification(
+            sendClientPushNotification(
                 recipient.uid,
                 'New Tip Received! 🎁',
                 `${currentUser.name} just tipped you ${tip.coins} coins (${tip.label} ${tip.emoji})!`

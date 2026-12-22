@@ -17,7 +17,7 @@ import { toast } from '@/hooks/use-toast';
 import { CallButton } from '@/components/social/CallButton';
 import { initUserKeys, encryptMessage, decryptMessage, getPublicKey } from '@/lib/e2ee';
 import { cn } from '@/lib/utils';
-import { sendPushNotification } from '@/app/actions/sendNotification';
+import { sendClientPushNotification } from '@/lib/push-client';
 import Link from 'next/link';
 import { MessageActionMenu } from '@/components/social/MessageActionMenu';
 import UnifiedReportDialog from '@/components/social/unified-report-dialog';
@@ -791,7 +791,7 @@ const handleSendMessage = async () => {
             
             const recipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
             if (recipientUid) {
-                 sendPushNotification(
+                 sendClientPushNotification(
                      recipientUid,
                      `${user.displayName || 'Someone'} sent you a message`,
                      newMessage.length > 50 ? newMessage.substring(0, 50) + '...' : newMessage,
@@ -840,7 +840,7 @@ const handleSendMessage = async () => {
 
             const recipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
             if (recipientUid) {
-                sendPushNotification(
+                sendClientPushNotification(
                     recipientUid,
                     `${user.displayName || 'Someone'} sent you a voice note`,
                     '🎙️ New voice note received.',

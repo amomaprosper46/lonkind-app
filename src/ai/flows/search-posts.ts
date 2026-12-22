@@ -1,4 +1,3 @@
-'use server';
 
 /**
  * @fileOverview Secure full-text keyword search routing engine for Lonkind.

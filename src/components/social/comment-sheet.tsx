@@ -19,7 +19,7 @@ import UnifiedReportDialog from './unified-report-dialog';
 import { formatDistanceToNow } from 'date-fns';
 import type { Post } from './post-card';
 import Link from 'next/link';
-import { translateText } from '@/ai/flows/translate-text';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import { toast } from '@/hooks/use-toast';
 import TipDialog from './tip-dialog';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
@@ -255,8 +255,15 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
 
         setTranslatingCommentId(id);
         try {
-            const result = await translateText({ text });
-            setTranslatedComments(prev => new Map(prev).set(id, result.translation));
+            const res = await postAuthedJson<{ success?: boolean; translation?: string }>('/api/ai/tools', {
+                action: 'translate_text',
+                text,
+            });
+            const translation = res.data?.translation;
+            if (!res.ok || !translation) {
+                throw new Error('Could not translate the comment.');
+            }
+            setTranslatedComments(prev => new Map(prev).set(id, translation));
             setShowOriginalComment(prev => {
                 const newSet = new Set(prev);
                 newSet.delete(id);

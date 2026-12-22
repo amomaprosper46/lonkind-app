@@ -16,7 +16,7 @@ import {
   collection,
 } from 'firebase/firestore';
 import { getCallRoomId } from '@/lib/zego';
-import { sendPushNotification } from '@/app/actions/sendNotification';
+import { sendClientPushNotification } from '@/lib/push-client';
 import { toast } from '@/hooks/use-toast';
 import dynamic from 'next/dynamic';
 
@@ -109,7 +109,7 @@ export function CallButton({
       }
 
       // 3. Send push notification for background/locked mobile devices
-      sendPushNotification(
+      sendClientPushNotification(
         targetUserId,
         type === 'video'
           ? `📹 Incoming Video Call from ${callerName}`

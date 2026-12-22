@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure, high-performance Genkit flow for localizing UI elements.
  * Free systemic utility—does not charge coins, ensuring global accessibility.

@@ -20,7 +20,7 @@ import UnifiedReportDialog from './unified-report-dialog';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { cn } from '@/lib/utils';
 import { useDockedChat, DockedChat } from './docked-chat-context';
-import { sendPushNotification } from '@/app/actions/sendNotification';
+import { sendClientPushNotification } from '@/lib/push-client';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { CallButton } from './CallButton';
 import { toast } from '@/hooks/use-toast';
@@ -187,7 +187,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
             
             setNewMessage('');
             
-            sendPushNotification(
+            sendClientPushNotification(
                 chat.contactId,
                 `${user.displayName || 'Someone'} sent you a message`,
                 newMessage.length > 50 ? newMessage.substring(0, 50) + '...' : newMessage
@@ -242,7 +242,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                         timestamp: serverTimestamp(),
                     });
 
-                    sendPushNotification(
+                    sendClientPushNotification(
                         chat.contactId,
                         `${user.displayName || 'Someone'} sent you a voice note`,
                         '🎙️ New voice note received.'

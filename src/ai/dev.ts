@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure, monetized Genkit flow for generating engaging news summaries.
  * Validates user balance and deducts 2 coins per generation to protect server resources.

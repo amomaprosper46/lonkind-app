@@ -86,6 +86,7 @@ export async function GET(req: NextRequest) {
     // 5. Phone status (reflects current phone verification lock policy truthfully)
     const phoneLocked = isPhoneVerificationLocked();
     const hasVerifiedPhone = Boolean(userData.phoneVerified && userData.phoneNumber);
+    const hasVerifiedContact = isEmailVerified || hasVerifiedPhone;
 
     // 6. Pro & Payout Plan Info
     const pro = resolveProEntitlements(userData);
@@ -108,12 +109,12 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    if (!isEmailVerified) {
+    if (!hasVerifiedContact) {
       restrictions.push({
         id: 'email_verification',
-        title: 'Email Verification Required',
-        reason: 'A verified email address is required for purchase receipts, payout security alerts, and withdrawals.',
-        actionHint: 'Verify your email in Settings > Account & Security.',
+        title: 'Email or Phone Verification Required',
+        reason: 'A verified email address or verified mobile number is required for payout security alerts and withdrawals.',
+        actionHint: 'Verify your email or phone number in Settings > Account & Security.',
       });
     }
 
@@ -143,12 +144,12 @@ export async function GET(req: NextRequest) {
     }
 
     const overallEligibleForGifting = !isUnderage && !isBanned;
-    const overallEligibleForMonetization = !isUnderage && !isBanned && isEmailVerified;
+    const overallEligibleForMonetization = !isUnderage && !isBanned && hasVerifiedContact;
     const overallEligibleForPayouts =
-      !isUnderage && !isBanned && isEmailVerified && accountAgeReady;
+      !isUnderage && !isBanned && hasVerifiedContact && accountAgeReady;
 
     const verifiedAuthEmail = decoded.email || authRecord?.email || null;
-    const effectiveMinDiamonds = resolveMinimumPayoutDiamonds(verifiedAuthEmail, isEmailVerified);
+    const effectiveMinDiamonds = resolveMinimumPayoutDiamonds(verifiedAuthEmail, hasVerifiedContact);
 
     return NextResponse.json({
       success: true,

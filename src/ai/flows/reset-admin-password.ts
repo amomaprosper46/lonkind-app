@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Legacy Admin Password Reset Server Action (DISABLED / FAIL-CLOSED).
  * Credential changes must go through authenticated Firebase Auth / Console flows.

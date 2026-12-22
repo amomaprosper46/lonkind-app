@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2, Wand2, Share2, Check } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import { generateStory, GenerateStoryOutput } from '@/ai/flows/generate-story';
+import { postAuthedJson } from '@/lib/authed-fetch';
+import type { GenerateStoryOutput } from '@/ai/flows/generate-story';
 import { CurrentUser } from '@/components/social/social-dashboard';
 import { db } from '@/lib/firebase';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
@@ -25,8 +26,23 @@ export default function StoryGeneratorView({ currentUser }: { currentUser: Curre
         setStory(null);
         setHasShared(false);
         try {
-            const result = await generateStory({ userId: currentUser.uid, prompt });
-            setStory(result);
+            const res = await postAuthedJson<{ success?: boolean; story?: string; error?: string }>(
+                '/api/generate-story',
+                { prompt }
+            );
+            if (!res.ok || !res.data?.story) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Error',
+                    description: res.data?.error || 'Could not generate the story.',
+                });
+                return;
+            }
+            setStory({
+                success: true,
+                message: 'Story generated!',
+                story: res.data.story,
+            });
         } catch (error) {
             console.error(error);
             toast({ variant: 'destructive', title: 'Error', description: 'Could not generate the story.' });

@@ -59,18 +59,21 @@ export function getNextAmbassadorTier(verifiedReferralCount: number): Ambassador
 export function validateReferralEligibility(params: {
   callerUid: string;
   callerEmailVerified: boolean;
+  callerPhoneVerified?: boolean;
   callerCanonicalEmail?: string;
-  referrerUid: string;
   referrerCanonicalEmail?: string;
+  callerCanonicalPhone?: string;
+  referrerCanonicalPhone?: string;
+  referrerUid: string;
   alreadyReferred: boolean;
 }): { ok: true } | { ok: false; reason: string; status: number } {
   if (!params.callerUid) {
     return { ok: false, reason: 'Authentication required.', status: 401 };
   }
-  if (!params.callerEmailVerified) {
+  if (!params.callerEmailVerified && !params.callerPhoneVerified) {
     return {
       ok: false,
-      reason: 'Please verify your email first before claiming an invite reward.',
+      reason: 'Please verify your email or phone number first before claiming an invite reward.',
       status: 403,
     };
   }
@@ -84,6 +87,13 @@ export function validateReferralEligibility(params: {
     params.callerCanonicalEmail &&
     params.referrerCanonicalEmail &&
     params.callerCanonicalEmail === params.referrerCanonicalEmail
+  ) {
+    return { ok: false, reason: 'Duplicate account referrals are not permitted.', status: 400 };
+  }
+  if (
+    params.callerCanonicalPhone &&
+    params.referrerCanonicalPhone &&
+    params.callerCanonicalPhone === params.referrerCanonicalPhone
   ) {
     return { ok: false, reason: 'Duplicate account referrals are not permitted.', status: 400 };
   }

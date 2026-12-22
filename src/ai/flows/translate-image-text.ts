@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure, monetized Genkit flow for extracting and translating text from images.
  * Validates user balance and deducts 3 coins per multimodal processing run.

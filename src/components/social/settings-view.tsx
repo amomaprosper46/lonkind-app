@@ -54,7 +54,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Textarea } from '../ui/textarea';
 import { Form, FormControl, FormField, FormItem } from '../ui/form';
-import { submitSupportTicket } from '@/ai/flows/submit-support-ticket';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import { toast } from '@/hooks/use-toast';
 import type { ProfileData } from './edit-profile-dialog';
 import type { CurrentUser } from './social-dashboard';
@@ -263,13 +263,24 @@ export default function SettingsView({
     }
     setIsSubmittingTicket(true);
     try {
-      const result = await submitSupportTicket({
-        name: user.name,
-        email: user.email,
-        subject: values.subject,
-        message: values.message,
+      const res = await postAuthedJson<{ ticketId?: string; message?: string; error?: string }>(
+        '/api/support/ticket',
+        {
+          email: user.email,
+          category: 'Account Settings Support',
+          subject: values.subject,
+          message: values.message,
+        }
+      );
+      if (!res.ok) {
+        throw new Error(res.data?.error || 'Could not send your support ticket.');
+      }
+      toast({
+        title: 'Ticket Submitted!',
+        description: res.data?.ticketId
+          ? `Your support ticket has been safely received (Ticket ID: ${res.data.ticketId}).`
+          : 'Support ticket logged.',
       });
-      toast({ title: 'Ticket Submitted!', description: result?.confirmationMessage || 'Support ticket logged.' });
       supportForm.reset();
     } catch (error) {
       console.error(error);

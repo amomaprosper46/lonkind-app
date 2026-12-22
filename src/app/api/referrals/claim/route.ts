@@ -99,15 +99,21 @@ export async function POST(request: NextRequest) {
       const callerCanon = callerCheck && callerCheck.valid ? callerCheck.canonicalEmail : '';
       const referrerCanon = referrerCheck && referrerCheck.valid ? referrerCheck.canonicalEmail : '';
 
-      const callerVerified = Boolean(decoded.email_verified === true || callerData.emailVerified === true);
+      const callerPhone = String(decoded.phone_number || callerData.phoneNumber || callerData.phone || '').trim();
+      const referrerPhone = String(referrerData.phoneNumber || referrerData.phone || '').trim();
+      const callerEmailVerified = Boolean(decoded.email_verified === true || callerData.emailVerified === true);
+      const callerPhoneVerified = Boolean(callerPhone && callerData.phoneVerified === true);
       const alreadyReferred = referralSnap.exists || Boolean(callerData.referredByUid);
 
       const eligibility = validateReferralEligibility({
         callerUid,
-        callerEmailVerified: callerVerified,
+        callerEmailVerified,
+        callerPhoneVerified,
         callerCanonicalEmail: callerCanon,
-        referrerUid,
         referrerCanonicalEmail: referrerCanon,
+        callerCanonicalPhone: callerPhone,
+        referrerCanonicalPhone: referrerPhone,
+        referrerUid,
         alreadyReferred,
       });
 

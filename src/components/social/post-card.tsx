@@ -16,8 +16,7 @@ import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import ReactionListDialog from './reaction-list-dialog';
 import { toast } from '@/hooks/use-toast';
 import { buildCanonicalShareUrl } from '@/lib/share-url';
-import { translateText } from '@/ai/flows/translate-text';
-import { translateImageText } from '@/ai/flows/translate-image-text';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import { PulseLoader } from 'react-spinners';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '../ui/dropdown-menu';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '../ui/alert-dialog';
@@ -426,8 +425,14 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
         setIsTranslating(true);
         setActiveAiTask('Translating...');
         try {
-            const result = await translateText({ text: content });
-            setTranslatedContent(result.translation);
+            const res = await postAuthedJson<{ success?: boolean; translation?: string }>('/api/ai/tools', {
+                action: 'translate_text',
+                text: content,
+            });
+            if (!res.ok || !res.data?.translation) {
+                throw new Error('Could not translate the post.');
+            }
+            setTranslatedContent(res.data.translation);
             setShowOriginal(false);
         } catch (error) {
             console.error("Translation error:", error);
@@ -455,12 +460,16 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                  toast({ variant: 'destructive', title: 'Error', description: 'You must be logged in.' });
                  return;
             }
-            const result = await translateImageText({ userId: currentUser.uid, imageUrl });
-            if (result.success && result.translation?.trim()) {
+            const res = await postAuthedJson<{ success?: boolean; translation?: string; message?: string; error?: string }>(
+                '/api/ai/tools',
+                { action: 'translate_image', imageUrl }
+            );
+            const result = res.data;
+            if (res.ok && result?.success && result.translation?.trim()) {
                 setTranslatedImageText(result.translation);
                 setShowImageTranslation(true);
             } else {
-                 toast({ title: 'No Text Found', description: result.message || 'The AI could not find any text in this image.' });
+                 toast({ title: 'No Text Found', description: result?.message || result?.error || 'The AI could not find any text in this image.' });
             }
         } catch (error) {
             console.error("Image translation error:", error);

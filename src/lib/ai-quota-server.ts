@@ -19,7 +19,12 @@ export interface DailyAiQuotaResult {
  */
 export async function consumeDailyLonkiAiQuota(
   uid: string,
-  feature: 'assistant' | 'personal_ai'
+  feature:
+    | 'assistant'
+    | 'personal_ai'
+    | 'tool_ideas'
+    | 'tool_translate_text'
+    | 'tool_translate_image'
 ): Promise<DailyAiQuotaResult> {
   const dayKey = getUtcDayKey();
   const userRef = adminDb.collection('users').doc(uid);

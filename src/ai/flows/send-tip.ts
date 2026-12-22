@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Legacy Genkit Tipping Action (DISABLED / FAIL-CLOSED).
  * All coin gifts MUST execute through authenticated, double-entry API routes:

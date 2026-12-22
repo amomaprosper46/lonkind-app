@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview High-performance translation utility engine for user-generated content.
  * Free systemic utility—does not charge coins, maximizing cross-cultural accessibility.

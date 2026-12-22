@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Legacy Genkit Coin Checkout Action (DISABLED / FAIL-CLOSED).
  * All coin purchases MUST execute through authenticated API routes:

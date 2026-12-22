@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Modular Lonki Genkit flows (Multimodal Vision + Search Grounding + Image Generation).
  *

@@ -434,9 +434,11 @@ async function main() {
     const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
     assert(homeFeedSrc.includes("isPermissionGrantedSilently('location')"), 'HomeFeed post creation must never surprise-prompt geolocation');
 
-    const swSrc = readSrc('public/firebase-messaging-sw.js');
-    assert(swSrc.includes('authDomain: "lonkind.com"'), 'FCM SW must use lonkind.com authDomain');
-    assert(!swSrc.includes('impactful-ideas.firebaseapp.com'), 'FCM SW must not expose impactful-ideas.firebaseapp.com');
+    const swSrc = readSrc('src/app/firebase-messaging-sw.js/route.ts');
+    assert(swSrc.includes("process.env.NEXT_PUBLIC_FIREBASE_API_KEY"), 'FCM SW route must load apiKey dynamically from env');
+    assert(!/AIza[0-9A-Za-z_-]{20,}/.test(swSrc), 'FCM SW route must never hardcode a literal Google API key');
+    assert(swSrc.includes("'lonkind.com'"), 'FCM SW route must default authDomain to lonkind.com');
+    assert(!swSrc.includes('impactful-ideas.firebaseapp.com'), 'FCM SW route must not expose impactful-ideas.firebaseapp.com');
   });
 
   await runTest('21. Firebase Phone Auth covers Sign-In, Sign-Up & Linking without locking worldwide Email users or leaking allowlists', async () => {
@@ -468,6 +470,66 @@ async function main() {
 
     const privacySrc = readSrc('src/app/privacy-policy/page.tsx');
     assert(!/allowlist|smsRegionConfig/i.test(privacySrc), 'Privacy policy must never expose internal SMS allowlist settings');
+
+    // Verify phone-verified users can claim referrals (while duplicate phones are blocked)
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u_phone_only',
+        callerEmailVerified: false,
+        callerPhoneVerified: true,
+        callerCanonicalPhone: '+2348011112222',
+        referrerUid: 'u_inviter',
+        referrerCanonicalPhone: '+2348099998888',
+        alreadyReferred: false,
+      }).ok,
+      true
+    );
+    assert.strictEqual(
+      referrals.validateReferralEligibility({
+        callerUid: 'u_dup_phone',
+        callerEmailVerified: false,
+        callerPhoneVerified: true,
+        callerCanonicalPhone: '+2348099998888',
+        referrerUid: 'u_inviter',
+        referrerCanonicalPhone: '+2348099998888',
+        alreadyReferred: false,
+      }).ok,
+      false
+    );
+  });
+
+  await runTest('22. Zero unauthenticated Server Actions remain & hardened API routes enforce verified Firebase Auth', async () => {
+    const walkTs = (dir) => {
+      const files = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) files.push(...walkTs(full));
+        else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) files.push(full);
+      }
+      return files;
+    };
+    const actionFiles = walkTs(path.join(repoRoot, 'src')).filter((f) =>
+      /^\s*['"]use server['"];?/m.test(fs.readFileSync(f, 'utf8'))
+    );
+    assert.strictEqual(actionFiles.length, 0, `Unexpected 'use server' directives found: ${actionFiles.join(', ')}`);
+
+    const pushSrc = readSrc('src/app/api/notifications/push/route.ts');
+    assert(pushSrc.includes('adminAuth.verifyIdToken') && pushSrc.includes('sanitizeRelativeUrl'));
+
+    const searchSrc = readSrc('src/app/api/posts/search/route.ts');
+    assert(searchSrc.includes('adminAuth.verifyIdToken') && searchSrc.includes('checkRateLimit'));
+
+    const nearbySrc = readSrc('src/ai/flows/search-nearby-posts.ts');
+    assert(nearbySrc.includes('data.isHidden') && nearbySrc.includes('data.groupId !== null'));
+
+    const aiToolsSrc = readSrc('src/app/api/ai/tools/route.ts');
+    assert(aiToolsSrc.includes("aiGuard.actorKey.startsWith('uid:')") && aiToolsSrc.includes('consumeDailyLonkiAiQuota'));
+
+    const storyApiSrc = readSrc('src/app/api/generate-story/route.ts');
+    assert(storyApiSrc.includes("aiGuard.actorKey.startsWith('uid:')") && !storyApiSrc.includes('const { userId, prompt'));
+
+    const locSrc = readSrc('src/app/api/localization/route.ts');
+    assert(locSrc.includes('jsonContent: englishTranslations') && locSrc.includes('checkRateLimit'));
   });
 
   const failed = results.filter((r) => !r.passed).length;

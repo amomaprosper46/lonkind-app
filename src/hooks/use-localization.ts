@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { getLocalization } from '@/ai/flows/get-localization-flow';
 import englishTranslations from '@/lib/translations.json';
 
 // Define the type for our translations based on the English JSON file keys
@@ -42,10 +41,13 @@ export function useLocalization() {
 
       // 2. Fetch in background without blocking the app shell
       try {
-        const translatedContent = await getLocalization({
-          jsonContent: englishTranslations,
-          languageCode: browserLang,
+        const res = await fetch('/api/localization', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ languageCode: browserLang }),
         });
+        const data = await res.json().catch(() => null);
+        const translatedContent = (data?.translations || englishTranslations) as Record<string, string>;
         if (cancelled) return;
         const finalTranslations = { ...englishTranslations, ...translatedContent };
         setTranslations(finalTranslations as Translations);

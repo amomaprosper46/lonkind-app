@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Secure Firebase Cloud Messaging (FCM) delivery microservice engine.
  * Implements high-priority device waking configurations and automatic stale-token 

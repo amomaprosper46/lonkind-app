@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Legacy Genkit Payout Action (DISABLED / FAIL-CLOSED).
  * All creator diamond withdrawals MUST execute through authenticated,

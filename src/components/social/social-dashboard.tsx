@@ -21,7 +21,7 @@ import {
     setNotificationSoundMuted,
     subscribeNotificationSoundPref,
 } from '@/lib/notification-sound';
-import { sendPushNotification } from '@/app/actions/sendNotification';
+import { sendClientPushNotification } from '@/lib/push-client';
 import { NotificationPermission } from '@/components/NotificationPermission';
 import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 import Image from 'next/image';
@@ -58,7 +58,7 @@ const AccountSecurityDialog = dynamic(
 );
 
 // ✅ Decoupled Import Architecture
-import { searchPosts } from '@/ai/flows/search-posts';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import type { SearchPostsOutput } from '@/ai/flows/search-posts';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
 
@@ -936,11 +936,15 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             const nameQuery = query( usersRef, where('name', '>=', searchQuery), where('name', '<=', searchQuery + '\uf8ff'), limit(3) );
 
             try {
-                const [handleSnapshot, nameSnapshot, postResults] = await Promise.all([
+                const [handleSnapshot, nameSnapshot, postRes] = await Promise.all([
                     getDocs(handleQuery), 
                     getDocs(nameQuery),
-                    searchPosts({ searchText: searchQuery })
+                    postAuthedJson<SearchPostsOutput>('/api/posts/search', {
+                        mode: 'keyword',
+                        searchText: searchQuery,
+                    })
                 ]);
+                const postResults = postRes.data || { posts: [] };
                 
                 const usersMap = new Map<string, SearchResultUser>();
                 
@@ -1041,7 +1045,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         });
                         
                         // Push Notification
-                        sendPushNotification(
+                        sendClientPushNotification(
                             authorUid,
                             'New Reaction!',
                             `${currentUser.name} reacted to your post.`,
@@ -1112,7 +1116,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 });
                 
                 // Push Notification
-                sendPushNotification(
+                sendClientPushNotification(
                     authorUid,
                     `${currentUser.name} commented on your post`,
                     commentText.length > 50 ? commentText.substring(0, 50) + '...' : commentText,

@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A Genkit flow for adding dummy followers to a user.
  *

@@ -674,7 +674,13 @@ function SocialHomePageInner() {
                       <SignInForm
                         onSignIn={handleAuthSuccess}
                         onForgotPassword={() => setIsResetDialogOpen(true)}
-                        onShowSignUp={() => router.push('/signup')}
+                        onShowSignUp={() => {
+                          const refParam =
+                            typeof window !== 'undefined'
+                              ? new URLSearchParams(window.location.search).get('ref')
+                              : null;
+                          router.push(refParam ? `/signup?ref=${encodeURIComponent(refParam)}` : '/signup');
+                        }}
                       />
                     </CardContent>
                   </>

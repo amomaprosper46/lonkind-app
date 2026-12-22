@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure Genkit flow for generating impactful ideas that costs coins.
  *

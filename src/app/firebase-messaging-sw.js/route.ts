@@ -1,15 +1,31 @@
-importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
+import { NextResponse } from 'next/server';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * GET /firebase-messaging-sw.js
+ * Serves the Firebase Cloud Messaging service worker dynamically from runtime
+ * `NEXT_PUBLIC_FIREBASE_*` environment variables so zero API keys are hardcoded in Git.
+ */
+export async function GET() {
+  const firebaseConfig = {
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '',
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'lonkind.com',
+    databaseURL:
+      process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
+      'https://impactful-ideas-default-rtdb.firebaseio.com',
+    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'impactful-ideas',
+    storageBucket:
+      process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || 'impactful-ideas.firebasestorage.app',
+    messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '494901200454',
+    appId:
+      process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '1:494901200454:web:0ea71cc5dbe22b22f6ac47',
+  };
+
+  const script = `importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 
-firebase.initializeApp({
-  apiKey: "AIzaSyDmwi40uYRO5Bl8YpqOd_pfwT63FCppyUc",
-  authDomain: "lonkind.com",
-  databaseURL: "https://impactful-ideas-default-rtdb.firebaseio.com",
-  projectId: "impactful-ideas",
-  storageBucket: "impactful-ideas.firebasestorage.app",
-  messagingSenderId: "494901200454",
-  appId: "1:494901200454:web:0ea71cc5dbe22b22f6ac47"
-});
+firebase.initializeApp(${JSON.stringify(firebaseConfig, null, 2)});
 
 const messaging = firebase.messaging();
 
@@ -43,7 +59,7 @@ self.addEventListener('notificationclick', (event) => {
     if (data.type === 'new_comment' || data.type === 'new_reaction' || data.type === 'new_like') {
       targetUrl = '/?view=home';
     } else if (data.type === 'new_message' && data.conversationId) {
-      targetUrl = `/?view=messages&conversationId=${encodeURIComponent(data.conversationId)}`;
+      targetUrl = \`/?view=messages&conversationId=\${encodeURIComponent(data.conversationId)}\`;
     } else if (data.type === 'new_follower' || data.type === 'friend_request') {
       targetUrl = '/?view=friends';
     } else if (
@@ -55,7 +71,7 @@ self.addEventListener('notificationclick', (event) => {
     ) {
       targetUrl = '/?view=wallet';
     } else if (data.type === 'scheduled_live_started' && data.hostUid) {
-      targetUrl = `/?view=live&host=${encodeURIComponent(data.hostUid)}`;
+      targetUrl = \`/?view=live&host=\${encodeURIComponent(data.hostUid)}\`;
     }
   }
 
@@ -78,3 +94,15 @@ self.addEventListener('notificationclick', (event) => {
     })
   );
 });
+`;
+
+  return new NextResponse(script, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Service-Worker-Allowed': '/',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}

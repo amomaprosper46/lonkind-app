@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A Genkit flow for creating a new post with an AI-generated video.
  *

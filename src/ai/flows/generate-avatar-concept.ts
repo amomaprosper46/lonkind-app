@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview AI-powered avatar style suggestion generator.
  * Generates creative avatar description prompts that users can use

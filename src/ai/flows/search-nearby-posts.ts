@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Secure, high-precision geo-fencing lookup engine for Lonkind feeds.
  * Resolves Firestore range evaluation restrictions by handling neighborhood cluster 
@@ -84,7 +83,9 @@ const searchNearbyPostsFlow = ai.defineFlow(
       snapshots.forEach((snapshot) => {
         snapshot.forEach((doc) => {
           const data = doc.data();
-          
+          if (data.isHidden || data.moderationStatus === 'removed') return;
+          if (data.groupId !== null && data.groupId !== undefined && data.groupId !== '') return;
+
           // Deduplicate if any posts cross grid line calculations
           if (!consolidatedPosts.some(p => p.id === doc.id)) {
             // Safe conversion of Firestore server Timestamps to serializable string signatures

@@ -962,11 +962,15 @@ export function SignUpForm({
       }
       firebasePhoneConfirmRef.current = null;
       clearSignupDraft();
+      const referralClaim = await claimPendingReferralIfVerified().catch(() => null);
       onSignupAbort?.();
       setPostSignupStep(null);
       toast({
         title: 'Welcome to Lonkind!',
-        description: 'Your phone number is verified and your account is ready.',
+        description:
+          referralClaim?.claimed && referralClaim.inviteeXpAwarded
+            ? `Phone verified! Plus +${referralClaim.inviteeXpAwarded} Welcome XP added from your invite.`
+            : 'Your phone number is verified and your account is ready.',
       });
       onSignUp();
     } catch (err: any) {

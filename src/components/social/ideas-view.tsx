@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, Lightbulb, ThumbsUp, ThumbsDown, Share2, Check } from 'lucide-react';
-import { generateIdeas } from '@/ai/flows/generate-ideas';
+import { postAuthedJson } from '@/lib/authed-fetch';
+import type { GenerateIdeasOutput } from '@/ai/flows/generate-ideas';
 import { toast } from '@/hooks/use-toast';
 import { Card } from '@/components/ui/card';
 import { CurrentUser } from '@/components/social/social-dashboard';
@@ -31,12 +32,17 @@ export default function IdeasView({ currentUser }: { currentUser: CurrentUser })
         setUserVotes(new Map());
         setSharedIndices(new Set());
         try {
-            const result = await generateIdeas({ userId: currentUser.uid, topic, keywords });
-            if (result.success && result.ideas) {
+            const res = await postAuthedJson<GenerateIdeasOutput & { error?: string }>('/api/ai/tools', {
+                action: 'ideas',
+                topic,
+                keywords,
+            });
+            const result = res.data;
+            if (res.ok && result?.success && result.ideas) {
                 const ideasWithVotes = result.ideas.map(idea => ({ text: idea, votes: 0 }));
                 setIdeas(ideasWithVotes);
             } else {
-                toast({ variant: 'destructive', title: 'Error', description: result.message || 'Could not generate ideas.' });
+                toast({ variant: 'destructive', title: 'Error', description: result?.message || result?.error || 'Could not generate ideas.' });
             }
         } catch (error) {
             console.error(error);

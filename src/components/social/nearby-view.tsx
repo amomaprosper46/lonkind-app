@@ -4,7 +4,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import PostCard, { Post, ReactionType } from './post-card';
 import { Loader2, MapPin, WifiOff } from 'lucide-react';
-import { searchNearbyPosts, SearchNearbyPostsOutput } from '@/ai/flows/search-nearby-posts';
+import { postAuthedJson } from '@/lib/authed-fetch';
+import type { SearchNearbyPostsOutput } from '@/ai/flows/search-nearby-posts';
 import { Button } from '../ui/button';
 import ngeohash from 'ngeohash';
 import { toast } from '@/hooks/use-toast';
@@ -55,11 +56,14 @@ export default function NearbyView({ currentUser, onReact, onComment, onSavePost
                     const { latitude, longitude } = position.coords;
                     const hash = ngeohash.encode(latitude, longitude, 9);
                     
-                    const result = await searchNearbyPosts({ geohash: hash });
-                    
-                    // The AI flow returns a slightly different Post type, we need to cast it
-                    // In a real app, we'd have shared types.
-                    const fetchedPosts = result.posts as unknown as Post[];
+                    const res = await postAuthedJson<SearchNearbyPostsOutput>('/api/posts/search', {
+                        mode: 'nearby',
+                        geohash: hash,
+                    });
+                    if (!res.ok) {
+                        throw new Error('Could not search nearby posts.');
+                    }
+                    const fetchedPosts = (res.data?.posts || []) as unknown as Post[];
 
                     setPosts(fetchedPosts);
                     setLocationState('success');

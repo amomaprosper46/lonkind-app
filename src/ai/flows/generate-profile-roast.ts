@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview AI-powered profile roast bio generator with integrated coin economy.
  * Generates funny, shareable roast bios based on a user's profile data.

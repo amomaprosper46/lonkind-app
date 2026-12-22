@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A Genkit flow for creating or retrieving a conversation between two users.
  *

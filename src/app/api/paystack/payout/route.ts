@@ -210,14 +210,17 @@ export async function POST(req: NextRequest) {
     }
     const userData = userDoc.data()!;
 
-    // ── Guard 2: Email verification check (Auth claim, Auth user record, or Firestore flag) ──
+    // ── Guard 2: Contact verification check (Verified Email OR Verified Phone) ──
     const isEmailVerified =
       Boolean(decodedToken.email_verified) ||
       Boolean(authUserRecord?.emailVerified) ||
       Boolean(userData.emailVerified);
-    if (!isEmailVerified) {
+    const isPhoneVerified =
+      Boolean(decodedToken.phone_number || authUserRecord?.phoneNumber || userData.phoneNumber) &&
+      Boolean(userData.phoneVerified === true);
+    if (!isEmailVerified && !isPhoneVerified) {
       return NextResponse.json({
-        error: 'Please verify your email address before requesting a payout.',
+        error: 'Please verify your email address or phone number before requesting a payout.',
       }, { status: 403 });
     }
 

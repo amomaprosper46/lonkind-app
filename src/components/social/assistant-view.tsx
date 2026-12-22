@@ -7,10 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2, Sparkles, Newspaper } from 'lucide-react';
 
-// ✅ Separate the runtime execution calls...
-import { askAssistant } from '@/ai/flows/assistant';
-
-// ✅ ...from the TypeScript compilation type checking structures!
+import { postAuthedJson } from '@/lib/authed-fetch';
 import type { AssistantOutput } from '@/ai/flows/assistant';
 
 import { toast } from '@/hooks/use-toast';
@@ -30,8 +27,11 @@ export default function AssistantView() {
         setIsLoading(true);
         setAnswer(null);
         try {
-            const result = await askAssistant({ question });
-            setAnswer(result);
+            const res = await postAuthedJson<{ answer?: string; error?: string }>('/api/assistant', { question });
+            if (!res.ok || !res.data?.answer) {
+                throw new Error(res.data?.error || 'Could not get an answer from the assistant.');
+            }
+            setAnswer({ answer: res.data.answer });
         } catch (error) {
             console.error(error);
             toast({ variant: 'destructive', title: 'Error', description: 'Could not get an answer from the assistant.' });

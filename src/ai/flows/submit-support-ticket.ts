@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure Genkit flow for submitting a support ticket to Firestore.
  *

@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure AI assistant flow for Lonkind.
  *

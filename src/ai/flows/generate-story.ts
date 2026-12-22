@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview A secure Genkit flow for generating short, fun stories.
  * Validates user balance and deducts 2 coins per story generation to protect server resources.

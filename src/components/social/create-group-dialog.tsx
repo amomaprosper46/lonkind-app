@@ -11,7 +11,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { toast } from '@/hooks/use-toast';
 import type { CurrentUser } from './social-dashboard';
-import { createGroup } from '@/ai/flows/create-group';
 import { Loader2 } from 'lucide-react';
 import { PulseLoader } from 'react-spinners';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
@@ -42,23 +41,12 @@ export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser }:
     const handleCreateGroup = async (values: z.infer<typeof groupSchema>) => {
         setIsCreating(true);
         try {
-            // First, generate the cover image using AI (Server Action)
-            const result = await createGroup({
-                name: values.name,
-                description: values.description,
-                creator: {
-                    uid: currentUser.uid,
-                    name: currentUser.name,
-                    handle: currentUser.handle,
-                },
-            });
-            
-            // Second, save to Firestore from the client using the authenticated user
+            // Save to Firestore from the client using the authenticated user
             const groupsCollectionRef = collection(db, 'groups');
             await addDoc(groupsCollectionRef, {
                 name: values.name,
                 description: values.description,
-                coverUrl: result.coverUrl || 'https://placehold.co/800x400?text=New+Group',
+                coverUrl: 'https://placehold.co/800x400?text=New+Group',
                 createdAt: serverTimestamp(),
                 createdBy: currentUser.uid,
                 memberCount: 1,

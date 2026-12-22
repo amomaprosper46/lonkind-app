@@ -7,7 +7,6 @@ import { guardGeminiAiEndpoint } from '@/lib/app-check-server';
 
 // Enforce structured input tracking and validate parameters
 const InputSchema = z.object({
-  userId: z.string().trim().min(1, 'A verified User ID must accompany this transaction.'),
   prompt: z.string().trim().min(3, 'Story prompt must be at least 3 characters long.'),
 });
 
@@ -17,6 +16,11 @@ const InputSchema = z.object({
 export async function POST(req: NextRequest) {
   const aiGuard = await guardGeminiAiEndpoint(req, 'generate_story', 10, 10 * 60 * 1000);
   if (!aiGuard.ok) return aiGuard.response;
+
+  if (!aiGuard.actorKey.startsWith('uid:')) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+  const userId = aiGuard.actorKey.slice(4);
 
   const STORY_GENERATION_COST = 2; // Fixed wallet transaction metric
 
@@ -28,7 +32,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
 
-    const { userId, prompt: userPrompt } = parsed.data;
+    const { prompt: userPrompt } = parsed.data;
     const userRef = db.collection('users').doc(userId);
     let balanceSufficient = false;
 
