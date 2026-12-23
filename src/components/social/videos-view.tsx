@@ -13,12 +13,16 @@ import {
   Bookmark,
   MoreVertical,
   Flag,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import type { Post, ReactionType } from './post-card';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
+import { toast } from '@/hooks/use-toast';
+import { buildCanonicalShareUrl } from '@/lib/share-url';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Carousel,
@@ -56,10 +60,37 @@ const VideoPost = ({
   userReactions,
   savedPostIds,
   isVisible,
+  isMuted,
+  onToggleMute,
   onOpenReport,
-}: { videoPost: Post; isVisible: boolean; onOpenReport: (post: Post) => void } & VideosViewProps) => {
+}: {
+  videoPost: Post;
+  isVisible: boolean;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onOpenReport: (post: Post) => void;
+} & VideosViewProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPaused, setIsPaused] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const [showDoubleTapHeart, setShowDoubleTapHeart] = useState(false);
+  const lastTapRef = useRef<number>(0);
+
+  const SPEED_STEPS = [1, 1.5, 2] as const;
+  const speed = SPEED_STEPS[speedIdx]!;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.playbackRate = speed;
+  }, [speed]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -71,15 +102,32 @@ const VideoPost = ({
     } else {
       video.pause();
       video.currentTime = 0;
+      setProgress(0);
       setIsPaused(true);
     }
   }, [isVisible]);
 
+  const totalLikes = Object.values(videoPost.reactions || {}).reduce((acc, val) => acc + (val || 0), 0);
+  const userReaction = userReactions.get(videoPost.id);
+  const isSaved = savedPostIds.has(videoPost.id);
+
   const handleVideoClick = () => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 280) {
+      lastTapRef.current = 0;
+      setShowDoubleTapHeart(true);
+      setTimeout(() => setShowDoubleTapHeart(false), 650);
+      if (userReaction !== 'love') {
+        onReact(videoPost.id, 'love', videoPost.author.uid);
+      }
+      return;
+    }
+    lastTapRef.current = now;
+
     const video = videoRef.current;
     if (video) {
       if (video.paused) {
-        video.play();
+        video.play().catch(() => {});
         setIsPaused(false);
       } else {
         video.pause();
@@ -88,9 +136,30 @@ const VideoPost = ({
     }
   };
 
-  const totalLikes = Object.values(videoPost.reactions || {}).reduce((acc, val) => acc + (val || 0), 0);
-  const userReaction = userReactions.get(videoPost.id);
-  const isSaved = savedPostIds.has(videoPost.id);
+  const handleShareReel = async () => {
+    const shareUrl = buildCanonicalShareUrl(`/?post=${encodeURIComponent(videoPost.id)}`);
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: `${videoPost.author.name} on Lonkind`,
+          text: videoPost.content?.slice(0, 100) || 'Watch this Reel on Lonkind',
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch {
+      // Fall back to clipboard copy
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast({
+        title: 'Reel Link Copied!',
+        description: 'Share it anywhere to bring friends onto Lonkind.',
+      });
+    } catch {
+      toast({ variant: 'destructive', title: 'Could not copy link' });
+    }
+  };
 
   const formatCount = (num: number): string => {
     if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
@@ -105,17 +174,47 @@ const VideoPost = ({
           ref={videoRef}
           src={videoPost.videoUrl}
           loop
+          muted={isMuted}
           playsInline
           onClick={handleVideoClick}
+          onTimeUpdate={() => {
+            const v = videoRef.current;
+            if (v && v.duration && Number.isFinite(v.duration)) {
+              setProgress((v.currentTime / v.duration) * 100);
+            }
+          }}
           className="h-full w-auto object-contain cursor-pointer"
           data-ai-hint="social media video"
         />
+        {showDoubleTapHeart && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20 animate-ping">
+            <Heart className="h-24 w-24 text-rose-500 fill-rose-500 drop-shadow-2xl" />
+          </div>
+        )}
         {isPaused && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/30 pointer-events-none">
             <Play className="h-20 w-20 text-white/70" fill="white" />
           </div>
         )}
-        <div className="absolute bottom-10 left-4 text-white text-shadow-lg max-w-[80%] z-10">
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSpeedIdx((prev) => (prev + 1) % SPEED_STEPS.length)}
+            className="h-8 px-2.5 rounded-full bg-black/55 text-white text-xs font-bold backdrop-blur-sm hover:bg-black/75"
+            title="Playback speed"
+          >
+            {speed}x
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+            className="h-8 w-8 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-sm hover:bg-black/75"
+          >
+            {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        </div>
+        <div className="absolute bottom-10 left-4 text-white text-shadow-lg max-w-[76%] z-10">
           <Link href={`/profile/${videoPost.author.handle}`} className="flex items-center gap-3 group">
             <Avatar className="h-10 w-10 border-2 border-white">
               <AvatarImage src={videoPost.author.avatarUrl} alt={videoPost.author.name} data-ai-hint="user avatar" />
@@ -123,7 +222,7 @@ const VideoPost = ({
             </Avatar>
             <p className="font-semibold group-hover:underline">{videoPost.author.name}</p>
           </Link>
-          <p className="mt-2 text-sm">{videoPost.content}</p>
+          <p className="mt-2 text-sm line-clamp-3">{videoPost.content}</p>
           <div className="flex items-center gap-2 mt-2">
             <Music4 className="h-4 w-4" />
             <p className="text-xs">Original Audio - {videoPost.author.name}</p>
@@ -158,7 +257,12 @@ const VideoPost = ({
             <Bookmark className={cn('h-8 w-8', isSaved && 'fill-white')} />
             <span className="text-sm font-semibold">Save</span>
           </Button>
-          <Button variant="ghost" size="icon" className="h-auto p-0 flex flex-col text-white">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-auto p-0 flex flex-col text-white"
+            onClick={handleShareReel}
+          >
             <Share2 className="h-8 w-8" />
             <span className="text-sm font-semibold">Share</span>
           </Button>
@@ -184,6 +288,14 @@ const VideoPost = ({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {/* Playback progress bar */}
+        <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20 z-20">
+          <div
+            className="h-full bg-primary transition-all duration-100"
+            style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+          />
+        </div>
       </div>
     </CarouselItem>
   );
@@ -204,6 +316,7 @@ export default function VideosView({
   const [isLoading, setIsLoading] = useState(true);
   const [api, setApi] = React.useState<CarouselApi>();
   const [current, setCurrent] = React.useState(0);
+  const [isMuted, setIsMuted] = useState(false);
   const [reportTarget, setReportTarget] = useState<Post | null>(null);
 
   useEffect(() => {
@@ -242,6 +355,7 @@ export default function VideosView({
   const visibleVideos = videos.filter((v) => {
     const authorUid = v.author?.uid || '';
     if ((v as any).isHidden && currentUser?.uid !== authorUid) return false;
+    if ((v as any).groupId) return false;
     if (blockedUids?.has(authorUid)) return false;
     if (mutedUids?.has(authorUid)) return false;
     return true;
@@ -293,6 +407,8 @@ export default function VideosView({
                 userReactions={userReactions}
                 savedPostIds={savedPostIds}
                 isVisible={current === index}
+                isMuted={isMuted}
+                onToggleMute={() => setIsMuted((m) => !m)}
                 onOpenReport={(p) => setReportTarget(p)}
               />
             ))}

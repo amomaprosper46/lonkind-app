@@ -64,6 +64,7 @@ import { Input } from '@/components/ui/input';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
 import { ProfileClipsTab } from './live-clip-recorder';
+import { ProfileBadgesBar } from './profile-badges-bar';
 
 interface UserProfile {
   uid: string;
@@ -727,6 +728,11 @@ const ProfileView = ({
                   </a>
                 </div>
               )}
+              <ProfileBadgesBar
+                profile={user as any}
+                postCount={posts.length}
+                isCurrentUser={isCurrentUser}
+              />
             </div>
 
             {/* Stat Pills */}

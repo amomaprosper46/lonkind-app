@@ -195,6 +195,7 @@ export type SecurityAuditAction =
   | 'admin_ad_refund'
   | 'admin_ad_manual_refund'
   | 'admin_platform_control'
+  | 'vibes_bot_published'
   | 'failed_login_spike'
   | 'rate_limit_exceeded'
   | 'webhook_signature_rejected'

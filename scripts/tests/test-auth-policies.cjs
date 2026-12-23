@@ -13,6 +13,9 @@ const referrals = loadTsModule('src/lib/referrals.ts', { '@/lib/share-url': shar
 const postPolls = loadTsModule('src/lib/post-polls.ts');
 const safeError = loadTsModule('src/utils/safeErrorMessage.ts');
 const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
+const profileBadges = loadTsModule('src/lib/profile-badges.ts');
+const feedRanking = loadTsModule('src/lib/feed-ranking.ts');
+const vibesBotPolicy = loadTsModule('src/lib/vibes-bot-policy.ts');
 
 const mockUsers = {
   u_no_phone: { role: 'user', phoneVerified: false },
@@ -530,6 +533,145 @@ async function main() {
 
     const locSrc = readSrc('src/app/api/localization/route.ts');
     assert(locSrc.includes('jsonContent: englishTranslations') && locSrc.includes('checkRateLimit'));
+  });
+
+  await runTest('23. Social upgrades (DMs voice/reactions, Stories/Reels, Profile Badges, Live Q&A/bursts) & rules gates hold', async () => {
+    const resolved = profileBadges.resolveProfileBadges(
+      {
+        isVerified: true,
+        proStatus: 'active',
+        verifiedReferralCount: 10,
+        currentStreak: 7,
+        badges: ['Top Creator'],
+      },
+      10
+    );
+    const byId = Object.fromEntries(resolved.map((b) => [b.id, b]));
+    assert.strictEqual(byId.verified.earned, true);
+    assert.strictEqual(byId.pro.earned, true);
+    assert.strictEqual(byId.top_creator.earned, true);
+    assert.strictEqual(byId.ambassador.earned, true);
+    assert.strictEqual(byId.ambassador.label, 'Ambassador');
+    assert.strictEqual(byId.streak_master.earned, true);
+    assert.strictEqual(byId.active_creator.earned, true);
+    assert.strictEqual(byId.active_creator.label, 'Storyteller');
+    assert.strictEqual(byId.whale.earned, false);
+
+    const freeResolved = profileBadges.resolveProfileBadges({ verifiedReferralCount: 0 }, 0);
+    const freeById = Object.fromEntries(freeResolved.map((b) => [b.id, b]));
+    assert.strictEqual(freeById.verified.earned, false);
+    assert.strictEqual(freeById.pro.earned, false);
+    assert.strictEqual(freeById.ambassador.earned, false);
+
+    const storageRules = readSrc('storage.rules');
+    assert(
+      storageRules.includes('function isConversationParticipant(conversationId)') &&
+        storageRules.includes('match /audio_messages/{conversationId}/{fileName}') &&
+        storageRules.includes('match /chat_images/{conversationId}/{fileName}') &&
+        storageRules.includes('match /stories/{userId}/{fileName}') &&
+        storageRules.includes('match /comment_audio/{postId}/{userId}/{fileName}')
+    );
+
+    const firestoreRules = readSrc('firestore.rules');
+    assert(
+      firestoreRules.includes("affectedKeys().hasOnly(['reactions'])") &&
+        firestoreRules.includes('match /views/{viewerUid}') &&
+        firestoreRules.includes('match /reactions/{reactorUid}') &&
+        firestoreRules.includes('match /burst_reactions/{reactionId}') &&
+        firestoreRules.includes('match /questions/{questionId}')
+    );
+
+    const voiceSrc = readSrc('src/components/social/voice-note-player.tsx');
+    assert(voiceSrc.includes('export function VoiceNotePlayer') && voiceSrc.includes('playbackRate'));
+
+    const videosSrc = readSrc('src/components/social/videos-view.tsx');
+    assert(videosSrc.includes('buildCanonicalShareUrl') && videosSrc.includes('groupId'));
+
+    const liveOverlaysSrc = readSrc('src/components/social/live-interactive-overlays.tsx');
+    assert(
+      liveOverlaysSrc.includes('export function LiveQaOverlay') &&
+        liveOverlaysSrc.includes('burst_reactions') &&
+        liveOverlaysSrc.includes('questions')
+    );
+  });
+
+  await runTest('24. Lonkind Vibes Bot (@lonkindvibes), quota caps & human-first For You diversity ranking hold', async () => {
+    const now = Date.now();
+    const mixedFeed = [
+      { id: 'n1', author: { uid: 'system-news-reporter', handle: 'lonkindnews' }, isAutomated: true, attribution: { publisher: 'TechWire' }, reactions: { like: 15 }, timestamp: now - 1000 },
+      { id: 'n2', author: { uid: 'system-news-reporter', handle: 'lonkindnews' }, isAutomated: true, attribution: { publisher: 'Gadgets' }, reactions: { like: 12 }, timestamp: now - 2000 },
+      { id: 'n3', author: { uid: 'system-news-reporter', handle: 'lonkindnews' }, isAutomated: true, attribution: { publisher: 'Finance' }, reactions: { like: 20 }, timestamp: now - 3000 },
+      { id: 'n4', author: { uid: 'system-news-reporter', handle: 'lonkindnews' }, isAutomated: true, attribution: { publisher: 'Daily' }, reactions: { like: 9 }, timestamp: now - 4000 },
+      { id: 'v1', author: { uid: 'system-vibes-bot', handle: 'lonkindvibes' }, isAutomated: true, botKind: 'vibes', poll: { question: 'Ideal weekend?' }, reactions: { like: 6 }, timestamp: now - 5000 },
+      { id: 'h1', author: { uid: 'u1', handle: 'amoma' }, reactions: { love: 4 }, comments: 2, videoUrl: 'https://cdn.example.com/v.mp4', timestamp: now - 6000 },
+      { id: 'h2', author: { uid: 'u2', handle: 'creator2' }, reactions: { like: 2 }, imageUrl: 'https://cdn.example.com/p.jpg', timestamp: now - 7000 },
+      { id: 'h3', author: { uid: 'u3', handle: 'creator3' }, reactions: { like: 1 }, timestamp: now - 8000 },
+      { id: 'h4', author: { uid: 'u4', handle: 'creator4' }, reactions: { like: 3 }, timestamp: now - 9000 },
+      { id: 'h5', author: { uid: 'u5', handle: 'creator5' }, reactions: { like: 1 }, timestamp: now - 10000 },
+    ];
+
+    const ranked = feedRanking.rankAndDiversifyForYouFeed(mixedFeed, {
+      maxNewsPosts: 2,
+      maxAutomatedPosts: 3,
+      nowMs: now,
+    });
+
+    assert.strictEqual(feedRanking.isAutomatedBotPost(ranked[0]), false, 'Slot 0 must be a human creator');
+    const newsCount = ranked.filter((p) => feedRanking.isNewsBotPost(p)).length;
+    assert(newsCount <= 2, `Expected max 2 news posts, got ${newsCount}`);
+    const totalAutoCount = ranked.filter((p) => feedRanking.isAutomatedBotPost(p)).length;
+    assert(totalAutoCount <= 3, `Expected max 3 automated posts, got ${totalAutoCount}`);
+
+    for (let i = 1; i < ranked.length; i++) {
+      assert(
+        !(feedRanking.isAutomatedBotPost(ranked[i]) && feedRanking.isAutomatedBotPost(ranked[i - 1])),
+        `Automated posts should never appear back-to-back (slots ${i - 1} & ${i})`
+      );
+    }
+
+    const dayKey = vibesBotPolicy.getUtcDateKey(now);
+    const blockedCap = vibesBotPolicy.evaluateVibesBotQuota(
+      { dailyDate: dayKey, postsToday: 4, maxDailyPosts: 4, cooldownMinutes: 120, lastPostedAtMs: now - 180 * 60 * 1000 },
+      { nowMs: now }
+    );
+    assert.strictEqual(blockedCap.allowed, false);
+
+    const blockedCooldown = vibesBotPolicy.evaluateVibesBotQuota(
+      { dailyDate: dayKey, postsToday: 1, maxDailyPosts: 4, cooldownMinutes: 120, lastPostedAtMs: now - 10 * 60 * 1000 },
+      { nowMs: now }
+    );
+    assert.strictEqual(blockedCooldown.allowed, false);
+
+    const nextDayReset = vibesBotPolicy.evaluateVibesBotQuota(
+      { dailyDate: '2020-01-01', postsToday: 4, maxDailyPosts: 4, cooldownMinutes: 120, lastPostedAtMs: now - 200 * 60 * 1000 },
+      { nowMs: now }
+    );
+    assert.strictEqual(nextDayReset.allowed, true);
+    assert.strictEqual(nextDayReset.postsToday, 0);
+
+    const forcedAdmin = vibesBotPolicy.evaluateVibesBotQuota(
+      { dailyDate: dayKey, postsToday: 4, maxDailyPosts: 4, cooldownMinutes: 120, lastPostedAtMs: now - 1000 },
+      { force: true, nowMs: now }
+    );
+    assert.strictEqual(forcedAdmin.allowed, true);
+
+    const vibesRouteSrc = readSrc('src/app/api/vibes-bot/route.ts');
+    assert(
+      vibesRouteSrc.includes('verifySuperAdminRequest') &&
+        vibesRouteSrc.includes('verifyWebhookSignatureTimingSafe') &&
+        vibesRouteSrc.includes('checkRateLimit') &&
+        vibesRouteSrc.includes("authResult.trigger === 'admin' && body?.force === true")
+    );
+
+    const vibesPolicySrc = readSrc('src/lib/vibes-bot-policy.ts');
+    const vibesFlowSrc = readSrc('src/ai/flows/vibes-content-bot.ts');
+    assert(
+      vibesPolicySrc.includes('system-vibes-bot') &&
+        vibesPolicySrc.includes('lonkindvibes') &&
+        vibesFlowSrc.includes('VIBES_BOT_IDENTITY') &&
+        !vibesFlowSrc.includes('SERPER_API_KEY ||'),
+      'Vibes policy and flow identity/key hygiene check failed'
+    );
   });
 
   const failed = results.filter((r) => !r.passed).length;

@@ -26,6 +26,11 @@ service firebase.storage {
       return isSuperAdmin();
     }
 
+    function isConversationParticipant(conversationId) {
+      return isAuthenticated() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.participantUids;
+    }
+
     // Block dangerous executable/script extensions (.exe, .html, .js, .sh, .apk, .bat, .php, .svg)
     function hasSafeMediaFilename(fileName) {
       return !fileName.lower().matches('.*\\.(exe|html|htm|js|mjs|cjs|sh|bat|cmd|apk|php|ps1|svg|msi|scr)$');
@@ -160,6 +165,48 @@ service firebase.storage {
     match /lonkind_ai_media/{userId}/{fileName} {
       allow read: if isOwner(userId);
       allow write: if isOwner(userId) && isImageUnder5MB(fileName);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    /* ====================================================================== */
+    /* DIRECT MESSAGES VOICE NOTES & IMAGES (`audio_messages`, `chat_images`) */
+    /* ====================================================================== */
+
+    match /audio_messages/{conversationId}/{fileName} {
+      allow read: if isConversationParticipant(conversationId);
+      allow write: if isConversationParticipant(conversationId)
+                   && hasSafeMediaFilename(fileName)
+                   && request.resource != null
+                   && request.resource.contentType != null
+                   && request.resource.contentType.matches('audio/.*')
+                   && request.resource.size < 15 * 1024 * 1024;
+      allow delete: if isConversationParticipant(conversationId) || isAdmin();
+    }
+
+    match /chat_images/{conversationId}/{fileName} {
+      allow read: if isConversationParticipant(conversationId);
+      allow write: if isConversationParticipant(conversationId) && isImageUnder5MB(fileName);
+      allow delete: if isConversationParticipant(conversationId) || isAdmin();
+    }
+
+    /* ====================================================================== */
+    /* STORIES & COMMENT VOICE REPLIES (`stories`, `comment_audio`)           */
+    /* ====================================================================== */
+
+    match /stories/{userId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner(userId) && (isImageUnder5MB(fileName) || isVideoUnder30MB(fileName));
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /comment_audio/{postId}/{userId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner(userId)
+                   && hasSafeMediaFilename(fileName)
+                   && request.resource != null
+                   && request.resource.contentType != null
+                   && request.resource.contentType.matches('audio/.*')
+                   && request.resource.size < 10 * 1024 * 1024;
       allow delete: if isOwner(userId) || isAdmin();
     }
 

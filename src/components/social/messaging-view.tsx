@@ -6,12 +6,12 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, MoreHorizontal } from 'lucide-react';
+import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, MoreHorizontal, Reply, X, SmilePlus } from 'lucide-react';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { formatDistanceToNow } from 'date-fns';
-import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, arrayUnion, writeBatch } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, deleteField, arrayUnion, writeBatch } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 // duplicate arrayUnion import removed
 import { CallButton } from '@/components/social/CallButton';
@@ -24,6 +24,17 @@ import UnifiedReportDialog from '@/components/social/unified-report-dialog';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { requestLonkindPermission } from '@/lib/lonkind-permissions';
+import { VoiceNotePlayer } from './voice-note-player';
+
+const DM_REACTION_EMOJIS = ['❤️', '😂', '👍', '🔥', '😮', '😢'] as const;
+
+interface MessageReplyRef {
+    id: string;
+    senderId: string;
+    senderName: string;
+    type: 'text' | 'audio' | 'image';
+    previewText: string;
+}
 
 function isParticipantTyping(convo: Conversation | null | undefined, uid?: string): boolean {
     if (!convo || !uid) return false;
@@ -228,6 +239,8 @@ interface Message {
     read?: boolean;
     readAt?: any;
     deletedFor?: string[];
+    replyTo?: MessageReplyRef;
+    reactions?: Record<string, string>;
 }
 
 interface MessagingViewProps {
@@ -236,10 +249,35 @@ interface MessagingViewProps {
 }
 
 
-function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handleCopyMessage, copiedMessageId }: any) {
+function MessageBubble({
+  msg,
+  user,
+  setSelectedMessage,
+  setActionMenuOpen,
+  handleCopyMessage,
+  copiedMessageId,
+  onReply,
+  onToggleReaction,
+  onJumpToMessage,
+}: any) {
   const isOwn = msg.senderId === user?.uid;
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+
+  const reactionCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    const map = msg.reactions as Record<string, string> | undefined;
+    if (map && typeof map === 'object') {
+      Object.values(map).forEach((emoji) => {
+        if (typeof emoji === 'string' && emoji) {
+          counts.set(emoji, (counts.get(emoji) || 0) + 1);
+        }
+      });
+    }
+    return Array.from(counts.entries());
+  }, [msg.reactions]);
+  const myReaction = user?.uid && msg.reactions ? msg.reactions[user.uid] : undefined;
 
   const longPressHandlers = useLongPress(() => {
     setSelectedMessage(msg);
@@ -271,9 +309,15 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
   };
 
   return (
-    <div className={`group flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`} {...longPressHandlers}>
+    <div id={`msg-${msg.id}`} className={`group relative flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`} {...longPressHandlers}>
       {!isOwn && (
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onReply(msg)} title="Reply">
+            <Reply className="h-3.5 w-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setShowReactionPicker((v) => !v)} title="React">
+            <SmilePlus className="h-3.5 w-3.5" />
+          </Button>
           <Button variant="ghost" size="icon" className="h-7 w-7 text-indigo-400 hover:text-indigo-300" onClick={() => handleTranslate('English')} title="Translate with Lonkind AI">
             {isTranslating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
           </Button>
@@ -298,8 +342,48 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
         </div>
       )}
       <div className={cn(
-        `max-w-xs lg:max-w-md p-3 rounded-xl ${isOwn ? 'bg-primary text-primary-foreground' : 'bg-background shadow-sm'} ${msg.type === 'audio' ? 'p-2' : ''}`
+        `relative max-w-xs lg:max-w-md p-3 rounded-xl ${isOwn ? 'bg-primary text-primary-foreground' : 'bg-background shadow-sm'} ${msg.type === 'audio' ? 'p-2.5' : ''}`
       )}>
+        {showReactionPicker && (
+          <div className={cn(
+            'absolute -top-9 z-20 flex items-center gap-1 rounded-full border border-border/80 bg-card px-2 py-1 shadow-lg',
+            isOwn ? 'right-0' : 'left-0'
+          )}>
+            {DM_REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => {
+                  onToggleReaction(msg.id, emoji);
+                  setShowReactionPicker(false);
+                }}
+                className={cn(
+                  'text-sm leading-none p-1 rounded-full hover:bg-muted transition-transform hover:scale-125',
+                  myReaction === emoji && 'bg-primary/15'
+                )}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {msg.replyTo && (
+          <button
+            type="button"
+            onClick={() => onJumpToMessage?.(msg.replyTo.id)}
+            className={cn(
+              'mb-2 w-full text-left rounded-lg px-2.5 py-1.5 border-l-2 text-xs transition-opacity hover:opacity-90',
+              isOwn
+                ? 'bg-primary-foreground/15 border-primary-foreground/70 text-primary-foreground'
+                : 'bg-muted/80 border-primary text-foreground'
+            )}
+          >
+            <p className="font-bold text-[10px] opacity-85 truncate">{msg.replyTo.senderName}</p>
+            <p className="text-[11px] opacity-80 truncate">{msg.replyTo.previewText}</p>
+          </button>
+        )}
+
         {msg.type === 'text' ? (
           <p className="whitespace-pre-wrap break-words">{msg.text}</p>
         ) : msg.type === 'image' && msg.imageUrl ? (
@@ -314,20 +398,7 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
             {msg.text && <p className="text-sm pt-1">{msg.text}</p>}
           </div>
         ) : (
-          <div className="flex flex-col gap-1.5 min-w-[210px] sm:min-w-[240px]">
-            <div className="flex items-center justify-between text-[11px] font-bold opacity-90 px-1">
-              <span className="inline-flex items-center gap-1">
-                <Mic className="h-3.5 w-3.5" /> Voice Note
-              </span>
-              {typeof msg.audioDurationSec === 'number' && msg.audioDurationSec > 0 && (
-                <span>
-                  {Math.floor(msg.audioDurationSec / 60)}:
-                  {String(msg.audioDurationSec % 60).padStart(2, '0')}
-                </span>
-              )}
-            </div>
-            <audio controls src={msg.audioUrl} preload="metadata" className="h-9 w-full rounded-lg" />
-          </div>
+          <VoiceNotePlayer src={msg.audioUrl} durationSec={msg.audioDurationSec} inverted={isOwn} />
         )}
 
         {/* AI Voice Note & Chat Translator Result Banner */}
@@ -338,6 +409,28 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
               <button onClick={() => setTranslatedText(null)} className="hover:underline text-[9px] opacity-70">Close</button>
             </div>
             <p className="italic">{translatedText}</p>
+          </div>
+        )}
+
+        {reactionCounts.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-1.5">
+            {reactionCounts.map(([emoji, count]) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => onToggleReaction(msg.id, emoji)}
+                className={cn(
+                  'inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold border transition-colors',
+                  isOwn
+                    ? 'bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground'
+                    : 'bg-muted/80 border-border text-foreground',
+                  myReaction === emoji && 'ring-1 ring-primary'
+                )}
+              >
+                <span>{emoji}</span>
+                {count > 1 && <span className="text-[10px]">{count}</span>}
+              </button>
+            ))}
           </div>
         )}
 
@@ -360,7 +453,13 @@ function MessageBubble({ msg, user, setSelectedMessage, setActionMenuOpen, handl
         )}
       </div>
       {isOwn && (
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onReply(msg)} title="Reply">
+            <Reply className="h-3.5 w-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setShowReactionPicker((v) => !v)} title="React">
+            <SmilePlus className="h-3.5 w-3.5" />
+          </Button>
           <Button variant="ghost" size="icon" className="h-7 w-7 text-indigo-400 hover:text-indigo-300" onClick={() => handleTranslate('English')} title="Translate with Lonkind AI">
             {isTranslating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
           </Button>
@@ -402,6 +501,7 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
 
     const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
     const [reportMessageTarget, setReportMessageTarget] = useState<Message | null>(null);
+    const [replyingTo, setReplyingTo] = useState<MessageReplyRef | null>(null);
 
     const [isRecording, setIsRecording] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -720,6 +820,49 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
         } catch(e) { console.error('Error deleting for me:', e); }
     };
 
+    const buildReplyRef = (msg: Message): MessageReplyRef => {
+        const other = activeConversation ? getOtherParticipant(activeConversation) : null;
+        const senderName =
+            msg.senderId === user?.uid
+                ? 'You'
+                : other?.name || 'Member';
+        const previewText =
+            msg.type === 'audio'
+                ? '🎙️ Voice Note'
+                : msg.type === 'image'
+                ? '📷 Photo'
+                : String(msg.text || '').slice(0, 100);
+        return {
+            id: msg.id,
+            senderId: msg.senderId,
+            senderName,
+            type: msg.type,
+            previewText,
+        };
+    };
+
+    const handleToggleReaction = async (msgId: string, emoji: string) => {
+        if (!activeConversation || !user) return;
+        const msg = messages.find((m) => m.id === msgId);
+        const existing = msg?.reactions?.[user.uid];
+        const msgRef = doc(db, 'conversations', activeConversation.id, 'messages', msgId);
+        try {
+            await updateDoc(msgRef, {
+                [`reactions.${user.uid}`]: existing === emoji ? deleteField() : emoji,
+            });
+        } catch (err) {
+            console.warn('Could not react to message:', err);
+        }
+    };
+
+    const handleJumpToMessage = (msgId: string) => {
+        if (typeof document === 'undefined') return;
+        const el = document.getElementById(`msg-${msgId}`);
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    };
+
     const handleDeleteMessageForAll = async (msgId: string) => {
         if (!selectedConversation) return;
         try {
@@ -769,6 +912,7 @@ const handleSendMessage = async () => {
                     text: encryptedText,
                     type: 'text',
                     read: false,
+                    ...(replyingTo ? { replyTo: replyingTo } : {}),
                     timestamp: serverTimestamp(),
                 });
                 await updateDoc(doc(db, 'conversations', selectedConversation.id), {
@@ -788,6 +932,7 @@ const handleSendMessage = async () => {
             lastTypingWriteRef.current = 0;
 
             setNewMessage('');
+            setReplyingTo(null);
             
             const recipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
             if (recipientUid) {
@@ -823,6 +968,7 @@ const handleSendMessage = async () => {
                 audioDurationSec: durationSec ?? recordingSeconds,
                 type: 'audio',
                 read: false,
+                ...(replyingTo ? { replyTo: replyingTo } : {}),
                 timestamp: serverTimestamp(),
             });
             await updateDoc(doc(db, 'conversations', selectedConversation.id), {
@@ -837,6 +983,7 @@ const handleSendMessage = async () => {
 
             setAudioBlob(null);
             setRecordingSeconds(0);
+            setReplyingTo(null);
 
             const recipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
             if (recipientUid) {
@@ -1085,6 +1232,9 @@ const handleSendMessage = async () => {
                             setActionMenuOpen={setActionMenuOpen}
                             handleCopyMessage={handleCopyMessage}
                             copiedMessageId={copiedMessageId}
+                            onReply={(m: Message) => setReplyingTo(buildReplyRef(m))}
+                            onToggleReaction={handleToggleReaction}
+                            onJumpToMessage={handleJumpToMessage}
                           />
                         );
                       })}
@@ -1093,6 +1243,12 @@ const handleSendMessage = async () => {
                       isOpen={actionMenuOpen}
                       isSender={selectedMessage?.senderId === user?.uid}
                       onClose={() => setActionMenuOpen(false)}
+                      onReply={() => {
+                        if (selectedMessage) {
+                          setReplyingTo(buildReplyRef(selectedMessage));
+                        }
+                        setActionMenuOpen(false);
+                      }}
                       onCopy={() => {
                         if (selectedMessage) {
                           handleCopyMessage(selectedMessage.text!, selectedMessage.id);
@@ -1154,7 +1310,29 @@ const handleSendMessage = async () => {
                                 <div ref={messagesEndRef} />
                                 </div>
                             </ScrollArea>
-                            <CardContent className="p-4 border-t bg-background">
+                            <CardContent className="p-4 border-t bg-background space-y-2.5">
+                                {replyingTo && (
+                                    <div className="flex items-center justify-between gap-2 rounded-xl border-l-4 border-primary bg-muted/60 px-3 py-2 text-xs">
+                                        <div className="min-w-0 flex-1">
+                                            <p className="font-bold text-primary truncate">
+                                                Replying to {replyingTo.senderName}
+                                            </p>
+                                            <p className="text-muted-foreground truncate">
+                                                {replyingTo.previewText}
+                                            </p>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            aria-label="Cancel reply"
+                                            className="h-6 w-6 shrink-0 rounded-full"
+                                            onClick={() => setReplyingTo(null)}
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                )}
                                 {isRecording ? (
                                     <div className="flex items-center gap-3 bg-rose-500/10 border border-rose-500/30 rounded-2xl px-3.5 py-2">
                                         <Button size="icon" variant="ghost" onClick={cancelRecording} className="h-9 w-9 rounded-full text-rose-400 hover:text-rose-300 hover:bg-rose-500/20" title="Cancel Voice Note">

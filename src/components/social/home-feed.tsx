@@ -30,6 +30,7 @@ import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
 import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 import { isPermissionGrantedSilently } from '@/lib/lonkind-permissions';
+import { rankAndDiversifyForYouFeed } from '@/lib/feed-ranking';
 
 interface NewPostMedia {
     file: File;
@@ -174,19 +175,11 @@ export default function HomeFeed({
     const [newPostMusic, setNewPostMusic] = useState<{title: string, url: string} | null>(null);
     const [followingUids, setFollowingUids] = useState<string[] | null>(null);
 
-    const calculateScore = useCallback((post: Post) => {
-        const reactionsScore = Object.values(post.reactions || {}).reduce((a, b) => a + (b || 0), 0) * 2;
-        const commentsScore = (post.comments || 0) * 3;
-        
-        let hoursSincePosted = 0;
-        if (post.timestamp && typeof (post.timestamp as any).toDate === 'function') {
-            const msSince = Date.now() - (post.timestamp as any).toDate().getTime();
-            hoursSincePosted = msSince / (1000 * 60 * 60);
-        }
-        
-        // Add random jitter to break ties
-        const jitter = Math.random() * 0.1;
-        return reactionsScore + commentsScore - (hoursSincePosted * 0.5) + jitter;
+    const sortForYouPosts = useCallback((posts: Post[]) => {
+        return rankAndDiversifyForYouFeed(posts, {
+            maxNewsPosts: 2,
+            maxAutomatedPosts: Math.max(4, Math.ceil(posts.length / 5)),
+        });
     }, []);
 
     // Lazily fetch following UIDs ONLY when the user switches to the "Following" tab (unblocks initial For You paint & cuts idle reads)
@@ -287,7 +280,7 @@ export default function HomeFeed({
 
         const unsubForYou = onSnapshot(forYouQuery, (querySnapshot) => {
             const postList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
-            const sortedList = postList.sort((a, b) => calculateScore(b) - calculateScore(a));
+            const sortedList = sortForYouPosts(postList);
             setLastForYouDoc(querySnapshot.docs[querySnapshot.docs.length - 1] || null);
             setHasMoreForYou(querySnapshot.docs.length === 20);
 
@@ -307,7 +300,7 @@ export default function HomeFeed({
         });
 
         return () => unsubForYou();
-    }, [feedType, calculateScore]);
+    }, [feedType, sortForYouPosts]);
 
     // 2. Real-time "Following" feed — ONLY subscribes when the user activates the "Following" tab (cuts 50% feed reads)
     useEffect(() => {
@@ -725,8 +718,8 @@ export default function HomeFeed({
                         (a) => a.placement !== 'live' && a.targetType !== 'live' && Boolean(a.mediaUrl)
                     );
                     const mergedFeedPosts =
-                        feedType === 'foryou' && !cleanTag && extraForYouPosts.length > 0
-                            ? [
+                        feedType === 'foryou' && !cleanTag
+                            ? sortForYouPosts([
                                 ...activeDisplayPosts,
                                 ...extraForYouPosts.filter((ep) => {
                                     const authorUid = ep.author?.uid || '';
@@ -734,7 +727,7 @@ export default function HomeFeed({
                                     if (blockedUids?.has(authorUid) || mutedUids?.has(authorUid)) return false;
                                     return !activeDisplayPosts.some((ap) => ap.id === ep.id);
                                 }),
-                              ]
+                              ])
                             : activeDisplayPosts;
 
                     return (

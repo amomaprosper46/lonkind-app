@@ -6,10 +6,10 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { X, Minus, Send, Loader2, Mic, Square, MoreHorizontal, Flag } from 'lucide-react';
+import { X, Minus, Send, Loader2, Mic, Square, MoreHorizontal, Flag, Reply } from 'lucide-react';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs, getDoc, doc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, orderBy, getDocs, getDoc, doc, updateDoc, deleteField, writeBatch } from 'firebase/firestore';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -25,15 +25,27 @@ import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { CallButton } from './CallButton';
 import { toast } from '@/hooks/use-toast';
 import { requestLonkindPermission } from '@/lib/lonkind-permissions';
+import { VoiceNotePlayer } from './voice-note-player';
+
+interface ReplyPreview {
+    id: string;
+    senderId: string;
+    senderName: string;
+    type: 'text' | 'audio' | 'image';
+    previewText: string;
+}
 
 interface Message {
     id: string;
     senderId: string;
     text?: string;
     audioUrl?: string;
+    audioDurationSec?: number;
     imageUrl?: string;
     type: 'text' | 'audio' | 'image';
     read?: boolean;
+    replyTo?: ReplyPreview;
+    reactions?: Record<string, string>;
     timestamp: any;
 }
 
@@ -50,6 +62,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
     const [isRecording, setIsRecording] = useState(false);
     const [isContactTyping, setIsContactTyping] = useState(false);
     const [reportMessageTarget, setReportMessageTarget] = useState<Message | null>(null);
+    const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -170,6 +183,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                 text: newMessage,
                 type: 'text',
                 read: false,
+                ...(replyingTo ? { replyTo: replyingTo } : {}),
                 timestamp: serverTimestamp(),
             });
             await updateDoc(doc(db, 'conversations', currentConvoId), {
@@ -186,6 +200,7 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
             lastTypingWriteRef.current = 0;
             
             setNewMessage('');
+            setReplyingTo(null);
             
             sendClientPushNotification(
                 chat.contactId,
@@ -239,8 +254,10 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                         senderId: user.uid,
                         audioUrl,
                         type: 'audio',
+                        ...(replyingTo ? { replyTo: replyingTo } : {}),
                         timestamp: serverTimestamp(),
                     });
+                    setReplyingTo(null);
 
                     sendClientPushNotification(
                         chat.contactId,
@@ -337,21 +354,35 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                         )}
                         {messages.map((msg) => {
                             const isMine = msg.senderId === user?.uid;
+                            const reactionValues = msg.reactions ? Object.values(msg.reactions) : [];
                             return (
                                 <div key={msg.id} className={cn("group flex items-end gap-1 w-full", isMine ? "justify-end" : "justify-start")}>
                                     <div className={cn(
                                         "max-w-[82%] rounded-2xl px-3 py-1.5 text-sm",
                                         isMine ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-muted text-foreground rounded-bl-sm"
                                     )}>
-                                        {msg.type === 'audio' && msg.audioUrl ? (
-                                            <div className="flex flex-col gap-1 min-w-[180px]">
-                                                <span className="text-[10px] font-bold opacity-80">🎙️ Voice Note</span>
-                                                <audio controls src={msg.audioUrl} className="h-8 w-full" />
+                                        {msg.replyTo && (
+                                            <div className={cn(
+                                                "mb-1 rounded-lg px-2 py-1 border-l-2 text-[11px]",
+                                                isMine ? "bg-primary-foreground/15 border-primary-foreground/70" : "bg-background/70 border-primary"
+                                            )}>
+                                                <p className="font-bold text-[10px] truncate">{msg.replyTo.senderName}</p>
+                                                <p className="opacity-80 truncate">{msg.replyTo.previewText}</p>
                                             </div>
+                                        )}
+                                        {msg.type === 'audio' && msg.audioUrl ? (
+                                            <VoiceNotePlayer src={msg.audioUrl} durationSec={msg.audioDurationSec} inverted={isMine} compact />
                                         ) : msg.type === 'image' && msg.imageUrl ? (
                                             <img src={msg.imageUrl} alt="Chat photo" className="max-h-40 rounded-lg object-cover" />
                                         ) : (
                                             msg.text
+                                        )}
+                                        {reactionValues.length > 0 && (
+                                            <div className="flex flex-wrap gap-1 mt-1">
+                                                {Array.from(new Set(reactionValues)).map((em) => (
+                                                    <span key={em} className="rounded-full bg-background/20 px-1.5 text-[10px]">{em}</span>
+                                                ))}
+                                            </div>
                                         )}
                                         {isMine && (
                                             <div className="text-[10px] text-right mt-0.5 opacity-80">
@@ -364,28 +395,69 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                                             </div>
                                         )}
                                     </div>
-                                    {!isMine && user && (
-                                        <DropdownMenu>
-                                            <DropdownMenuTrigger asChild>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    aria-label="Message options"
-                                                    className="h-6 w-6 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
-                                                >
-                                                    <MoreHorizontal className="h-3.5 w-3.5" />
-                                                </Button>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="start" className="rounded-xl">
-                                                <DropdownMenuItem
-                                                    onClick={() => setReportMessageTarget(msg)}
-                                                    className="text-destructive cursor-pointer font-semibold"
-                                                >
-                                                    <Flag className="mr-2 h-3.5 w-3.5" />
-                                                    Report
-                                                </DropdownMenuItem>
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
+                                    {user && (
+                                        <div className="flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                aria-label="Reply to message"
+                                                title="Reply"
+                                                className="h-6 w-6"
+                                                onClick={() =>
+                                                    setReplyingTo({
+                                                        id: msg.id,
+                                                        senderId: msg.senderId,
+                                                        senderName: isMine ? 'You' : contactName,
+                                                        type: msg.type,
+                                                        previewText:
+                                                            msg.type === 'audio'
+                                                                ? '🎙️ Voice Note'
+                                                                : msg.type === 'image'
+                                                                ? '📷 Photo'
+                                                                : String(msg.text || '').slice(0, 90),
+                                                    })
+                                                }
+                                            >
+                                                <Reply className="h-3 w-3" />
+                                            </Button>
+                                            {!isMine && (
+                                                <DropdownMenu>
+                                                    <DropdownMenuTrigger asChild>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            aria-label="Message options"
+                                                            className="h-6 w-6"
+                                                        >
+                                                            <MoreHorizontal className="h-3.5 w-3.5" />
+                                                        </Button>
+                                                    </DropdownMenuTrigger>
+                                                    <DropdownMenuContent align="start" className="rounded-xl">
+                                                        {['❤️', '😂', '👍', '🔥'].map((emoji) => (
+                                                            <DropdownMenuItem
+                                                                key={emoji}
+                                                                onClick={() => {
+                                                                    if (!conversationId) return;
+                                                                    const prev = msg.reactions?.[user.uid];
+                                                                    updateDoc(doc(db, 'conversations', conversationId, 'messages', msg.id), {
+                                                                        [`reactions.${user.uid}`]: prev === emoji ? deleteField() : emoji,
+                                                                    }).catch(() => {});
+                                                                }}
+                                                            >
+                                                                React {emoji}
+                                                            </DropdownMenuItem>
+                                                        ))}
+                                                        <DropdownMenuItem
+                                                            onClick={() => setReportMessageTarget(msg)}
+                                                            className="text-destructive cursor-pointer font-semibold"
+                                                        >
+                                                            <Flag className="mr-2 h-3.5 w-3.5" />
+                                                            Report
+                                                        </DropdownMenuItem>
+                                                    </DropdownMenuContent>
+                                                </DropdownMenu>
+                                            )}
+                                        </div>
                                     )}
                                 </div>
                             );
@@ -416,7 +488,23 @@ export default function DockedChatWindow({ chat }: { chat: DockedChat }) {
                 </ScrollArea>
 
                 {/* Input Area */}
-                <div className="p-2 border-t bg-background">
+                <div className="p-2 border-t bg-background space-y-1.5">
+                    {replyingTo && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border-l-2 border-primary bg-muted/70 px-2 py-1 text-[11px]">
+                            <div className="min-w-0 flex-1">
+                                <p className="font-bold text-primary truncate">Replying to {replyingTo.senderName}</p>
+                                <p className="text-muted-foreground truncate">{replyingTo.previewText}</p>
+                            </div>
+                            <button
+                                type="button"
+                                aria-label="Cancel reply"
+                                onClick={() => setReplyingTo(null)}
+                                className="p-0.5 rounded-full hover:bg-muted"
+                            >
+                                <X className="h-3 w-3" />
+                            </button>
+                        </div>
+                    )}
                     <form onSubmit={handleSendMessage} className="flex items-center gap-1.5">
                         <Input
                             placeholder={isRecording ? "Recording voice note..." : "Aa"}

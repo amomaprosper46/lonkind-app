@@ -6,6 +6,7 @@ import {
   collection,
   doc,
   addDoc,
+  deleteDoc,
   onSnapshot,
   query,
   orderBy,
@@ -31,6 +32,11 @@ import {
   Flame,
   Sparkles,
   Loader2,
+  HelpCircle,
+  Pin,
+  PinOff,
+  Send,
+  Check,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 
@@ -494,10 +500,14 @@ export function FloatingHeartsController({
   streamId,
   initialLikesCount = 0,
   onLikesUpdate,
+  currentUserId,
+  isGuest = false,
 }: {
   streamId: string;
   initialLikesCount?: number;
   onLikesUpdate?: (count: number) => void;
+  currentUserId?: string;
+  isGuest?: boolean;
 }) {
   const [likesCount, setLikesCount] = useState<number>(initialLikesCount);
   const [particles, setParticles] = useState<FloatingHeartParticle[]>([]);
@@ -507,6 +517,26 @@ export function FloatingHeartsController({
   const flushTimerRef = useRef<number | null>(null);
   const streakResetTimerRef = useRef<number | null>(null);
   const lastCelebratedMilestoneRef = useRef<number>(0);
+  const seenBurstIdsRef = useRef<Set<string>>(new Set());
+  const burstInitDoneRef = useRef<boolean>(false);
+  const lastBurstSentAtRef = useRef<number>(0);
+
+  const spawnParticle = useCallback((emoji: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const particle: FloatingHeartParticle = {
+      id,
+      emoji,
+      driftX: (Math.random() - 0.5) * 68,
+      rotate: (Math.random() - 0.5) * 36,
+      scale: 0.85 + Math.random() * 0.55,
+    };
+
+    // Cap active DOM particles for smooth 60fps mobile performance
+    setParticles((prev) => [...prev.slice(-24), particle]);
+    window.setTimeout(() => {
+      setParticles((prev) => prev.filter((p) => p.id !== id));
+    }, 1850);
+  }, []);
 
   // Sync latest likes count up to LiveStreamView for Post-Live Recap
   useEffect(() => {
@@ -543,6 +573,41 @@ export function FloatingHeartsController({
     return () => unsub();
   }, [streamId]);
 
+  // Shared real-time viewer burst reactions from `live_streams/{streamId}/burst_reactions`
+  useEffect(() => {
+    if (!streamId || isGuest || !currentUserId) return;
+    burstInitDoneRef.current = false;
+    seenBurstIdsRef.current.clear();
+
+    const q = query(
+      collection(db, 'live_streams', streamId, 'burst_reactions'),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        if (!burstInitDoneRef.current) {
+          snap.docs.forEach((d) => seenBurstIdsRef.current.add(d.id));
+          burstInitDoneRef.current = true;
+          return;
+        }
+        snap.docChanges().forEach((change) => {
+          if (change.type !== 'added') return;
+          if (seenBurstIdsRef.current.has(change.doc.id)) return;
+          seenBurstIdsRef.current.add(change.doc.id);
+          const data = change.doc.data();
+          if (data?.uid && data.uid === currentUserId) return;
+          if (typeof data?.emoji === 'string' && data.emoji) {
+            spawnParticle(data.emoji);
+          }
+        });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [streamId, isGuest, currentUserId, spawnParticle]);
+
   // Flush batched taps to Firestore `streams/{streamId}.likesCount` (and `streamGoal.currentAmount` if type === 'LIKES')
   const flushLikesBatch = useCallback(() => {
     const delta = pendingDeltaRef.current;
@@ -576,22 +641,22 @@ export function FloatingHeartsController({
   }, [flushLikesBatch]);
 
   const handleTapHeart = (customEmoji?: string) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const emoji =
       customEmoji || REACTION_EMOJIS[Math.floor(Math.random() * REACTION_EMOJIS.length)];
-    const particle: FloatingHeartParticle = {
-      id,
-      emoji,
-      driftX: (Math.random() - 0.5) * 68,
-      rotate: (Math.random() - 0.5) * 36,
-      scale: 0.85 + Math.random() * 0.55,
-    };
+    spawnParticle(emoji);
 
-    // Cap active DOM particles for smooth 60fps mobile performance
-    setParticles((prev) => [...prev.slice(-24), particle]);
-    window.setTimeout(() => {
-      setParticles((prev) => prev.filter((p) => p.id !== id));
-    }, 1850);
+    // Throttled broadcast to peers (max 1 write / 1.2s per signed-in viewer)
+    if (!isGuest && currentUserId && streamId) {
+      const now = Date.now();
+      if (now - lastBurstSentAtRef.current >= 1200) {
+        lastBurstSentAtRef.current = now;
+        addDoc(collection(db, 'live_streams', streamId, 'burst_reactions'), {
+          uid: currentUserId,
+          emoji: emoji.slice(0, 16),
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
 
     // Optimistic UI increment + free Hype Streak + 2.5s throttled batch write to Firestore
     setLikesCount((c) => c + 1);
@@ -663,7 +728,7 @@ export function FloatingHeartsController({
             🔥 x{tapStreak} HYPE
           </div>
         )}
-        <div className="hidden sm:flex items-center gap-1 bg-zinc-950/75 backdrop-blur-md border border-white/15 rounded-full px-2 py-1 shadow-lg">
+        <div className="flex items-center gap-0.5 sm:gap-1 bg-zinc-950/75 backdrop-blur-md border border-white/15 rounded-full px-1.5 sm:px-2 py-1 shadow-lg">
           <button
             type="button"
             onClick={() => handleTapHeart('🔥')}
@@ -679,6 +744,22 @@ export function FloatingHeartsController({
             className="hover:scale-125 active:scale-90 transition-transform text-sm px-1"
           >
             <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTapHeart('🎉')}
+            title="Celebrate"
+            className="hover:scale-125 active:scale-90 transition-transform text-xs px-1"
+          >
+            🎉
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTapHeart('👏')}
+            title="Applause"
+            className="hover:scale-125 active:scale-90 transition-transform text-xs px-1"
+          >
+            👏
           </button>
         </div>
 
@@ -698,6 +779,374 @@ export function FloatingHeartsController({
           )}
         </motion.button>
       </div>
+    </>
+  );
+}
+
+// ============================================================================
+// 4. LIVE Q&A QUEUE OVERLAY (`live_streams/{streamId}/questions`)
+// ============================================================================
+export interface LiveQuestionDoc {
+  id: string;
+  uid: string;
+  authorName: string;
+  text: string;
+  isPinned?: boolean;
+  status?: 'open' | 'answered';
+  createdAt?: any;
+}
+
+export function LiveQaOverlay({
+  streamId,
+  isOpen,
+  onClose,
+  currentUserId,
+  currentUserName,
+  isHost,
+  isModerator = false,
+  isGuest = false,
+  onRequireAuth,
+  onOpenCountChange,
+}: {
+  streamId: string;
+  isOpen: boolean;
+  onClose: () => void;
+  currentUserId: string;
+  currentUserName: string;
+  isHost: boolean;
+  isModerator?: boolean;
+  isGuest?: boolean;
+  onRequireAuth?: () => void;
+  onOpenCountChange?: (count: number) => void;
+}) {
+  const [questions, setQuestions] = useState<LiveQuestionDoc[]>([]);
+  const [draftText, setDraftText] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const canModerate = isHost || isModerator;
+
+  useEffect(() => {
+    if (!streamId || isGuest || !currentUserId) {
+      setQuestions([]);
+      onOpenCountChange?.(0);
+      return;
+    }
+
+    const q = query(
+      collection(db, 'live_streams', streamId, 'questions'),
+      orderBy('createdAt', 'desc'),
+      limit(40)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<LiveQuestionDoc, 'id'>),
+        }));
+        setQuestions(list);
+        onOpenCountChange?.(list.filter((item) => item.status !== 'answered').length);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [streamId, isGuest, currentUserId, onOpenCountChange]);
+
+  const pinnedQuestion = questions.find((q) => q.isPinned && q.status !== 'answered');
+
+  const sortedQuestions = [...questions].sort((a, b) => {
+    if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
+    const aAns = a.status === 'answered' ? 1 : 0;
+    const bAns = b.status === 'answered' ? 1 : 0;
+    if (aAns !== bAns) return aAns - bAns;
+    const aSec = a.createdAt?.seconds || 0;
+    const bSec = b.createdAt?.seconds || 0;
+    return bSec - aSec;
+  });
+
+  const handleSubmitQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGuest || !currentUserId) {
+      toast({
+        title: 'Sign in to ask a question',
+        description: 'Create an account or sign in to submit Live Q&A questions.',
+      });
+      onRequireAuth?.();
+      return;
+    }
+    const clean = draftText.trim();
+    if (clean.length < 2 || clean.length > 240) {
+      toast({
+        title: 'Question must be 2–240 characters',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await addDoc(collection(db, 'live_streams', streamId, 'questions'), {
+        uid: currentUserId,
+        authorName: (currentUserName || 'Viewer').slice(0, 60),
+        text: clean,
+        isPinned: false,
+        status: 'open',
+        createdAt: serverTimestamp(),
+      });
+      setDraftText('');
+    } catch (err: any) {
+      toast({
+        title: 'Could not send question',
+        description: err?.message || 'Permission denied or stream restricted.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleTogglePin = async (qItem: LiveQuestionDoc) => {
+    if (!canModerate) return;
+    const nextPinned = !qItem.isPinned;
+    try {
+      if (nextPinned && pinnedQuestion && pinnedQuestion.id !== qItem.id) {
+        await updateDoc(doc(db, 'live_streams', streamId, 'questions', pinnedQuestion.id), {
+          isPinned: false,
+        }).catch(() => {});
+      }
+      await updateDoc(doc(db, 'live_streams', streamId, 'questions', qItem.id), {
+        isPinned: nextPinned,
+      });
+    } catch {
+      toast({ title: 'Could not update pin state', variant: 'destructive' });
+    }
+  };
+
+  const handleMarkAnswered = async (qItem: LiveQuestionDoc) => {
+    if (!canModerate) return;
+    try {
+      await updateDoc(doc(db, 'live_streams', streamId, 'questions', qItem.id), {
+        status: qItem.status === 'answered' ? 'open' : 'answered',
+        isPinned: false,
+      });
+    } catch {
+      toast({ title: 'Could not update question', variant: 'destructive' });
+    }
+  };
+
+  const handleDeleteQuestion = async (qItem: LiveQuestionDoc) => {
+    if (!canModerate && qItem.uid !== currentUserId) return;
+    try {
+      await deleteDoc(doc(db, 'live_streams', streamId, 'questions', qItem.id));
+    } catch {
+      toast({ title: 'Could not delete question', variant: 'destructive' });
+    }
+  };
+
+  return (
+    <>
+      {/* Pinned Q&A Banner visible on screen */}
+      <AnimatePresence>
+        {pinnedQuestion && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.96 }}
+            className="fixed top-20 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:max-w-md z-30 pointer-events-auto"
+          >
+            <div className="bg-gradient-to-r from-indigo-950/95 via-slate-900/95 to-purple-950/95 backdrop-blur-xl border border-indigo-400/50 rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-start gap-2.5">
+              <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 shrink-0 mt-0.5">
+                <HelpCircle className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                    Pinned Q&amp;A
+                  </span>
+                  <span className="text-[10px] text-zinc-400 truncate">
+                    from {pinnedQuestion.authorName}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-semibold text-white leading-snug mt-0.5">
+                  {pinnedQuestion.text}
+                </p>
+              </div>
+              {canModerate && (
+                <button
+                  type="button"
+                  onClick={() => handleMarkAnswered(pinnedQuestion)}
+                  title="Mark Answered"
+                  className="text-emerald-300 hover:text-emerald-200 p-1 rounded-lg hover:bg-white/10 transition-colors shrink-0"
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Live Q&A Queue Drawer */}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            className="fixed inset-x-3 bottom-24 sm:inset-x-auto sm:left-4 sm:w-96 z-40 bg-zinc-950/95 backdrop-blur-xl border border-white/15 rounded-2xl shadow-2xl p-3.5 text-white pointer-events-auto max-h-[60dvh] flex flex-col"
+          >
+            <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-white/10 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-300">
+                  <HelpCircle className="h-4 w-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-extrabold tracking-wide uppercase">Live Q&amp;A Queue</h4>
+                  <p className="text-[10px] text-zinc-400">
+                    {questions.filter((q) => q.status !== 'answered').length} open questions
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-white/10"
+                aria-label="Close Q&A"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {isGuest ? (
+              <div className="py-6 text-center space-y-2.5">
+                <p className="text-xs text-zinc-300">
+                  Sign in to view viewer questions and ask the host directly.
+                </p>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    onRequireAuth?.();
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs rounded-full"
+                >
+                  Sign In to Join Q&amp;A
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[120px]">
+                  {sortedQuestions.length === 0 ? (
+                    <p className="text-xs text-zinc-400 text-center py-6">
+                      No questions yet. Ask the host something!
+                    </p>
+                  ) : (
+                    sortedQuestions.map((qItem) => {
+                      const isAnswered = qItem.status === 'answered';
+                      const canDelete = canModerate || qItem.uid === currentUserId;
+                      return (
+                        <div
+                          key={qItem.id}
+                          className={`rounded-xl border p-2.5 text-xs ${
+                            qItem.isPinned
+                              ? 'bg-indigo-500/15 border-indigo-400/50'
+                              : isAnswered
+                              ? 'bg-white/[0.03] border-white/10 opacity-70'
+                              : 'bg-white/5 border-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-bold text-indigo-300 truncate">
+                              {qItem.authorName}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {qItem.isPinned && (
+                                <Badge className="bg-indigo-600 text-white text-[9px] h-4 px-1.5">
+                                  Pinned
+                                </Badge>
+                              )}
+                              {isAnswered && (
+                                <Badge className="bg-emerald-600/80 text-white text-[9px] h-4 px-1.5">
+                                  Answered
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-zinc-100 leading-snug break-words">{qItem.text}</p>
+                          {(canModerate || canDelete) && (
+                            <div className="flex items-center justify-end gap-1.5 mt-2 pt-1.5 border-t border-white/10">
+                              {canModerate && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePin(qItem)}
+                                    className="text-[10px] font-semibold text-indigo-300 hover:text-indigo-200 flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/10"
+                                  >
+                                    {qItem.isPinned ? (
+                                      <>
+                                        <PinOff className="h-3 w-3" /> Unpin
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Pin className="h-3 w-3" /> Pin
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkAnswered(qItem)}
+                                    className="text-[10px] font-semibold text-emerald-300 hover:text-emerald-200 flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10"
+                                  >
+                                    <Check className="h-3 w-3" />
+                                    {isAnswered ? 'Reopen' : 'Answered'}
+                                  </button>
+                                </>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteQuestion(qItem)}
+                                  className="text-[10px] font-semibold text-rose-300 hover:text-rose-200 flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/10"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSubmitQuestion}
+                  className="mt-2.5 pt-2 border-t border-white/10 flex items-center gap-2 shrink-0"
+                >
+                  <Input
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    placeholder="Ask the host a question..."
+                    maxLength={240}
+                    className="h-8 bg-white/10 border-white/15 text-white placeholder:text-zinc-400 text-xs rounded-full"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isSubmitting || draftText.trim().length < 2}
+                    className="h-8 w-8 p-0 rounded-full bg-indigo-600 hover:bg-indigo-500 shrink-0"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </form>
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

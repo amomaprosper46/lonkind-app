@@ -1,11 +1,12 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Copy, Trash2, Edit, MoreHorizontal, Flag } from 'lucide-react';
+import { Copy, Trash2, Edit, MoreHorizontal, Flag, Reply } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 
 interface MessageActionMenuProps {
   isOpen: boolean;
   onClose: () => void;
+  onReply?: () => void;
   onCopy: () => void;
   onDeleteForMe: () => void;
   onDeleteForAll?: () => void; // optional, only for sender
@@ -18,6 +19,7 @@ interface MessageActionMenuProps {
 export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
   isOpen,
   onClose,
+  onReply,
   onCopy,
   onDeleteForMe,
   onDeleteForAll,
@@ -33,6 +35,11 @@ export const MessageActionMenu: React.FC<MessageActionMenuProps> = ({
           <DialogTitle>Message actions</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col space-y-2 py-2">
+          {onReply && (
+            <Button variant="ghost" onClick={onReply} className="justify-start">
+              <Reply className="mr-2 h-4 w-4" /> Reply
+            </Button>
+          )}
           <Button variant="ghost" onClick={onCopy} className="justify-start">
             <Copy className="mr-2 h-4 w-4" /> Copy
           </Button>

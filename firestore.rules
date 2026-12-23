@@ -482,6 +482,30 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isAdmin() || isStreamHost(streamId);
       }
+
+      // Real-time emoji burst reactions (signed-in, non-restricted viewers; host/admin cleanup)
+      match /burst_reactions/{reactionId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.uid == request.auth.uid
+          && !isRestrictedFromStream(streamId)
+          && request.resource.data.emoji is string
+          && request.resource.data.emoji.size() > 0
+          && request.resource.data.emoji.size() <= 16;
+        allow delete: if isAdmin() || isStreamHost(streamId);
+      }
+
+      // Live Q&A questions (signed-in, non-restricted viewers; host/mod/author moderation)
+      match /questions/{questionId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.uid == request.auth.uid
+          && !isRestrictedFromStream(streamId)
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 2
+          && request.resource.data.text.size() <= 240;
+        allow update, delete: if isAdmin() || isStreamHost(streamId) || isAppointedMod(streamId) || (isSignedIn() && resource.data.uid == request.auth.uid);
+      }
     }
 
     /* ====================================================================== */
@@ -577,6 +601,17 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && request.resource.data.authorUid == request.auth.uid;
       allow update, delete: if isSignedIn() && (request.auth.uid == resource.data.authorUid || isAdmin());
+
+      match /views/{viewerUid} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() && request.auth.uid == viewerUid;
+        allow delete: if isSignedIn() && (request.auth.uid == viewerUid || isAdmin());
+      }
+
+      match /reactions/{reactorUid} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if isSignedIn() && (request.auth.uid == reactorUid || isAdmin());
+      }
     }
 
     match /groups/{groupId} {
@@ -658,7 +693,11 @@ service cloud.firestore {
           (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
             resource.data.senderId != request.auth.uid &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']) &&
-            request.resource.data.read == true)
+            request.resource.data.read == true) ||
+          (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+            request.resource.data.reactions is map &&
+            request.resource.data.reactions.size() <= 50)
         );
 
         allow delete: if isSignedIn() && resource.data.senderId == request.auth.uid;

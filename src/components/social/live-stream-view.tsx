@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock, MoreHorizontal, Flag } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock, MoreHorizontal, Flag, HelpCircle } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,6 +41,7 @@ import {
   CreateLivePollModal,
   LivePollOverlay,
   FloatingHeartsController,
+  LiveQaOverlay,
 } from './live-interactive-overlays';
 import {
   ComboGiftBannerOverlay,
@@ -525,6 +526,8 @@ function LiveStreamViewInner({
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
+  const [isQaModalOpen, setIsQaModalOpen] = useState(false);
+  const [openQaCount, setOpenQaCount] = useState(0);
   const [selectedGiftQty, setSelectedGiftQty] = useState<number>(1);
   const [rechargeModalGift, setRechargeModalGift] = useState<typeof GIFT_CATALOG[0] | null>(null);
   const [isInLiveRechargeOpen, setIsInLiveRechargeOpen] = useState(false);
@@ -4049,9 +4052,25 @@ function LiveStreamViewInner({
       {/* Floating Hearts & Free Hype Streak Meter + Throttled Firestore likesCount */}
       <FloatingHeartsController
         streamId={roomId}
+        currentUserId={validUserId}
+        isGuest={isGuest}
         onLikesUpdate={(count) => {
           liveHypeTapsRef.current = Math.max(liveHypeTapsRef.current, count);
         }}
+      />
+
+      {/* Live Q&A Queue Overlay & Pinned Question Banner */}
+      <LiveQaOverlay
+        streamId={roomId}
+        isOpen={isQaModalOpen}
+        onClose={() => setIsQaModalOpen(false)}
+        currentUserId={validUserId}
+        currentUserName={validUserName}
+        isHost={isSelfHost}
+        isModerator={Boolean(moderatorsMap[validUserId])}
+        isGuest={isGuest}
+        onRequireAuth={onRequireAuth}
+        onOpenCountChange={setOpenQaCount}
       />
 
       {/* Host Create 30-Second Poll Modal */}
@@ -4087,6 +4106,22 @@ function LiveStreamViewInner({
           <span className="text-xs font-bold text-white tracking-wide uppercase">Live Chat</span>
           
           <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setIsQaModalOpen((prev) => !prev)}
+              title="Open Live Q&A Queue"
+              className="h-7 px-2 text-[11px] font-bold text-indigo-200 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/30 rounded-full border border-indigo-400/30 flex items-center gap-1"
+            >
+              <HelpCircle className="h-3 w-3" />
+              <span>Q&amp;A</span>
+              {openQaCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0 rounded-full bg-indigo-500 text-white text-[9px] font-black leading-4">
+                  {openQaCount}
+                </span>
+              )}
+            </Button>
+
             {isHost && (
               <Button
                 size="sm"

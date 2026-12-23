@@ -80,6 +80,8 @@ export interface Post {
     clipDurationSec?: number;
     clippedByName?: string;
     poll?: FeedPollData | null;
+    isAutomated?: boolean;
+    botKind?: string;
 }
 
 interface PostCardProps {
@@ -579,6 +581,8 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             {(author as any).badges?.includes('Whale') && <span title="Whale" className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 border border-amber-500/30">🐋 Whale</span>}
                             {(author as any).badges?.includes('Top Supporter') && <span title="Top Supporter" className="inline-flex items-center rounded-full bg-pink-500/15 px-2 py-0.5 text-[10px] font-bold text-pink-600 dark:text-pink-400 border border-pink-500/30">💖 Top Supporter</span>}
                             {(author as any).badges?.includes('Rising Star') && <span title="Rising Star" className="inline-flex items-center rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">⭐ Rising Star</span>}
+                            {(author as any).proStatus === 'active' && <span title="Lonkind Pro" className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-600 dark:text-violet-400 border border-violet-500/30">⚡ Pro</span>}
+                            {Number((author as any).verifiedReferralCount || 0) >= 5 && <span title="Lonkind Ambassador" className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">🏆 Ambassador</span>}
                             {post.isLiveClip && (
                                 <span
                                     title="Captured from a live broadcast on Lonkind"
@@ -787,55 +791,50 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         )}
 
                         {post.attribution && (
-                            <div className="mt-3 flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                    <Newspaper className="h-4 w-4 text-primary shrink-0" />
-                                    <span className="text-muted-foreground shrink-0">Original Reporting:</span>
-                                    <span className="font-semibold text-foreground truncate">{post.attribution.publisher}</span>
-                                </div>
+                            <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground border-t border-border/50 pt-2">
+                                <span className="truncate">
+                                    Via <span className="font-medium text-foreground/80">{post.attribution.publisher}</span>
+                                </span>
                                 {post.attribution.sourceUrl && (
                                     <a
                                         href={post.attribution.sourceUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-primary hover:underline font-semibold shrink-0 ml-2"
+                                        className="inline-flex items-center gap-1 text-primary/90 hover:underline font-medium shrink-0"
                                     >
-                                        Read Source <ExternalLink className="h-3 w-3" />
+                                        Source <ExternalLink className="h-3 w-3" />
                                     </a>
                                 )}
                             </div>
                         )}
 
                         {post.videoScript && (
-                            <div className="mt-2.5 rounded-lg border border-purple-500/20 bg-purple-500/5 p-3 text-xs">
-                                <div 
-                                    onClick={() => setShowVideoScript(!showVideoScript)} 
-                                    className="flex items-center justify-between cursor-pointer select-none font-semibold text-purple-600 dark:text-purple-400"
+                            <div className="mt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowVideoScript(!showVideoScript)}
+                                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground bg-muted/60 hover:bg-muted px-2.5 py-1 rounded-full border border-border/50 transition-colors"
                                 >
-                                    <span className="flex items-center gap-1.5">
-                                        <Video className="h-4 w-4" /> AI Broadcast Video Script
-                                    </span>
-                                    <span className="flex items-center gap-1 text-[10px] bg-purple-500/10 px-2 py-0.5 rounded-full font-mono">
-                                        {showVideoScript ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                                        {showVideoScript ? 'Hide Script' : 'View Script'}
-                                    </span>
-                                </div>
+                                    <Video className="h-3 w-3" />
+                                    <span>{showVideoScript ? 'Hide Script' : 'Broadcast Script'}</span>
+                                    {showVideoScript ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                </button>
                                 {showVideoScript && (
-                                    <div className="mt-2.5 pt-2.5 border-t border-purple-500/15 space-y-2">
+                                    <div className="mt-2 rounded-lg border border-border/60 bg-muted/30 p-3 text-xs space-y-2">
                                         <div>
-                                            <span className="font-semibold text-purple-700 dark:text-purple-300 block mb-0.5">🎬 Opening Hook:</span>
+                                            <span className="font-semibold text-foreground block mb-0.5">Opening Hook:</span>
                                             <p className="text-muted-foreground italic">"{post.videoScript.hook}"</p>
                                         </div>
                                         <div>
-                                            <span className="font-semibold text-purple-700 dark:text-purple-300 block mb-0.5">🎙️ Narration (Voiceover):</span>
+                                            <span className="font-semibold text-foreground block mb-0.5">Narration:</span>
                                             <p className="text-foreground leading-relaxed whitespace-pre-wrap">{post.videoScript.narration}</p>
                                         </div>
                                         {post.videoScript.visualCues && post.videoScript.visualCues.length > 0 && (
                                             <div>
-                                                <span className="font-semibold text-purple-700 dark:text-purple-300 block mb-1">📹 Visual Presentation Directions:</span>
+                                                <span className="font-semibold text-foreground block mb-1">Visual Cues:</span>
                                                 <div className="flex flex-wrap gap-1">
                                                     {post.videoScript.visualCues.map((cue, i) => (
-                                                        <span key={i} className="bg-slate-200 dark:bg-slate-800 text-[10px] px-2 py-0.5 rounded-md font-mono">
+                                                        <span key={i} className="bg-muted text-[10px] px-2 py-0.5 rounded-md font-mono">
                                                             {cue}
                                                         </span>
                                                     ))}

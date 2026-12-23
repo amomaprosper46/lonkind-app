@@ -1063,7 +1063,15 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         }
     };
   
-    const handleComment = async (postId: string, commentText: string) => {
+    const handleComment = async (
+        postId: string,
+        commentText: string,
+        extra?: {
+            audioUrl?: string;
+            audioDurationSec?: number;
+            replyTo?: { id: string; authorName: string; previewText: string };
+        }
+    ) => {
        if (!currentUser) return false;
 
        // Proactive Pre-Publish AI Content Safety Check for comments
@@ -1091,6 +1099,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             const newCommentRef = doc(commentsRef);
             batch.set(newCommentRef, {
                 text: commentText,
+                ...(extra?.audioUrl ? { audioUrl: extra.audioUrl } : {}),
+                ...(typeof extra?.audioDurationSec === 'number' ? { audioDurationSec: extra.audioDurationSec } : {}),
+                ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
                 author: {
                     uid: currentUser.uid,
                     name: currentUser.name,
