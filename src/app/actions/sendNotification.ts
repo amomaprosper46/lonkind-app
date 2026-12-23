@@ -50,8 +50,8 @@ function buildFcmMessagePayload(
       notification: {
         title,
         body,
-        icon: '/logo.png?v=5',
-        badge: '/logo.png?v=5',
+        icon: '/logo.png?v=6',
+        badge: '/logo.png?v=6',
       },
       fcmOptions: { link: data?.url || '/' },
     },

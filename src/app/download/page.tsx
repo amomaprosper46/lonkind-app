@@ -18,8 +18,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PublicFooter } from '@/components/social/public-footer';
 
-const APK_VERSION = '1.1.0';
-const APK_VERSION_CODE = 2;
+const APK_VERSION = '1.2.1';
+const APK_VERSION_CODE = 4;
 
 function getAndroidBuildInfo() {
   let sizeMb = '3.55 MB';
@@ -84,7 +84,7 @@ export default function DownloadPage() {
         <div className="container max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
             <Image
-              src="/icon-192x192.png?v=5"
+              src="/icon-192x192.png?v=6"
               alt="Lonkind"
               width={32}
               height={32}
@@ -114,7 +114,7 @@ export default function DownloadPage() {
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <Image
-              src="/icon-192x192.png?v=5"
+              src="/icon-192x192.png?v=6"
               alt="Lonkind App Icon"
               width={72}
               height={72}

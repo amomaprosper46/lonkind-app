@@ -22,7 +22,7 @@ export default function SafetyAndCommunityRulesPage() {
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur-md">
         <div className="container max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
-            <Image src="/icon-192x192.png?v=5" alt="Lonkind" width={32} height={32} className="rounded-lg" />
+            <Image src="/icon-192x192.png?v=6" alt="Lonkind" width={32} height={32} className="rounded-lg" />
             <span>Lonkind</span>
           </Link>
           <div className="flex items-center gap-3">

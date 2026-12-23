@@ -399,9 +399,9 @@ async function main() {
     const dashboard = read('src/components/social/social-dashboard.tsx');
 
     // 1. PWA manifest & service worker versioned for mobile logo updates
-    assert.ok(manifest.includes('/icon-192x192.png?v=5') && manifest.includes('/icon-512x512.png?v=5'), 'manifest.json icons must be cache-busted with ?v=5');
-    assert.ok(sw.includes("lonkind-cache-v5") && sw.includes("cache: 'no-store'"), 'sw.js must bump cache version and bypass cache for manifest/icons');
-    assert.ok(layout.includes("manifest: '/manifest.json?v=5'") && layout.includes('/icon-192x192.png?v=5'), 'layout.tsx must version manifest & apple-touch-icon');
+    assert.ok(manifest.includes('/icon-192x192.png?v=6') && manifest.includes('/icon-512x512.png?v=6'), 'manifest.json icons must be cache-busted with ?v=6');
+    assert.ok(sw.includes("lonkind-cache-v6") && sw.includes("cache: 'no-store'"), 'sw.js must bump cache version and bypass cache for manifest/icons');
+    assert.ok(layout.includes("manifest: '/manifest.json?v=6'") && layout.includes('/icon-192x192.png?v=6'), 'layout.tsx must version manifest & apple-touch-icon');
     assert.ok(nextCfg.includes("source: '/manifest.json'") && nextCfg.includes("source: '/sw.js'"), 'next.config.mjs must prevent stale CDN caching of manifest & sw.js');
 
     // 2. Live Marketplace unlocked with zero /marketplace reload links inside live stream

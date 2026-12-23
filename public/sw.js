@@ -1,10 +1,10 @@
 // Lonkind PWA Service Worker & Web Push Notification Handler
-const CACHE_NAME = 'lonkind-cache-v5';
+const CACHE_NAME = 'lonkind-cache-v6';
 const PRECACHE_ASSETS = [
-  '/manifest.json?v=5',
-  '/logo.png?v=5',
-  '/icon-192x192.png?v=5',
-  '/icon-512x512.png?v=5',
+  '/manifest.json?v=6',
+  '/logo.png?v=6',
+  '/icon-192x192.png?v=6',
+  '/icon-512x512.png?v=6',
 ];
 
 // Install Event - Pre-cache core shell

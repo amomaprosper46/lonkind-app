@@ -1,3 +1,9 @@
+import {
+  extractPostSignals,
+  isColdStartProfile,
+  type UserInterestProfile,
+} from './recommendation-engine';
+
 export interface FeedRankablePost {
   id: string;
   author?: {
@@ -11,9 +17,12 @@ export interface FeedRankablePost {
   videoUrl?: string;
   music?: { title?: string; url?: string } | null;
   poll?: { question?: string } | null;
+  hashtags?: string[];
+  searchKeywords?: string[];
   reactions?: Record<string, number | undefined>;
   comments?: number;
   timestamp?: any;
+  isLiveClip?: boolean;
   isAutomated?: boolean;
   botKind?: string;
   attribution?: Record<string, any> | null;
@@ -23,10 +32,14 @@ export interface FeedRankablePost {
 export interface FeedDiversityOptions {
   /** Maximum automated news posts shown in a single For You batch (default: 2). */
   maxNewsPosts?: number;
-  /** Maximum total automated bot posts (News + Vibes) per 20-post slice (default: 4). */
+  /** Maximum total automated bot posts (News + Vibes) per slice (default: scaled, min 3). */
   maxAutomatedPosts?: number;
   /** Reference epoch ms for deterministic freshness decay (defaults to Date.now()). */
   nowMs?: number;
+  /** Optional user recommendation profile for personalized & cold-start ranking. */
+  userProfile?: Partial<UserInterestProfile> | null;
+  /** Followed creator UIDs for relationship affinity boost. */
+  followingUids?: string[];
 }
 
 export function isNewsBotPost(post: FeedRankablePost | null | undefined): boolean {
@@ -68,47 +81,141 @@ function getTimestampMs(ts: any, fallbackMs: number): number {
   return fallbackMs;
 }
 
+function getMediaFormat(post: FeedRankablePost): 'video' | 'poll' | 'image' | 'music' | 'text' {
+  if (post.videoUrl) return 'video';
+  if (post.poll?.question) return 'poll';
+  if (post.imageUrl || post.mediaUrl) return 'image';
+  if (post.music?.url) return 'music';
+  return 'text';
+}
+
+interface ScoreContext {
+  nowMs: number;
+  coldStart: boolean;
+  profile: Partial<UserInterestProfile> | null;
+  followingSet: Set<string>;
+  seenSet: Set<string>;
+  skippedVideoSet: Set<string>;
+  dismissedTopicsSet: Set<string>;
+}
+
 /**
- * Computes a social-first score that elevates real creators, video clips, audio,
- * and interactive polls while gently dampening automated news posts so the
- * For You feed retains a vibrant creator community feel.
+ * Computes a personalized + cold-start-aware social score that rewards fast-rising
+ * creator posts, Reels/videos, polls, and topic/creator affinities while demoting
+ * seen/skipped posts and dampening automated news dominance.
  */
 export function scoreSocialFeedPost(
   post: FeedRankablePost,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  ctx?: Partial<ScoreContext>
 ): number {
-  const reactionsScore =
-    Object.values(post.reactions || {}).reduce<number>(
-      (sum, val) => sum + Math.max(0, Number(val || 0)),
-      0
-    ) * 2.2;
-  const commentsScore = Math.max(0, Number(post.comments || 0)) * 3.5;
+  const reactions = post.reactions || {};
+  const likes = Math.max(0, Number(reactions.like || 0));
+  const loves = Math.max(0, Number(reactions.love || 0));
+  const laughs = Math.max(0, Number(reactions.laugh || 0));
+  const sads = Math.max(0, Number(reactions.sad || 0));
+  const totalReactions = likes + loves + laughs + sads;
+  const comments = Math.max(0, Number(post.comments || 0));
+
+  const weightedInteractions = likes * 1.4 + (loves + laughs + sads) * 2.4 + comments * 3.5;
 
   const postedMs = getTimestampMs(post.timestamp, nowMs);
-  const hoursSincePosted = Math.max(0, (nowMs - postedMs) / (1000 * 60 * 60));
-  const recencyDecay = hoursSincePosted * 0.55;
+  const ageHours = Math.max(0, (nowMs - postedMs) / (1000 * 60 * 60));
+  const recencyDecay = ageHours * 0.55;
 
+  // Virality velocity reward: fresh posts gaining quick discussion/expressive reactions jump up
+  const velocityBonus = Math.min(20, (weightedInteractions / Math.sqrt(1 + ageHours)) * 3.2);
+
+  // Media / Cold-start mix weights
+  const coldStart = ctx?.coldStart ?? !ctx?.profile;
+  const format = getMediaFormat(post);
   let vibeBoost = 0;
-  if (post.videoUrl) vibeBoost += 12;
-  else if (post.music?.url) vibeBoost += 9;
-  else if (post.imageUrl || post.mediaUrl) vibeBoost += 6;
-  if (post.poll?.question) vibeBoost += 10;
+  if (format === 'video') vibeBoost += coldStart ? 22 : 14;
+  else if (format === 'poll') vibeBoost += coldStart ? 15 : 11;
+  else if (format === 'image') vibeBoost += coldStart ? 12 : 7;
+  else if (format === 'music') vibeBoost += coldStart ? 11 : 9;
+  else if ((post.content || '').trim().length < 60) vibeBoost -= 3;
+  if (post.isLiveClip) vibeBoost += 8;
 
+  // Creator & Origin weights
+  const authorUid = String(post.author?.uid || '');
   let originWeight = 0;
   if (isNewsBotPost(post)) {
-    originWeight = -14;
+    originWeight = coldStart ? -18 : -14;
   } else if (isVibesBotPost(post)) {
-    originWeight = 2;
+    originWeight = coldStart ? 4 : 2;
   } else if (!post.isAutomated) {
     originWeight = 18;
   }
 
-  return reactionsScore + commentsScore + vibeBoost + originWeight - recencyDecay;
+  // Personalization signals (when user history exists & personalization is enabled)
+  let personalizationScore = 0;
+  const profile = ctx?.profile;
+  const allowPersonalization = profile && profile.personalizationEnabled !== false;
+  const signals = extractPostSignals(post);
+
+  if (allowPersonalization && profile) {
+    if (authorUid && ctx?.followingSet?.has(authorUid)) {
+      personalizationScore += 12;
+    }
+
+    const creatorAffinity = Number(profile.creatorAffinities?.[authorUid] || 0);
+    if (creatorAffinity > 0) {
+      personalizationScore += Math.min(14, Math.log1p(creatorAffinity) * 4.5);
+    }
+
+    const explicitTopics = new Set((profile.explicitTopics || []).map((t) => String(t).toLowerCase()));
+    let topicBoost = 0;
+    for (const topic of signals.topics) {
+      if (ctx?.dismissedTopicsSet?.has(topic)) {
+        topicBoost -= 16;
+      }
+      if (explicitTopics.has(topic)) {
+        topicBoost += 6;
+      }
+      const tsScore = Number(profile.topicScores?.[topic] || 0);
+      if (tsScore > 0) {
+        topicBoost += Math.min(10, tsScore * 1.4);
+      }
+    }
+    personalizationScore += Math.max(-18, Math.min(16, topicBoost));
+
+    let tagBoost = 0;
+    for (const tag of signals.hashtags) {
+      const hs = Number(profile.hashtagScores?.[tag] || 0);
+      if (hs > 0) tagBoost += Math.min(5, hs * 1.2);
+    }
+    personalizationScore += Math.min(10, tagBoost);
+
+    const mediaPref = Number(profile.mediaPreferences?.[signals.mediaType] ?? 1.0);
+    if (Number.isFinite(mediaPref)) {
+      personalizationScore += Math.max(-6, Math.min(8, (mediaPref - 1.0) * 10));
+    }
+  }
+
+  // Negative & already-seen penalties so feed stays fresh across visits
+  let suppressionPenalty = 0;
+  if (ctx?.seenSet?.has(post.id)) {
+    suppressionPenalty += totalReactions + comments >= 5 ? 12 : 18;
+  }
+  if (ctx?.skippedVideoSet?.has(post.id)) {
+    suppressionPenalty += 22;
+  }
+
+  return (
+    Math.min(35, Math.log10(1 + weightedInteractions) * 14) +
+    velocityBonus +
+    vibeBoost +
+    originWeight +
+    personalizationScore -
+    recencyDecay -
+    suppressionPenalty
+  );
 }
 
 /**
- * Ranks posts for `For You` and prevents automated bots (especially Lonkind News Bot)
- * from clustering back-to-back or drowning out everyday creators.
+ * Ranks posts for `For You`, applying personalization, cold-start Reel/media mix,
+ * author spacing, and strict automated-bot diversity caps.
  */
 export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
   posts: T[],
@@ -117,43 +224,54 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
   if (!Array.isArray(posts) || posts.length === 0) return [];
 
   const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+  const profile = options.userProfile || null;
+  const coldStart = isColdStartProfile(profile);
+
+  const dismissedPostsSet = new Set(profile?.dismissedPostIds || []);
+  const dismissedCreatorsSet = new Set(profile?.dismissedCreatorUids || []);
+
+  const ctx: ScoreContext = {
+    nowMs,
+    coldStart,
+    profile,
+    followingSet: new Set([...(profile?.followingUids || []), ...(options.followingUids || [])]),
+    seenSet: new Set(profile?.seenPostIds || []),
+    skippedVideoSet: new Set(profile?.skippedVideoIds || []),
+    dismissedTopicsSet: new Set((profile?.dismissedTopics || []).map((t) => String(t).toLowerCase())),
+  };
+
   const maxNewsPosts = Math.max(0, options.maxNewsPosts ?? 2);
   const maxAutomatedPosts = Math.max(
     maxNewsPosts,
     options.maxAutomatedPosts ?? Math.max(3, Math.ceil(posts.length / 5))
   );
 
-  // Deduplicate by id first, keeping insertion stability
+  // Deduplicate & filter dismissed posts/creators
   const seenIds = new Set<string>();
   const uniquePosts: T[] = [];
   for (const post of posts) {
     if (!post?.id || seenIds.has(post.id)) continue;
+    if (dismissedPostsSet.has(post.id)) continue;
+    const authorUid = String(post.author?.uid || '');
+    if (authorUid && dismissedCreatorsSet.has(authorUid)) continue;
     seenIds.add(post.id);
     uniquePosts.push(post);
   }
 
-  // Sort deterministically by social-first score
+  // Deterministic score sort
   const scored = [...uniquePosts].sort((a, b) => {
-    const diff = scoreSocialFeedPost(b, nowMs) - scoreSocialFeedPost(a, nowMs);
+    const diff = scoreSocialFeedPost(b, nowMs, ctx) - scoreSocialFeedPost(a, nowMs, ctx);
     if (Math.abs(diff) > 0.0001) return diff;
     return getTimestampMs(b.timestamp, nowMs) - getTimestampMs(a.timestamp, nowMs);
   });
 
   const humans: T[] = [];
-  const vibesQueue: T[] = [];
-  const newsQueue: T[] = [];
-
   for (const post of scored) {
-    if (isNewsBotPost(post)) {
-      newsQueue.push(post);
-    } else if (isAutomatedBotPost(post)) {
-      vibesQueue.push(post);
-    } else {
+    if (!isAutomatedBotPost(post)) {
       humans.push(post);
     }
   }
 
-  // Apply caps to automated queues (if zero human posts exist, allow fallback bots so feed isn't blank)
   const effectiveNewsCap = humans.length === 0 ? Math.max(maxNewsPosts, 4) : maxNewsPosts;
   const effectiveAutoCap = humans.length === 0 ? Math.max(maxAutomatedPosts, 6) : maxAutomatedPosts;
 
@@ -173,30 +291,51 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
     return allowedBots;
   }
 
-  // Interleave human posts and allowed bots:
-  // Never start with a news post when humans exist; never put two bot posts back-to-back while humans remain.
+  // Pick next human post with author & media-format spacing (avoid same creator twice in a row
+  // and rotate formats like video -> poll/image so feed doesn't clump identically)
+  const remainingHumans = [...humans];
+  const pickNextHuman = (result: T[]): T | null => {
+    if (remainingHumans.length === 0) return null;
+    const prev = result[result.length - 1];
+    const prevAuthor = prev?.author?.uid;
+    const prevFormat = prev ? getMediaFormat(prev) : null;
+
+    // Look ahead among top 4 highest-scoring remaining human posts for diversity
+    const lookahead = Math.min(4, remainingHumans.length);
+    for (let i = 0; i < lookahead; i++) {
+      const candidate = remainingHumans[i];
+      const sameAuthor = Boolean(prevAuthor && candidate.author?.uid === prevAuthor);
+      const samePlainText = Boolean(prevFormat === 'text' && getMediaFormat(candidate) === 'text');
+      if (!sameAuthor && !samePlainText) {
+        return remainingHumans.splice(i, 1)[0];
+      }
+    }
+    // Second pass: relax format diversity, still avoid back-to-back same author
+    for (let i = 0; i < lookahead; i++) {
+      const candidate = remainingHumans[i];
+      if (!prevAuthor || candidate.author?.uid !== prevAuthor) {
+        return remainingHumans.splice(i, 1)[0];
+      }
+    }
+    return remainingHumans.shift() || null;
+  };
+
   const result: T[] = [];
-  let hIdx = 0;
   let bIdx = 0;
 
-  while (hIdx < humans.length || bIdx < allowedBots.length) {
-    // Emit 2 human posts before inserting 1 spaced bot post (slot 0 is always human)
-    const targetHumanBurst = result.length === 0 ? 2 : 2;
+  while (remainingHumans.length > 0 || bIdx < allowedBots.length) {
     let emittedHuman = 0;
-    while (hIdx < humans.length && emittedHuman < targetHumanBurst) {
-      result.push(humans[hIdx++]);
+    while (remainingHumans.length > 0 && emittedHuman < 2) {
+      const nextH = pickNextHuman(result);
+      if (!nextH) break;
+      result.push(nextH);
       emittedHuman++;
     }
 
     if (bIdx < allowedBots.length) {
       const prevWasBot = result.length > 0 && isAutomatedBotPost(result[result.length - 1]);
-      if (!prevWasBot || hIdx >= humans.length) {
+      if (!prevWasBot || remainingHumans.length === 0) {
         result.push(allowedBots[bIdx++]);
-      }
-    } else if (hIdx < humans.length) {
-      // Drain remaining human posts
-      while (hIdx < humans.length) {
-        result.push(humans[hIdx++]);
       }
     }
   }

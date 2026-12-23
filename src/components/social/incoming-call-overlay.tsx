@@ -130,7 +130,7 @@ function IncomingCallCard({
             : `Incoming Audio Call — ${liveCaller.name}`,
           {
             body: 'Return to Lonkind to answer or decline.',
-            icon: liveCaller.avatarUrl || '/icon-192x192.png?v=5',
+            icon: liveCaller.avatarUrl || '/icon-192x192.png?v=6',
             tag: `lonkind-call-${call.id}`,
           }
         );

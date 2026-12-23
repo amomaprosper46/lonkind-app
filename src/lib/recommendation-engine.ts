@@ -171,6 +171,8 @@ export interface RankedExplorePost {
   createdAtMs: number;
   groupId?: string | null;
   music?: { title: string; url: string } | null;
+  poll?: { question?: string } | null;
+  isLiveClip?: boolean;
   isVipOnly?: boolean;
   unlockCoins?: number;
   unlockedBy?: string[];
@@ -190,6 +192,29 @@ export interface RankedExplorePost {
   scoreBreakdown: ScoreBreakdown;
   recommendationReason: string;
   recommendationBadgeType: 'interest' | 'creator' | 'rising' | 'trending' | 'discovery' | 'similar';
+}
+
+export function isColdStartProfile(profile?: Partial<UserInterestProfile> | null): boolean {
+  if (!profile) return true;
+  const explicitCount = Array.isArray(profile.explicitTopics) ? profile.explicitTopics.length : 0;
+  const topicValues = profile.topicScores ? Object.values(profile.topicScores) : [];
+  const topicKeysCount = topicValues.length;
+  const maxTopicScore = topicValues.reduce((max, v) => Math.max(max, Number(v || 0)), 0);
+  const hashtagValues = profile.hashtagScores ? Object.values(profile.hashtagScores) : [];
+  const maxHashtagScore = hashtagValues.reduce((max, v) => Math.max(max, Number(v || 0)), 0);
+  const followingCount = Array.isArray(profile.followingUids) ? profile.followingUids.length : 0;
+  const interactionCount =
+    (profile.likedPostIds?.length || 0) +
+    (profile.commentedPostIds?.length || 0) +
+    (profile.savedPostIds?.length || 0);
+  return (
+    explicitCount === 0 &&
+    topicKeysCount < 2 &&
+    maxTopicScore < 3 &&
+    maxHashtagScore < 3 &&
+    followingCount === 0 &&
+    interactionCount < 2
+  );
 }
 
 export function createDefaultInterestProfile(uid: string): UserInterestProfile {
@@ -551,10 +576,12 @@ function computeEngagementQualityScore(
     spamPenalty += 0.35;
   }
 
-  // Substance boost for rich media or thoughtful text
+  // Substance boost for rich media, live clips, interactive polls, or thoughtful text
   const substanceBoost =
-    (post?.videoUrl || post?.imageUrl ? 0.12 : 0) +
-    (content.length >= 40 && content.length <= 1200 ? 0.08 : 0);
+    (post?.videoUrl ? 0.16 : post?.imageUrl || post?.music ? 0.11 : 0) +
+    (post?.poll?.question ? 0.14 : 0) +
+    (post?.isLiveClip ? 0.10 : 0) +
+    (content.length >= 40 && content.length <= 1200 ? 0.06 : 0);
 
   const finalQuality = Math.max(0.05, Math.min(1, qualityMix + substanceBoost - spamPenalty));
   return { score: finalQuality, spamPenalty };
@@ -683,14 +710,30 @@ export function scorePostForUser(
     affinityResult.score * weights.creatorAffinity +
     explorationResult.score * weights.explorationDiversity;
 
-  // Penalize already-seen posts so unseen posts always rank higher
+  // Penalize already-seen or skipped-video posts so fresh unseen discoveries rise
   const isSeen = profile.seenPostIds.includes(String(post.id));
-  const seenPenalty = isSeen ? 0.32 : 0;
+  const isSkippedVideo = profile.skippedVideoIds.includes(String(post.id));
+  const seenPenalty = (isSeen ? 0.32 : 0) + (isSkippedVideo ? 0.22 : 0);
+
+  // Cold-start showcase boost: new/sparse users get vibrant Reels, interactive Polls & visuals first
+  const coldStart = isColdStartProfile(profile);
+  let coldStartAdjustment = 0;
+  if (coldStart) {
+    if (post?.videoUrl) coldStartAdjustment += 0.16;
+    else if (post?.poll?.question) coldStartAdjustment += 0.12;
+    else if (post?.imageUrl || post?.music) coldStartAdjustment += 0.09;
+    if (post?.attribution || post?.author?.uid === 'system-news-reporter') {
+      coldStartAdjustment -= 0.14;
+    }
+  }
 
   // Slight demotion for the user's own posts on Explore (Explore is primarily for discovering others)
   const ownPostAdjustment = post?.author?.uid === profile.uid ? -0.18 : 0;
 
-  const finalScore = Math.max(0.01, rawTotal - seenPenalty + ownPostAdjustment);
+  const finalScore = Math.max(
+    0.01,
+    rawTotal + coldStartAdjustment - seenPenalty + ownPostAdjustment
+  );
 
   // Determine human-readable recommendation reason & badge
   let recommendationReason = 'Recommended for you';
@@ -879,6 +922,33 @@ export function rankAndDiversifyPosts(
         prev2.detectedTopics[0] === primaryTopic
       ) {
         adjustedScore -= 0.15;
+      }
+
+      // Format diversity guard: prevent stacking plain text-only posts or identical formats back-to-back
+      const candidateFormat = candidate.videoUrl
+        ? 'video'
+        : candidate.poll?.question
+        ? 'poll'
+        : candidate.imageUrl
+        ? 'image'
+        : candidate.music
+        ? 'music'
+        : 'text';
+      const prev1Format = prev1
+        ? prev1.videoUrl
+          ? 'video'
+          : (prev1 as any).poll?.question
+          ? 'poll'
+          : prev1.imageUrl
+          ? 'image'
+          : prev1.music
+          ? 'music'
+          : 'text'
+        : null;
+      if (prev1Format && prev1Format === candidateFormat && candidateFormat === 'text') {
+        adjustedScore -= 0.16;
+      } else if (prev1Format && prev1Format === candidateFormat) {
+        adjustedScore -= 0.06;
       }
 
       // Discovery injection: every 4th slot, give a slight boost to unfollowed rising creators

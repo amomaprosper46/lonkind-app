@@ -47,15 +47,15 @@ export const metadata: Metadata = {
       'max-snippet': -1,
     },
   },
-  manifest: '/manifest.json?v=5',
+  manifest: '/manifest.json?v=6',
   icons: {
     icon: [
-      { url: '/favicon.ico?v=5', sizes: 'any' },
-      { url: '/icon-192x192.png?v=5', type: 'image/png', sizes: '192x192' },
-      { url: '/logo.png?v=5', type: 'image/png', sizes: '512x512' },
+      { url: '/favicon.ico?v=6', sizes: 'any' },
+      { url: '/icon-192x192.png?v=6', type: 'image/png', sizes: '192x192' },
+      { url: '/logo.png?v=6', type: 'image/png', sizes: '512x512' },
     ],
-    shortcut: '/favicon.ico?v=5',
-    apple: '/icon-192x192.png?v=5',
+    shortcut: '/favicon.ico?v=6',
+    apple: '/icon-192x192.png?v=6',
   },
   openGraph: {
     title: 'Lonkind — Connect, Share, Chat & Go Live',
@@ -102,7 +102,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="Lonkind" />
         <meta name="theme-color" content="#000000" />
-        <link rel="apple-touch-icon" href="/icon-192x192.png?v=5" />
+        <link rel="apple-touch-icon" href="/icon-192x192.png?v=6" />
         <link rel="preconnect" href="https://firestore.googleapis.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="anonymous" />

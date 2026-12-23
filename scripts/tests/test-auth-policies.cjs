@@ -14,7 +14,10 @@ const postPolls = loadTsModule('src/lib/post-polls.ts');
 const safeError = loadTsModule('src/utils/safeErrorMessage.ts');
 const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
 const profileBadges = loadTsModule('src/lib/profile-badges.ts');
-const feedRanking = loadTsModule('src/lib/feed-ranking.ts');
+const recommendationEngine = loadTsModule('src/lib/recommendation-engine.ts');
+const feedRanking = loadTsModule('src/lib/feed-ranking.ts', {
+  './recommendation-engine': recommendationEngine,
+});
 const vibesBotPolicy = loadTsModule('src/lib/vibes-bot-policy.ts');
 
 const mockUsers = {
@@ -671,6 +674,65 @@ async function main() {
         vibesFlowSrc.includes('VIBES_BOT_IDENTITY') &&
         !vibesFlowSrc.includes('SERPER_API_KEY ||'),
       'Vibes policy and flow identity/key hygiene check failed'
+    );
+  });
+
+  await runTest('25. HomeFeed & Explore cold-start Reel/media diversity, seen/dismissed filtering & workspace rule hold', async () => {
+    const now = Date.now();
+    const coldProfile = recommendationEngine.createDefaultInterestProfile('u_new');
+    assert.strictEqual(recommendationEngine.isColdStartProfile(coldProfile), true);
+
+    const coldCandidates = [
+      { id: 'txt1', author: { uid: 'c1', handle: 'c1' }, content: 'gm everyone', reactions: { like: 2 }, timestamp: now - 1000 },
+      { id: 'txt2', author: { uid: 'c2', handle: 'c2' }, content: 'hello world', reactions: { like: 2 }, timestamp: now - 2000 },
+      { id: 'vid1', author: { uid: 'c3', handle: 'c3' }, content: 'Afrobeats dance challenge clip #music', videoUrl: 'https://cdn.example.com/reel1.mp4', reactions: { love: 4 }, comments: 2, timestamp: now - 3000 },
+      { id: 'poll1', author: { uid: 'c4', handle: 'c4' }, content: 'Weekend vibes poll?', poll: { question: 'Outside or chill?' }, reactions: { like: 3 }, timestamp: now - 4000 },
+      { id: 'dismissed1', author: { uid: 'c5', handle: 'c5' }, content: 'Not wanted post', reactions: { love: 50 }, timestamp: now - 500 },
+    ];
+
+    const profileWithDismiss = { ...coldProfile, dismissedPostIds: ['dismissed1'] };
+    const coldRanked = feedRanking.rankAndDiversifyForYouFeed(coldCandidates, {
+      userProfile: profileWithDismiss,
+      nowMs: now,
+    });
+    assert(!coldRanked.some((p) => p.id === 'dismissed1'), 'Dismissed post must be excluded from For You');
+    assert.strictEqual(coldRanked[0].id, 'vid1', 'Cold-start For You must surface engaging video Reel first');
+
+    const warmProfile = {
+      ...recommendationEngine.createDefaultInterestProfile('u_warm'),
+      topicScores: { music: 12 },
+      seenPostIds: ['seen_music'],
+      skippedVideoIds: ['skipped_vid'],
+      followingUids: ['fav_creator'],
+    };
+    assert.strictEqual(recommendationEngine.isColdStartProfile(warmProfile), false);
+
+    const warmRanked = feedRanking.rankAndDiversifyForYouFeed(
+      [
+        { id: 'seen_music', author: { uid: 'c1', handle: 'c1' }, content: 'Music beat #music', reactions: { like: 1 }, timestamp: now - 1000 },
+        { id: 'skipped_vid', author: { uid: 'c2', handle: 'c2' }, content: 'Video #music', videoUrl: 'https://cdn.example.com/skip.mp4', reactions: { like: 1 }, timestamp: now - 1000 },
+        { id: 'fresh_music', author: { uid: 'fav_creator', handle: 'fav' }, content: 'New studio session #afrobeats #music', imageUrl: 'https://cdn.example.com/img.jpg', reactions: { love: 3 }, comments: 2, timestamp: now - 2000 },
+      ],
+      { userProfile: warmProfile, nowMs: now }
+    );
+    assert.strictEqual(warmRanked[0].id, 'fresh_music', 'Unseen followed interest post must beat seen/skipped items');
+
+    const exploreColdRanked = recommendationEngine.rankAndDiversifyPosts(coldCandidates, coldProfile, { limit: 4 });
+    assert.strictEqual(exploreColdRanked[0].id, 'vid1', 'Explore cold-start must elevate video Reel');
+
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    assert(
+      homeFeedSrc.includes('handleNotInterested') &&
+        homeFeedSrc.includes('recommendationTracker') &&
+        homeFeedSrc.includes('.getProfile(') &&
+        homeFeedSrc.includes('limit(45)'),
+      'HomeFeed personalization and candidate pool check failed'
+    );
+
+    const ruleSrc = readSrc('.agents/rules/lonkind-project-standards.md');
+    assert(
+      ruleSrc.includes('IS_WEBPACK_TEST') &&
+        ruleSrc.includes('Do NOT place four-point sparkles')
     );
   });
 

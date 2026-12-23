@@ -28,6 +28,7 @@ import { SponsoredAdCard } from './sponsored-ad-card';
 import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
+import type { UserInterestProfile } from '@/lib/recommendation-engine';
 import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 import { isPermissionGrantedSilently } from '@/lib/lonkind-permissions';
 import { rankAndDiversifyForYouFeed } from '@/lib/feed-ranking';
@@ -175,12 +176,60 @@ export default function HomeFeed({
     const [newPostMusic, setNewPostMusic] = useState<{title: string, url: string} | null>(null);
     const [followingUids, setFollowingUids] = useState<string[] | null>(null);
 
-    const sortForYouPosts = useCallback((posts: Post[]) => {
-        return rankAndDiversifyForYouFeed(posts, {
-            maxNewsPosts: 2,
-            maxAutomatedPosts: Math.max(4, Math.ceil(posts.length / 5)),
-        });
-    }, []);
+    const [recProfile, setRecProfile] = useState<UserInterestProfile | null>(() =>
+        currentUser?.uid ? recommendationTracker.getCachedProfile(currentUser.uid) : null
+    );
+    const [dismissedPostIds, setDismissedPostIds] = useState<Set<string>>(() => new Set());
+
+    useEffect(() => {
+        if (!currentUser?.uid) return;
+        let cancelled = false;
+        recommendationTracker
+            .getProfile(currentUser.uid)
+            .then((prof) => {
+                if (!cancelled && prof) setRecProfile(prof);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [currentUser?.uid]);
+
+    const handleNotInterested = useCallback(
+        (post: Post) => {
+            if (!post?.id) return;
+            setDismissedPostIds((prev) => {
+                const next = new Set(prev);
+                next.add(post.id);
+                return next;
+            });
+            if (currentUser?.uid) {
+                recommendationTracker.track(currentUser.uid, {
+                    type: 'not_interested',
+                    post,
+                    postId: post.id,
+                    authorUid: post.author?.uid,
+                });
+            }
+            toast({
+                title: 'Got it',
+                description: "We'll show fewer posts like this in your For You feed.",
+            });
+        },
+        [currentUser?.uid]
+    );
+
+    const sortForYouPosts = useCallback(
+        (posts: Post[]) => {
+            return rankAndDiversifyForYouFeed(posts, {
+                maxNewsPosts: 2,
+                maxAutomatedPosts: Math.max(4, Math.ceil(posts.length / 5)),
+                userProfile: recProfile,
+                followingUids: followingUids || undefined,
+            });
+        },
+        [recProfile, followingUids]
+    );
 
     // Lazily fetch following UIDs ONLY when the user switches to the "Following" tab (unblocks initial For You paint & cuts idle reads)
     useEffect(() => {
@@ -275,14 +324,14 @@ export default function HomeFeed({
             where('groupId', '==', null),
             orderBy("timestamp", "desc"),
             where("timestamp", ">=", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)),
-            limit(20)
+            limit(45)
         );
 
         const unsubForYou = onSnapshot(forYouQuery, (querySnapshot) => {
             const postList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
             const sortedList = sortForYouPosts(postList);
             setLastForYouDoc(querySnapshot.docs[querySnapshot.docs.length - 1] || null);
-            setHasMoreForYou(querySnapshot.docs.length === 20);
+            setHasMoreForYou(querySnapshot.docs.length === 45);
 
             if (initialLoadRef.current && postList.length > forYouCountRef.current && forYouCountRef.current > 0) {
                 const diff = postList.length - forYouCountRef.current;
@@ -393,11 +442,12 @@ export default function HomeFeed({
         return baseList.filter((post) => {
             const authorUid = post.author?.uid || '';
             if ((post as any).isHidden && currentUser?.uid !== authorUid) return false;
+            if (dismissedPostIds.has(post.id)) return false;
             if (blockedUids?.has(authorUid)) return false;
             if (mutedUids?.has(authorUid)) return false;
             return true;
         });
-    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, blockedUids, mutedUids]);
+    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, dismissedPostIds, blockedUids, mutedUids]);
 
     const handleCreatePost = async (extraSettings?: any) => {
         if (!currentUser || (!newPostContent.trim() && !newPostMedia && !extraSettings?.poll)) return;
@@ -752,6 +802,7 @@ export default function HomeFeed({
                                         isSaved={savedPostIds?.has ? savedPostIds.has(post.id) : false}
                                         isAuthorLive={Boolean(post.author?.uid && activeLiveUids?.has && activeLiveUids.has(post.author.uid))}
                                         onWatchLive={onWatchLive}
+                                        onNotInterested={feedType === 'foryou' ? handleNotInterested : undefined}
                                     />
                                     {adForSlot && (
                                         <SponsoredAdCard
