@@ -291,11 +291,13 @@ export function resumeLonkindAiSpeech(): boolean {
 }
 
 export function loadVoiceModePreference(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(LONKIND_AI_VOICE_MODE_KEY) === 'true';
+    const raw = window.localStorage.getItem(LONKIND_AI_VOICE_MODE_KEY);
+    // Voice replies default to ON so voice chats naturally talk back unless muted
+    return raw === null ? true : raw === 'true';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -305,5 +307,30 @@ export function saveVoiceModePreference(enabled: boolean): void {
     window.localStorage.setItem(LONKIND_AI_VOICE_MODE_KEY, enabled ? 'true' : 'false');
   } catch {
     // Ignore storage errors
+  }
+}
+
+/**
+ * Generates real natural speech audio (`data:audio/wav;base64,...`) from Lonki's reply
+ * via `/api/personal-ai/tts` so every device & mobile WebView hears Lonki speak.
+ * Returns null cleanly if server TTS is unavailable so Web Speech fallback runs.
+ */
+export async function synthesizeLonkiVoiceAudio(
+  rawText: string,
+  postAuthed: (url: string, body: any) => Promise<{ ok: boolean; data: any }>
+): Promise<string | null> {
+  const cleanText = sanitizeTextForSpeech(rawText);
+  if (!cleanText) return null;
+  try {
+    const res = await postAuthed('/api/personal-ai/tts', {
+      text: cleanText.slice(0, 900),
+      voice: 'Kore',
+    });
+    if (res.ok && typeof res.data?.audioDataUrl === 'string' && res.data.audioDataUrl.startsWith('data:audio/')) {
+      return res.data.audioDataUrl;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }

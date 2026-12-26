@@ -1079,6 +1079,71 @@ async function main() {
     );
   });
 
+  await runTest('33. Dedicated Marketplace UI & consolidation of Pro + Creator VIP into Settings hold', async () => {
+    const marketPageSrc = readSrc('src/app/marketplace/page.tsx');
+    assert(
+      marketPageSrc.includes('<HybridMarketplaceView />') &&
+        !marketPageSrc.includes('<CreatorMonetizationHub') &&
+        !marketPageSrc.includes('Lonkind Pro Membership') &&
+        marketPageSrc.includes('whitespace-nowrap">Market<'),
+      '/marketplace must show dedicated Marketplace UI without Lonkind Pro or Creator VIP tab clutter'
+    );
+
+    const creatorVipPageSrc = readSrc('src/app/settings/creator-vip/page.tsx');
+    const settingsPageSrc = readSrc('src/app/settings/page.tsx');
+    const settingsLayoutSrc = readSrc('src/app/settings/layout.tsx');
+    assert(
+      creatorVipPageSrc.includes('<CreatorVipClubsView />') &&
+        settingsPageSrc.includes("href: '/settings/creator-vip'") &&
+        settingsPageSrc.includes("href: '/settings/pro'") &&
+        settingsLayoutSrc.includes("'/settings/creator-vip'"),
+      'Creator VIP Clubs and Lonkind Pro must be consolidated cleanly inside Settings'
+    );
+
+    const hybridMarketSrc = readSrc('src/components/social/hybrid-marketplace-view.tsx');
+    assert(
+      hybridMarketSrc.includes('grid-cols-1 sm:grid-cols-3') &&
+        hybridMarketSrc.includes('Launch the First Digital Product') &&
+        hybridMarketSrc.includes('Sign In to Lonkind'),
+      'HybridMarketplaceView must stack cleanly on mobile, tailor empty states, and offer Sign In action'
+    );
+  });
+
+  await runTest('34. Empty signup avatars, L->Profile header, Vibes Bot picture/schedule, and Lonki AI audio/vision/reliability hold', async () => {
+    const signupSrc = readSrc('src/components/social/sign-up-form.tsx');
+    const phoneOtpVerifySrc = readSrc('src/app/api/sendchamp/verify-otp/route.ts');
+    assert(!signupSrc.includes('dicebear.com/7.x/bottts'), 'Email signup must leave new user avatar empty instead of robot bottts');
+    assert(!phoneOtpVerifySrc.includes('dicebear.com/7.x/bottts'), 'Phone OTP signup must leave new user avatar empty instead of robot bottts');
+
+    const dashSrc = readSrc('src/components/social/social-dashboard.tsx');
+    assert(
+      dashSrc.includes("aria-label=\"Lonkind — Open your Profile\"") &&
+        dashSrc.includes("changeView('profile')"),
+      'Top-left Lonkind brand button next to search bar must route directly to Profile'
+    );
+
+    const adminDashSrc = readSrc('src/components/social/admin-dashboard-view.tsx');
+    const botViewSrc = readSrc('src/components/social/auto-news-bot-view.tsx');
+    const fnIndexSrc = readSrc('functions/src/index.ts');
+    assert(adminDashSrc.includes('Bots &amp; AI'), 'Admin dashboard must clearly label Bots & AI tab');
+    assert(botViewSrc.includes('Post Picture') && botViewSrc.includes('Lonkind Vibes (@lonkindvibes)'), 'Bots Hub must expose Vibes Bot and quick Post Picture trigger');
+    assert(fnIndexSrc.includes('scheduledVibesContentBot') && fnIndexSrc.includes('schedule: "0 */4 * * *"'), 'Cloud Functions must schedule @lonkindvibes automatically every 4 hours');
+
+    const aiViewSrc = readSrc('src/components/social/personal-ai-view.tsx');
+    const aiChatsSrc = readSrc('src/lib/lonkind-ai-chats.ts');
+    const aiVoiceSrc = readSrc('src/lib/lonkind-ai-voice.ts');
+    const aiApiSrc = readSrc('src/app/api/personal-ai/route.ts');
+    const ttsApiSrc = readSrc('src/app/api/personal-ai/tts/route.ts');
+    const fnFlowsSrc = readSrc('functions/src/lonki/flows.ts');
+
+    assert(aiViewSrc.includes('new MediaRecorder') && aiViewSrc.includes('msg.audioUrl'), 'Lonki AI must record real voice audio and render playable voice note players');
+    assert(aiVoiceSrc.includes('synthesizeLonkiVoiceAudio') && aiVoiceSrc.includes("return raw === null ? true : raw === 'true'"), 'Lonki AI voice replies must default to ON and support synthesized audio playback');
+    assert(aiChatsSrc.includes('fileToCompactDataUrl') && aiChatsSrc.includes('/api/personal-ai'), 'Lonki AI must support inline Vision photo fallback and /api/personal-ai route fallback');
+    assert(aiApiSrc.includes('isAllowedInlineAudio') && aiApiSrc.includes("mode === 'generate_image'"), '/api/personal-ai must accept audio voice notes and image generation fallback');
+    assert(ttsApiSrc.includes('gemini-3.8-flash-lite-tts'), 'Lonki TTS route must use gemini-3.8-flash-lite-tts');
+    assert(!fnFlowsSrc.includes('BLOCK_LOW_AND_ABOVE') && fnFlowsSrc.includes('BLOCK_MEDIUM_AND_ABOVE'), 'Lonki AI Cloud Function flows must use BLOCK_MEDIUM_AND_ABOVE to prevent false connection errors');
+  });
+
   const failed = results.filter((r) => !r.passed).length;
   console.log(`AUTH POLICIES SUITE: ${results.length - failed}/${results.length} passed.`);
   if (failed > 0) process.exit(1);

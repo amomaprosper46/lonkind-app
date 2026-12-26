@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 import {
   Search,
   User,
+  Users,
   Mail,
   ShieldCheck,
   ShieldAlert,
@@ -295,12 +296,21 @@ export default function SettingsHomePage() {
           },
           {
             id: 'creator-marketplace',
-            title: 'Hybrid Marketplace & VIP Clubs',
-            subtitle: 'Community local market, creator digital shop (keep 90%) & VIP clubs (keep 80%)',
+            title: 'Lonkind Marketplace',
+            subtitle: 'Buy & sell local physical items via DM or instant digital products (keep 90%)',
             icon: <Store className="h-4 w-4 text-emerald-500" />,
             href: '/marketplace',
             badge: 'Shop',
-            keywords: 'marketplace shop sell physical digital products services vip club earn',
+            keywords: 'marketplace shop sell physical digital products services earn',
+          },
+          {
+            id: 'creator-vip-clubs',
+            title: 'Creator VIP Clubs (80%)',
+            subtitle: 'Launch your monthly VIP Club or manage fan subscriptions',
+            icon: <Users className="h-4 w-4 text-indigo-400" />,
+            href: '/settings/creator-vip',
+            badge: 'VIP',
+            keywords: 'creator vip club subscriptions recurring membership diamonds',
           },
           {
             id: 'lonkind-pro',

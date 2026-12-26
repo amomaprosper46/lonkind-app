@@ -170,6 +170,139 @@ export const manualNewsReporterTrigger = onRequest(
   }
 );
 
+/**
+ * Scheduled Trigger for Lonkind Vibes (@lonkindvibes) — Every 4 Hours.
+ * Posts social pictures, polls & banter so the discovery feed always feels alive.
+ */
+const VIBES_SCHEDULED_POOL: Array<{
+  category: string;
+  content: string;
+  hashtags: string[];
+  imageUrl: string;
+}> = [
+  {
+    category: "pop_culture",
+    content: "Late night playlist check: drop the one song you never skip no matter the mood 🎧🔥 #popculture #music #lonkindvibes",
+    hashtags: ["#popculture", "#music", "#lonkindvibes"],
+    imageUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1080&q=80",
+  },
+  {
+    category: "creator_trends",
+    content: "Creators, what time of day do you record your best videos — early morning focus or midnight energy? 🎥✨ #creators #lifestyle #lonkind",
+    hashtags: ["#creators", "#lifestyle", "#lonkind"],
+    imageUrl: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=1080&q=80",
+  },
+  {
+    category: "entertainment",
+    content: "Be honest: which Afrobeats or concert moment from this year still lives rent-free in your head? 🎤🔥 #music #afrobeats #lonkindvibes",
+    hashtags: ["#music", "#afrobeats", "#lonkindvibes"],
+    imageUrl: "https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=1080&q=80",
+  },
+  {
+    category: "sports",
+    content: "Matchday energy check — which fanbase gets the loudest right after a 90th-minute winner? ⚽🏆 #matchday #sports #banter",
+    hashtags: ["#matchday", "#sports", "#banter"],
+    imageUrl: "https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=1080&q=80",
+  },
+];
+
+export const scheduledVibesContentBot = onSchedule(
+  {
+    schedule: "0 */4 * * *",
+    timeZone: "Africa/Lagos",
+    secrets: ["GEMINI_API_KEY"],
+    memory: "512MiB",
+    timeoutSeconds: 90,
+  },
+  async () => {
+    const nowMs = Date.now();
+    const dailyDate = new Date(nowMs).toISOString().slice(0, 10);
+    const stateRef = db.collection("platform_settings").doc("vibes_bot_state");
+    const stateSnap = await stateRef.get();
+    const state = stateSnap.exists ? (stateSnap.data() as Record<string, any>) : {};
+
+    const sameDay = state.dailyDate === dailyDate;
+    const postsToday = sameDay ? Math.max(0, Number(state.postsToday || 0)) : 0;
+    const maxDailyPosts = Math.max(1, Number(state.maxDailyPosts ?? 4));
+    const cooldownMs = Math.max(0, Number(state.cooldownMinutes ?? 120)) * 60 * 1000;
+    const lastPostedAtMs = Math.max(0, Number(state.lastPostedAtMs || 0));
+
+    if (postsToday >= maxDailyPosts || (lastPostedAtMs > 0 && nowMs < lastPostedAtMs + cooldownMs)) {
+      logger.info("[ScheduledVibes] Daily cap or cooldown active, skipping run.", { postsToday, maxDailyPosts });
+      return;
+    }
+
+    const pick = VIBES_SCHEDULED_POOL[Math.floor(Math.random() * VIBES_SCHEDULED_POOL.length)];
+    let content = pick.content;
+
+    try {
+      const resp = await ai.generate({
+        model: googleAI.model("gemini-3.5-flash-lite"),
+        prompt: `Write one short, fun, casual social media post (under 240 chars) for @lonkindvibes about ${pick.category.replace("_", " ")}. Include 2 hashtags and ask followers a playful question. NEVER mention breaking news or URLs.`,
+      });
+      if (resp.text && resp.text.trim().length >= 15) {
+        content = resp.text.trim().slice(0, 320);
+      }
+    } catch {
+      // Use curated fallback post with picture
+    }
+
+    const postRef = db.collection("posts").doc();
+    await postRef.set({
+      content,
+      author: {
+        uid: "system-vibes-bot",
+        name: "Lonkind Vibes",
+        handle: "lonkindvibes",
+        avatarUrl: "https://api.dicebear.com/7.x/fun-emoji/svg?seed=lonkindvibes",
+        isProfessional: true,
+        badges: ["Verified", "Top Creator"],
+      },
+      isAutomated: true,
+      botKind: "vibes",
+      vibesCategory: pick.category,
+      groupId: null,
+      imageUrl: pick.imageUrl,
+      mediaUrl: pick.imageUrl,
+      mediaType: "image",
+      hashtags: pick.hashtags,
+      searchKeywords: [...pick.hashtags, "lonkindvibes", "vibes"],
+      timestamp: FieldValue.serverTimestamp(),
+      reactions: { like: 0, love: 0, laugh: 0, sad: 0 },
+      comments: 0,
+    });
+
+    await Promise.all([
+      stateRef.set(
+        {
+          dailyDate,
+          postsToday: postsToday + 1,
+          maxDailyPosts,
+          cooldownMinutes: Math.round(cooldownMs / 60000),
+          lastPostedAtMs: nowMs,
+          lastCategory: pick.category,
+        },
+        { merge: true }
+      ),
+      db.collection("vibes_bot_logs").add({
+        botName: "Lonkind Vibes",
+        handle: "lonkindvibes",
+        postId: postRef.id,
+        category: pick.category,
+        format: "visual",
+        trigger: "scheduled_cron",
+        actorUid: "firebase_scheduler",
+        forced: false,
+        content,
+        mediaUrl: pick.imageUrl,
+        timestamp: FieldValue.serverTimestamp(),
+      }),
+    ]);
+
+    logger.info("[ScheduledVibes] Published scheduled picture post:", { postId: postRef.id });
+  }
+);
+
 // ==========================================
 // 💳 FEATURE B: PAYSTACK WEBHOOK CONTROLLER
 // ==========================================
@@ -899,8 +1032,8 @@ export const lonkindAiChat = onCall<LonkindAiChatRequest>(
       if (err instanceof HttpsError) throw err;
       logger.error("[LonkindAI] Generation failed:", err?.message || err);
       throw new HttpsError(
-        "unavailable",
-        "Lonkind AI is temporarily unavailable. Please try again in a moment."
+        "internal",
+        "Lonki had trouble answering that question just now. Please try again or rephrase."
       );
     }
   }

@@ -25,6 +25,11 @@ const ALLOWED_VISION_HOSTS = new Set([
   "storage.googleapis.com",
 ]);
 
+function isTrustedVisionHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return ALLOWED_VISION_HOSTS.has(lower) || lower.endsWith(".firebasestorage.app");
+}
+
 export function normalizeImageMimeType(raw?: string): string {
   const lower = (raw || "").split(";")[0].trim().toLowerCase();
   if (
@@ -79,7 +84,7 @@ export async function resolveSafeVisionMedia(
     throw new HttpsError("invalid-argument", "Invalid image link. Please re-upload your photo.");
   }
 
-  if (parsed.protocol !== "https:" || !ALLOWED_VISION_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (parsed.protocol !== "https:" || !isTrustedVisionHostname(parsed.hostname)) {
     throw new HttpsError(
       "invalid-argument",
       "Unsupported image source. Please upload your photo directly in Lonki chat."
@@ -192,11 +197,11 @@ export function createLonkiFlows(ai: Genkit, options: CreateLonkiFlowsOptions = 
     safetySettings: [
       {
         category: "HARM_CATEGORY_HATE_SPEECH" as const,
-        threshold: "BLOCK_LOW_AND_ABOVE" as const,
+        threshold: "BLOCK_MEDIUM_AND_ABOVE" as const,
       },
       {
         category: "HARM_CATEGORY_HARASSMENT" as const,
-        threshold: "BLOCK_LOW_AND_ABOVE" as const,
+        threshold: "BLOCK_MEDIUM_AND_ABOVE" as const,
       },
     ],
   };
@@ -232,10 +237,18 @@ export function createLonkiFlows(ai: Genkit, options: CreateLonkiFlowsOptions = 
       },
     ];
 
+    const extractSafeText = (resp: any): { text: string; blocked: boolean } => {
+      const text = typeof resp?.text === "string" ? resp.text.trim() : "";
+      if (text) return { text, blocked: false };
+      const reason = String(resp?.finishReason || resp?.candidates?.[0]?.finishReason || "").toUpperCase();
+      const blocked = reason.includes("SAFETY") || reason.includes("BLOCK") || reason.includes("PROHIBITED");
+      return { text: "", blocked };
+    };
+
     try {
       // Live Google Search grounding for factual, up-to-date world & space knowledge
       const response = await ai.generate({
-        model: googleAI.model("gemini-2.5-flash"),
+        model: googleAI.model("gemini-helium"),
         system: systemPrompt,
         messages,
         config: {
@@ -244,8 +257,11 @@ export function createLonkiFlows(ai: Genkit, options: CreateLonkiFlowsOptions = 
         },
       });
 
-      const text = (response.text || "").trim();
-      if (text) return text;
+      const parsed = extractSafeText(response);
+      if (parsed.text) return parsed.text;
+      if (parsed.blocked) {
+        return "I can't answer that specific wording directly, but feel free to rephrase or ask about another angle!";
+      }
     } catch (searchErr: any) {
       logger.warn(
         "[Lonki] Search-grounded generation fallback triggered:",
@@ -254,15 +270,39 @@ export function createLonkiFlows(ai: Genkit, options: CreateLonkiFlowsOptions = 
     }
 
     // Graceful fallback without search tool (can still leverage modular policy tool if registered)
-    const fallbackResponse = await ai.generate({
-      model: googleAI.model("gemini-2.5-flash"),
-      system: systemPrompt,
-      messages,
-      ...(lonkindPolicyTool ? { tools: [lonkindPolicyTool] } : {}),
-      config: baseGenerationConfig,
-    });
+    try {
+      const fallbackResponse = await ai.generate({
+        model: googleAI.model("gemini-3.5-flash-lite"),
+        system: systemPrompt,
+        messages,
+        ...(lonkindPolicyTool ? { tools: [lonkindPolicyTool] } : {}),
+        config: baseGenerationConfig,
+      });
 
-    return (fallbackResponse.text || "").trim();
+      const parsedFallback = extractSafeText(fallbackResponse);
+      if (parsedFallback.text) return parsedFallback.text;
+      if (parsedFallback.blocked) {
+        return "I can't answer that specific wording directly, but feel free to rephrase or ask about another angle!";
+      }
+    } catch (fallbackErr: any) {
+      logger.warn(
+        "[Lonki] Policy-tool fallback failed, retrying plain reply:",
+        fallbackErr?.message || fallbackErr
+      );
+      const plainResponse = await ai.generate({
+        model: googleAI.model("gemini-3.5-flash-lite"),
+        system: systemPrompt,
+        messages,
+        config: baseGenerationConfig,
+      });
+      const parsedPlain = extractSafeText(plainResponse);
+      if (parsedPlain.text) return parsedPlain.text;
+      if (parsedPlain.blocked) {
+        return "I can't answer that specific wording directly, but feel free to rephrase or ask about another angle!";
+      }
+    }
+
+    return "";
   }
 
   // 1. Stateless Lonki Chat + Multimodal Vision + Real-World Knowledge Flow

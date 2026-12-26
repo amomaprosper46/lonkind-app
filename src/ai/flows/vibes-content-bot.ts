@@ -189,13 +189,14 @@ export async function runVibesContentBot(
   const categoryMeta =
     VIBES_CATEGORIES.find((c) => c.id === category) || VIBES_CATEGORIES[0];
 
+  const roll = Math.random();
   const resolvedFormat: 'poll' | 'visual' | 'hot_take' =
     input.format && input.format !== 'auto'
       ? input.format
-      : Math.random() < 0.48
-      ? 'poll'
-      : Math.random() < 0.72
+      : roll < 0.45
       ? 'visual'
+      : roll < 0.8
+      ? 'poll'
       : 'hot_take';
 
   const recentSeeds = Array.isArray(stateData.recentSeeds)
@@ -335,6 +336,7 @@ Return ONLY valid JSON:
       actorUid: input.actorUid || 'system',
       forced: Boolean(input.force),
       content,
+      ...(mediaUrl ? { mediaUrl } : {}),
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
     }),
   ]);

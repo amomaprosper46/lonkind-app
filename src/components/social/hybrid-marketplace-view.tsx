@@ -708,7 +708,7 @@ export function HybridMarketplaceView() {
       {viewMode === 'explore' && (
         <div className="space-y-4">
           {/* Hybrid Market Mode Switcher Cards */}
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
             {[
               {
                 id: 'all' as const,
@@ -827,9 +827,13 @@ export function HybridMarketplaceView() {
             </div>
           ) : displayedListings.length === 0 ? (
             <Card className="rounded-2xl border-dashed">
-              <CardContent className="p-10 text-center space-y-3">
-                <div className="h-14 w-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
-                  <Store className="h-7 w-7" />
+              <CardContent className="p-6 sm:p-8 text-center space-y-3">
+                <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                  {marketSegment === 'digital' ? (
+                    <Zap className="h-6 w-6" />
+                  ) : (
+                    <Store className="h-6 w-6" />
+                  )}
                 </div>
                 <div className="space-y-1">
                   <p className="font-extrabold text-base">
@@ -837,30 +841,40 @@ export function HybridMarketplaceView() {
                       ? 'No Saved Listings Yet'
                       : searchText || locationSearch
                       ? 'No Matching Listings Found'
+                      : marketSegment === 'digital'
+                      ? 'Launch the First Digital Product'
+                      : marketSegment === 'physical'
+                      ? 'List the First Local Item'
                       : 'Be the First to List in Lonkind Marketplace'}
                   </p>
                   <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
                     {showSavedOnly
                       ? 'Tap the heart icon on any item to bookmark it here for later.'
-                      : 'Sell local physical goods (phones, fashion, gadgets, services) with direct DM chat, or sell digital downloads & services and keep 90% in withdrawable Diamonds.'}
+                      : marketSegment === 'digital'
+                      ? 'Sell instant digital downloads, beats, presets, or courses with Coins and keep 90% in withdrawable Diamonds.'
+                      : 'Sell local physical goods (phones, fashion, gadgets, services) with direct DM chat, or sell digital downloads and keep 90% in Diamonds.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-2.5 pt-1 flex-wrap">
-                  <Button
-                    size="sm"
-                    onClick={() => openCreateModal('physical')}
-                    className="rounded-xl text-xs font-bold gap-1.5"
-                  >
-                    <MapPin className="h-3.5 w-3.5" /> List Local Item (Free)
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openCreateModal('digital')}
-                    className="rounded-xl text-xs font-bold gap-1.5"
-                  >
-                    <Zap className="h-3.5 w-3.5" /> Sell Digital Product (90%)
-                  </Button>
+                  {marketSegment !== 'digital' && (
+                    <Button
+                      size="sm"
+                      onClick={() => openCreateModal('physical')}
+                      className="rounded-xl text-xs font-bold gap-1.5"
+                    >
+                      <MapPin className="h-3.5 w-3.5" /> List Local Item (Free)
+                    </Button>
+                  )}
+                  {marketSegment !== 'physical' && (
+                    <Button
+                      size="sm"
+                      variant={marketSegment === 'digital' ? 'default' : 'outline'}
+                      onClick={() => openCreateModal('digital')}
+                      className="rounded-xl text-xs font-bold gap-1.5"
+                    >
+                      <Zap className="h-3.5 w-3.5" /> Sell Digital Product (90%)
+                    </Button>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -1035,12 +1049,20 @@ export function HybridMarketplaceView() {
         <div className="space-y-6">
           {!currentUid ? (
             <Card className="rounded-2xl border-dashed">
-              <CardContent className="p-8 text-center space-y-2">
+              <CardContent className="p-8 text-center space-y-3">
                 <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
-                <p className="font-bold text-sm">Sign in to manage your Shop &amp; Orders</p>
-                <p className="text-xs text-muted-foreground">
-                  Track your active listings, incoming digital sales, and unlocked downloads.
-                </p>
+                <div className="space-y-1">
+                  <p className="font-bold text-sm">Sign in to manage your Shop &amp; Orders</p>
+                  <p className="text-xs text-muted-foreground">
+                    Track your active listings, incoming digital sales, and unlocked downloads.
+                  </p>
+                </div>
+                <Link
+                  href="/"
+                  className="inline-flex items-center justify-center rounded-xl bg-primary text-primary-foreground px-5 py-2 text-xs font-bold hover:opacity-90 transition-opacity"
+                >
+                  Sign In to Lonkind
+                </Link>
               </CardContent>
             </Card>
           ) : loadingMyShop ? (

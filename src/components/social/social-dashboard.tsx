@@ -1654,9 +1654,21 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 "sticky top-0 z-[70] isolate w-full border-b border-border/60 bg-background shadow-sm",
                 isMobileFullscreenFeature ? "hidden md:block" : "block"
             )}>
-                <div className="container max-w-7xl mx-auto h-16 flex items-center justify-between px-4 gap-4">
-                    <div className="flex items-center gap-6">
-                        <Link href="/" className="flex items-center gap-2.5 group">
+                <div className="container max-w-7xl mx-auto h-14 sm:h-16 flex items-center justify-between px-3 sm:px-4 gap-2.5 sm:gap-4">
+                    <div className="flex items-center gap-3 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (currentUser?.uid) {
+                                    changeView('profile');
+                                } else {
+                                    window.location.href = '/';
+                                }
+                            }}
+                            title="Open your Profile"
+                            aria-label="Lonkind — Open your Profile"
+                            className="flex items-center gap-2.5 group rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                        >
                             <Image
                                 src="/logo.png"
                                 alt="Lonkind Logo"
@@ -1665,7 +1677,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 className="h-9 w-9 rounded-xl object-cover border border-cyan-400/40 shadow-lg shadow-blue-500/25 group-hover:scale-105 transition-transform duration-300"
                             />
                             <span className="hidden sm:inline-block font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white via-slate-200 to-slate-400">Lonkind</span>
-                        </Link>
+                        </button>
                     </div>
 
                     {/* Global OmniSearch Bar */}

@@ -79,12 +79,16 @@ export default function AutoNewsBotView() {
     fetchVibesStatus();
   }, []);
 
-  const handleRunVibesBot = async (forceRun: boolean = false) => {
+  const handleRunVibesBot = async (
+    forceRun: boolean = false,
+    formatOverride?: VibesFormat
+  ) => {
     setIsGeneratingVibes(true);
     try {
+      const targetFormat = formatOverride || vibesFormat;
       const { ok, data } = await postAuthedJson('/api/vibes-bot', {
         category: vibesCategory,
-        format: vibesFormat,
+        format: targetFormat,
         force: forceRun,
       });
 
@@ -190,8 +194,8 @@ export default function AutoNewsBotView() {
                 <Bot className="h-5 w-5 animate-pulse" />
               </div>
               <div>
-                <CardTitle className="text-xl font-bold">Auto News Reporter & Systematic Messaging Bot</CardTitle>
-                <CardDescription>Powered by AI News Aggregation & Twilio SMS / WhatsApp API</CardDescription>
+                <CardTitle className="text-xl font-bold">Lonkind Bots Hub (@lonkindvibes, News AI &amp; Twilio)</CardTitle>
+                <CardDescription>Manage the Lonkind Vibes Picture/Content Bot, Auto News Bot &amp; Twilio Alerts</CardDescription>
               </div>
             </div>
             <Badge variant="outline" className="bg-emerald-500/10 text-emerald-500 border-emerald-500/30 gap-1.5 py-1 px-3">
@@ -217,7 +221,7 @@ export default function AutoNewsBotView() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Posts pop culture, music, sports banter, memes &amp; interactive polls so the feed feels vibrant and social — zero newsroom banners.
+                Posts pictures, pop culture, music, sports banter &amp; interactive polls so the feed stays lively — runs on schedule or manually here.
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <select
@@ -248,7 +252,7 @@ export default function AutoNewsBotView() {
               {vibesQuota && !vibesQuota.allowed && vibesQuota.reason && (
                 <p className="text-[11px] text-amber-500 font-medium">{vibesQuota.reason}</p>
               )}
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => handleRunVibesBot(false)}
                   disabled={isGeneratingVibes}
@@ -263,6 +267,17 @@ export default function AutoNewsBotView() {
                       <Sparkles className="h-3.5 w-3.5" /> Publish Vibes
                     </>
                   )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isGeneratingVibes}
+                  onClick={() => handleRunVibesBot(true, 'visual')}
+                  title="Publish a @lonkindvibes picture post right now"
+                  className="text-[11px] px-2.5 border-fuchsia-500/40 text-fuchsia-400 hover:bg-fuchsia-500/10"
+                >
+                  Post Picture
                 </Button>
                 {vibesQuota && !vibesQuota.allowed && (
                   <Button
@@ -435,6 +450,13 @@ export default function AutoNewsBotView() {
                         </Badge>
                       </div>
                       <p className="text-muted-foreground line-clamp-2">{log.content}</p>
+                      {log.mediaUrl && (
+                        <img
+                          src={log.mediaUrl}
+                          alt="Vibes Bot post preview"
+                          className="h-16 w-24 rounded-md object-cover border border-border/60"
+                        />
+                      )}
                       <div className="text-[10px] text-muted-foreground">
                         {log.timestampMs ? formatDistanceToNow(new Date(log.timestampMs), { addSuffix: true }) : 'Just now'}
                       </div>

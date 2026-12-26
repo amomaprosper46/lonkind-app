@@ -844,7 +844,7 @@ export function SignUpForm({
       coinBalance: 0,
       coins: 0,
       diamonds: 0,
-      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(createdUser.uid)}`,
+      avatarUrl: '',
       bio: 'Hey there! I am using Lonkind.',
       followersCount: 0,
       followingCount: 0,

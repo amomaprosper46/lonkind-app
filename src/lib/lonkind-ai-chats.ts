@@ -17,6 +17,7 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, functions, storage } from '@/lib/firebase';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import { compressImage } from '@/lib/image-compression';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 
@@ -30,6 +31,8 @@ export interface LonkindAiMessage {
   content: string;
   imageUrl?: string | null;
   isGeneratedImage?: boolean;
+  audioUrl?: string | null;
+  audioDurationSec?: number | null;
   createdAt?: any;
   pending?: boolean;
 }
@@ -261,14 +264,28 @@ function sanitizeUploadFilename(rawName: string, contentType: string): string {
 /**
  * Validates `image/*` + max 5 MB client-side, compresses if helpful, and uploads to
  * `lonki_uploads/{userId}/{timestamp}_{filename}` in Firebase Storage.
+ * Falls back cleanly to a compact inline data URI if Storage upload is blocked or slow
+ * so Lonki Vision photo analysis stays working reliably.
  */
+async function fileToCompactDataUrl(file: File): Promise<{ imageUrl: string; contentType: string }> {
+  const compact = await compressImage(file, 960, 0.78);
+  const contentType = compact.type || 'image/jpeg';
+  const imageUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Could not read photo data.'));
+    };
+    reader.onerror = () => reject(new Error('Could not read photo file.'));
+    reader.readAsDataURL(compact);
+  });
+  return { imageUrl, contentType };
+}
+
 export async function uploadLonkindAiPhoto(
   uid: string,
   file: File
 ): Promise<{ imageUrl: string; contentType: string }> {
-  if (!storage) {
-    throw new Error('Media upload service is initializing. Please try again in a moment.');
-  }
   if (!file.type || !file.type.startsWith('image/')) {
     throw new Error('Only image files (JPG, PNG, WebP, or GIF) can be uploaded to Lonki.');
   }
@@ -286,15 +303,25 @@ export async function uploadLonkindAiPhoto(
     }
 
     const contentType = prepared.type || 'image/jpeg';
-    const safeName = sanitizeUploadFilename(file.name, contentType);
-    const storagePath = `lonki_uploads/${uid}/${Date.now()}_${safeName}`;
-    const fileRef = ref(storage, storagePath);
-    await uploadBytes(fileRef, prepared, { contentType });
-    const imageUrl = await getDownloadURL(fileRef);
-    return { imageUrl, contentType };
+
+    if (storage) {
+      try {
+        const safeName = sanitizeUploadFilename(file.name, contentType);
+        const storagePath = `lonki_uploads/${uid}/${Date.now()}_${safeName}`;
+        const fileRef = ref(storage, storagePath);
+        await uploadBytes(fileRef, prepared, { contentType });
+        const imageUrl = await getDownloadURL(fileRef);
+        return { imageUrl, contentType };
+      } catch (storageErr) {
+        console.warn('[LonkindAI] Storage upload fallback to inline Vision data URI:', storageErr);
+        return await fileToCompactDataUrl(prepared);
+      }
+    }
+
+    return await fileToCompactDataUrl(prepared);
   } catch (err: any) {
     throw new Error(
-      safeErrorMessage(err, 'Could not upload your photo right now. Please try again.')
+      safeErrorMessage(err, 'Could not prepare your photo right now. Please try another image.')
     );
   }
 }
@@ -350,9 +377,58 @@ export async function requestLonkindAiReply(params: {
   history: Array<{ role: 'user' | 'model'; content: string }>;
   imageUrl?: string | null;
   imageContentType?: string | null;
+  audioUrl?: string | null;
+  audioContentType?: string | null;
 }): Promise<LonkindAiReplyResult> {
+  const trimmedHistory = params.history.slice(-AI_CONTEXT_WINDOW).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const callNextApiFallback = async (): Promise<LonkindAiReplyResult> => {
+    const res = await postAuthedJson<{
+      answer?: string;
+      sessionId?: string;
+      error?: string;
+      quota?: { limit: number; remaining: number; isPro: boolean };
+    }>('/api/personal-ai', {
+      question: params.question,
+      sessionId: params.sessionId,
+      history: trimmedHistory,
+      ...(params.imageUrl ? { imageUrl: params.imageUrl } : {}),
+      ...(params.imageContentType ? { imageContentType: params.imageContentType } : {}),
+      ...(params.audioUrl ? { audioUrl: params.audioUrl } : {}),
+      ...(params.audioContentType ? { audioContentType: params.audioContentType } : {}),
+    });
+
+    if (!res.ok || !res.data?.answer) {
+      throw new Error(
+        res.data?.error || 'Lonki had trouble answering that question right now. Please try again or rephrase.'
+      );
+    }
+
+    return {
+      answer: res.data.answer,
+      sessionId: res.data.sessionId || params.sessionId,
+      ...(res.data.quota
+        ? {
+            rateLimit: {
+              limit: res.data.quota.limit,
+              remaining: res.data.quota.remaining,
+              isUnlimited: false,
+            },
+          }
+        : {}),
+    };
+  };
+
+  // Native audio voice notes go straight to `/api/personal-ai` multimodal audio understanding
+  if (params.audioUrl) {
+    return callNextApiFallback();
+  }
+
   if (!functions) {
-    throw new Error('Lonkind AI service is initializing. Please try again in a moment.');
+    return callNextApiFallback();
   }
 
   const callable = httpsCallable<
@@ -366,11 +442,6 @@ export async function requestLonkindAiReply(params: {
     LonkindAiReplyResult
   >(functions, 'lonkindAiChat');
 
-  const trimmedHistory = params.history.slice(-AI_CONTEXT_WINDOW).map((m) => ({
-    role: m.role,
-    content: m.content,
-  }));
-
   try {
     const result = await callable({
       question: params.question,
@@ -381,24 +452,39 @@ export async function requestLonkindAiReply(params: {
     });
 
     if (!result.data?.answer) {
-      throw new Error('Lonkind AI returned an empty response. Please try again.');
+      return await callNextApiFallback();
     }
     return result.data;
   } catch (err: any) {
-    const code = String(err?.code || '');
+    const code = String(err?.code || '').toLowerCase();
     const rawMsg = String(err?.message || '');
 
     if (code === 'functions/resource-exhausted') {
       throw new Error(
         rawMsg && !rawMsg.includes('functions/')
           ? rawMsg
-          : 'Too many attempts. Please wait a moment and try again.'
+          : 'Too many messages too fast. Please wait a moment and try again.'
       );
     }
     if (code === 'functions/unauthenticated') {
       throw new Error('Please sign in to chat with Lonkind AI.');
     }
-    throw new Error(safeErrorMessage(err));
+
+    // Seamless fallback to Next.js API route if Cloud Function isn't deployed or hit a snag
+    try {
+      return await callNextApiFallback();
+    } catch (fallbackErr: any) {
+      const fallbackMsg = String(fallbackErr?.message || '');
+      if (fallbackMsg && !fallbackMsg.includes('functions/')) {
+        throw new Error(fallbackMsg);
+      }
+      throw new Error(
+        safeErrorMessage(
+          err,
+          'Lonki had trouble answering that question right now. Please try again or rephrase.'
+        )
+      );
+    }
   }
 }
 
@@ -410,8 +496,31 @@ export async function requestLonkindAiImage(
   prompt: string,
   sessionId: string
 ): Promise<LonkindAiGenerateImageResult> {
+  const callApiFallback = async (): Promise<LonkindAiGenerateImageResult> => {
+    const res = await postAuthedJson<{
+      imageUrl?: string;
+      caption?: string;
+      sessionId?: string;
+      error?: string;
+    }>('/api/personal-ai', {
+      mode: 'generate_image',
+      question: prompt,
+      sessionId,
+    });
+    if (!res.ok || !res.data?.imageUrl) {
+      throw new Error(
+        res.data?.error || 'Could not create that image right now. Please try another description.'
+      );
+    }
+    return {
+      imageUrl: res.data.imageUrl,
+      caption: res.data.caption || `Here is the image I created for "${prompt.slice(0, 100)}".`,
+      sessionId: res.data.sessionId || sessionId,
+    };
+  };
+
   if (!functions) {
-    throw new Error('Lonkind AI image studio is initializing. Please try again in a moment.');
+    return callApiFallback();
   }
 
   const callable = httpsCallable<
@@ -422,11 +531,11 @@ export async function requestLonkindAiImage(
   try {
     const result = await callable({ prompt, sessionId });
     if (!result.data?.imageUrl) {
-      throw new Error('Could not create that image right now. Please try again.');
+      return await callApiFallback();
     }
     return result.data;
   } catch (err: any) {
-    const code = String(err?.code || '');
+    const code = String(err?.code || '').toLowerCase();
     const rawMsg = String(err?.message || '');
 
     if (code === 'functions/resource-exhausted') {
@@ -439,8 +548,16 @@ export async function requestLonkindAiImage(
     if (code === 'functions/unauthenticated') {
       throw new Error('Please sign in to create images with Lonkind AI.');
     }
-    throw new Error(
-      safeErrorMessage(err, 'Could not create that image right now. Please try again.')
-    );
+    try {
+      return await callApiFallback();
+    } catch (fallbackErr: any) {
+      const fbMsg = String(fallbackErr?.message || '');
+      if (fbMsg && !fbMsg.includes('functions/')) {
+        throw new Error(fbMsg);
+      }
+      throw new Error(
+        safeErrorMessage(err, 'Could not create that image right now. Please try again.')
+      );
+    }
   }
 }

@@ -87,6 +87,301 @@ interface CreatorVipTier {
   vipGroupId?: string | null;
 }
 
+export function CreatorVipClubsView() {
+  const [vipTiers, setVipTiers] = useState<CreatorVipTier[]>([]);
+  const [myVipTier, setMyVipTier] = useState<CreatorVipTier | null>(null);
+  const [myActiveSubscribers, setMyActiveSubscribers] = useState(0);
+  const [myMemberships, setMyMemberships] = useState<any[]>([]);
+  const [loadingVip, setLoadingVip] = useState(true);
+  const [busyCreatorUid, setBusyCreatorUid] = useState<string | null>(null);
+
+  const [vipTitle, setVipTitle] = useState('VIP Inner Circle');
+  const [vipPrice, setVipPrice] = useState('300');
+  const [vipDesc, setVipDesc] = useState('Exclusive posts, behind-the-scenes clips, and priority replies.');
+  const [vipPerksText, setVipPerksText] = useState(
+    'Exclusive VIP feed posts\nPriority Live Q&A replies\nSupporter badge recognition'
+  );
+  const [savingVip, setSavingVip] = useState(false);
+  const currentUid = auth.currentUser?.uid || '';
+
+  const fetchVipClubs = useCallback(async () => {
+    setLoadingVip(true);
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch('/api/creator/subscriptions', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        setVipTiers(data.tiers || []);
+        setMyVipTier(data.myTier || null);
+        setMyActiveSubscribers(Number(data.myActiveSubscribers || 0));
+        setMyMemberships(data.myMemberships || []);
+        if (data.myTier) {
+          setVipTitle(data.myTier.title || 'VIP Inner Circle');
+          setVipPrice(String(data.myTier.monthlyCoins || 300));
+          setVipDesc(data.myTier.description || '');
+          if (Array.isArray(data.myTier.perks) && data.myTier.perks.length > 0) {
+            setVipPerksText(data.myTier.perks.join('\n'));
+          }
+        }
+      }
+    } catch {
+      // silent
+    } finally {
+      setLoadingVip(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = auth.onAuthStateChanged(() => {
+      void fetchVipClubs();
+    });
+    return () => unsub();
+  }, [fetchVipClubs]);
+
+  const handleSaveVipTier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVip(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Please sign in to configure your VIP Club.');
+      const appCheckHeaders = await getAppCheckHeaders();
+      const perks = vipPerksText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+
+      const res = await fetch('/api/creator/subscriptions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...appCheckHeaders,
+        },
+        body: JSON.stringify({
+          action: 'configure_tier',
+          enabled: true,
+          title: vipTitle,
+          monthlyCoins: Number(vipPrice),
+          description: vipDesc,
+          perks,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || 'Could not update VIP Club.');
+
+      toast({ title: 'VIP Club Updated!', description: data.message });
+      await fetchVipClubs();
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'VIP Update Failed', description: safeErrorMessage(err) });
+    } finally {
+      setSavingVip(false);
+    }
+  };
+
+  const handleSubscribeCreator = async (tier: CreatorVipTier) => {
+    setBusyCreatorUid(tier.creatorUid);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Please sign in to subscribe.');
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch('/api/creator/subscriptions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...appCheckHeaders,
+        },
+        body: JSON.stringify({
+          action: 'subscribe',
+          creatorUid: tier.creatorUid,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || 'Subscription failed.');
+
+      toast({ title: 'Joined VIP Club!', description: data.message });
+      await fetchVipClubs();
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'Subscription Failed', description: safeErrorMessage(err) });
+    } finally {
+      setBusyCreatorUid(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <Card className="rounded-2xl border-indigo-500/35">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-extrabold flex items-center gap-2">
+                <Lock className="h-4 w-4 text-indigo-400" />
+                Your Creator VIP Club (Keep 80% Recurring Diamonds)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Let fans subscribe monthly with Coins for exclusive perks. Lonkind retains a 20%
+                platform fee; you earn 80% directly as withdrawable Diamonds.
+              </CardDescription>
+            </div>
+            {myVipTier?.enabled && (
+              <Badge className="bg-emerald-500/15 text-emerald-500 border-emerald-500/35 font-bold">
+                {myActiveSubscribers} Active VIP Member{myActiveSubscribers === 1 ? '' : 's'}
+              </Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveVipTier} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">VIP Club Name</Label>
+                <Input
+                  value={vipTitle}
+                  onChange={(e) => setVipTitle(e.target.value)}
+                  maxLength={60}
+                  placeholder="VIP Inner Circle"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Monthly Price (Coins — min 100)</Label>
+                <Input
+                  type="number"
+                  min={100}
+                  max={25000}
+                  value={vipPrice}
+                  onChange={(e) => setVipPrice(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Club Description</Label>
+              <Input
+                value={vipDesc}
+                onChange={(e) => setVipDesc(e.target.value)}
+                maxLength={240}
+                placeholder="What members get when they join your VIP Club..."
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Member Perks (one per line)</Label>
+              <Textarea
+                rows={3}
+                value={vipPerksText}
+                onChange={(e) => setVipPerksText(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={savingVip} className="rounded-xl font-bold gap-2">
+              {savingVip ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              {myVipTier?.enabled ? 'Update My VIP Club' : 'Launch My VIP Club'}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {myMemberships.length > 0 && (
+        <Card className="rounded-2xl border-emerald-500/35 bg-emerald-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base font-extrabold">Your Active VIP Clubs</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {myMemberships.map((m) => (
+              <div
+                key={m.id}
+                className="rounded-xl border border-border/70 bg-background/80 p-3 flex items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="text-sm font-bold">
+                    {m.creatorName} — {m.tierTitle}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    @{m.creatorHandle} •{' '}
+                    {m.active ? `Active until ${new Date(m.expiresAt).toLocaleDateString()}` : 'Expired'}
+                  </p>
+                </div>
+                <Badge variant={m.active ? 'default' : 'secondary'}>
+                  {m.active ? 'VIP Active' : 'Expired'}
+                </Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="space-y-3">
+        <h2 className="text-sm font-extrabold uppercase tracking-wider text-muted-foreground">
+          Discover Creator VIP Clubs
+        </h2>
+        {loadingVip ? (
+          <div className="py-10 flex justify-center">
+            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          </div>
+        ) : vipTiers.length === 0 ? (
+          <Card className="rounded-2xl border-dashed">
+            <CardContent className="p-6 text-center text-xs text-muted-foreground">
+              No Creator VIP Clubs published yet. Launch yours above to earn recurring monthly
+              Diamonds!
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {vipTiers.map((tier) => {
+              const isMine = tier.creatorUid === currentUid;
+              return (
+                <Card key={tier.creatorUid} className="rounded-2xl border-border/70">
+                  <CardContent className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-extrabold text-sm">{tier.title}</h3>
+                        <p className="text-xs text-muted-foreground">
+                          {tier.creatorName} (@{tier.creatorHandle})
+                        </p>
+                      </div>
+                      <Badge className="bg-amber-500/15 text-amber-500 border-amber-500/35 font-bold">
+                        {Number(tier.monthlyCoins).toLocaleString()} Coins / mo
+                      </Badge>
+                    </div>
+                    {tier.description && (
+                      <p className="text-xs text-muted-foreground">{tier.description}</p>
+                    )}
+                    {Array.isArray(tier.perks) && tier.perks.length > 0 && (
+                      <ul className="space-y-1 text-xs">
+                        {tier.perks.map((perk, idx) => (
+                          <li key={idx} className="flex items-center gap-1.5">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                            <span>{perk}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isMine || busyCreatorUid === tier.creatorUid}
+                      onClick={() => handleSubscribeCreator(tier)}
+                      className="w-full rounded-xl font-bold"
+                    >
+                      {busyCreatorUid === tier.creatorUid ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : isMine ? (
+                        'Your VIP Club'
+                      ) : (
+                        `Join VIP Club (${Number(tier.monthlyCoins).toLocaleString()} Coins / 30d)`
+                      )}
+                    </Button>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CreatorMonetizationHub() {
   const [activeTab, setActiveTab] = useState<'marketplace' | 'vip' | 'pro'>('marketplace');
 

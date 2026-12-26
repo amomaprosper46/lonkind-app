@@ -372,7 +372,7 @@ export default function AdminDashboardView() {
                         <TrendingUp className="h-4 w-4 mr-1.5" /> Analytics
                     </TabsTrigger>
                     <TabsTrigger value="tools" className="font-semibold text-xs sm:text-sm">
-                        <Sparkles className="h-4 w-4 mr-1.5" /> News AI
+                        <Sparkles className="h-4 w-4 mr-1.5" /> Bots &amp; AI
                     </TabsTrigger>
                 </TabsList>
 

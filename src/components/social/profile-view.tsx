@@ -553,9 +553,11 @@ const ProfileView = ({
                   </div>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-48 rounded-xl">
-                  <DropdownMenuItem onClick={() => window.open(user.avatarUrl, '_blank')} className="cursor-pointer">
-                    View Full Photo
-                  </DropdownMenuItem>
+                  {user.avatarUrl && (
+                    <DropdownMenuItem onClick={() => window.open(user.avatarUrl, '_blank')} className="cursor-pointer">
+                      View Full Photo
+                    </DropdownMenuItem>
+                  )}
                   {isCurrentUser && (
                     <DropdownMenuItem onClick={() => setIsEditOpen(true)} className="cursor-pointer">
                       Change Profile Picture

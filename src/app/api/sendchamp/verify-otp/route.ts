@@ -276,7 +276,7 @@ export async function POST(req: NextRequest) {
               birthDay: parseInt(birthDayStr, 10),
             }
           : {}),
-        avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(userRecord.uid)}`,
+        avatarUrl: '',
         isProfessional: false,
         bio: 'Hey there! I am using Lonkind.',
         followersCount: 0,

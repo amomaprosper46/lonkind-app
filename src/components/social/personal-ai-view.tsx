@@ -57,6 +57,7 @@ import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
+import { postAuthedJson } from '@/lib/authed-fetch';
 import {
   loadNetworkSettingsSafe,
   NETWORK_SETTINGS_STORAGE_KEY,
@@ -88,6 +89,7 @@ import {
   saveVoiceModePreference,
   speakLonkindAiText,
   stopLonkindAiSpeech,
+  synthesizeLonkiVoiceAudio,
   type SpeechRecognitionLike,
 } from '@/lib/lonkind-ai-voice';
 
@@ -201,8 +203,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     isSuperAdmin ? { limit: 20, remaining: -1, isUnlimited: true } : null
   );
 
-  // Seamless Voice Chat state (STT + TTS)
-  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
+  // Seamless Voice Chat state (Real MediaRecorder audio + Gemini Voice + Web Speech fallback)
+  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(true);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -221,13 +223,18 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   const photoInputRef = useRef<HTMLInputElement>(null);
   const attachedPhotoUrlRef = useRef<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const recordingStartedAtRef = useRef<number>(0);
+  const activeAudioElementRef = useRef<HTMLAudioElement | null>(null);
   const finalTranscriptRef = useRef<string>('');
   const liveTranscriptRef = useRef<string>('');
   const cancelledRecordingRef = useRef<boolean>(false);
   const micHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micPointerDownAtRef = useRef<number>(0);
   const isHoldModeRef = useRef<boolean>(false);
-  const voiceRepliesRef = useRef<boolean>(false);
+  const voiceRepliesRef = useRef<boolean>(true);
   const mountedRef = useRef<boolean>(true);
   const shouldScrollBottomRef = useRef<boolean>(true);
   const pendingScrollHeightDiffRef = useRef<number | null>(null);
@@ -254,11 +261,29 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     return () => clearInterval(timer);
   }, [isRecording]);
 
+  const stopAllVoicePlayback = useCallback(() => {
+    stopLonkindAiSpeech();
+    if (activeAudioElementRef.current) {
+      try {
+        activeAudioElementRef.current.pause();
+        activeAudioElementRef.current.currentTime = 0;
+      } catch {
+        // Ignore
+      }
+      activeAudioElementRef.current = null;
+    }
+    if (mountedRef.current) {
+      setSpeakingMessageId(null);
+      setIsSpeechPaused(false);
+    }
+  }, []);
+
   // Browser capabilities, Data Saver Mode, and guaranteed zero-overlap speech cleanup
   useEffect(() => {
     mountedRef.current = true;
-    setSttSupported(isSpeechRecognitionSupported());
-    setTtsSupported(isSpeechSynthesisSupported());
+    const hasRecorder = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
+    setSttSupported(hasRecorder || isSpeechRecognitionSupported());
+    setTtsSupported(true);
     setVoiceRepliesEnabled(loadVoiceModePreference());
 
     const syncDataSaver = () => {
@@ -313,10 +338,21 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       }
 
       // Immediately cancel any active TTS or voice recording when leaving the chat
-      stopLonkindAiSpeech();
+      stopAllVoicePlayback();
       if (attachedPhotoUrlRef.current) {
         URL.revokeObjectURL(attachedPhotoUrlRef.current);
         attachedPhotoUrlRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
       }
       if (recognitionRef.current) {
         try {
@@ -589,86 +625,160 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   };
 
   const handleToggleVoiceReplies = () => {
-    if (!ttsSupported) {
-      toast({
-        variant: 'destructive',
-        title: 'Voice replies unavailable',
-        description: 'Your browser does not support Web Speech voice playback.',
-      });
-      return;
-    }
     const next = !voiceRepliesEnabled;
     setVoiceRepliesEnabled(next);
     saveVoiceModePreference(next);
     if (!next) {
-      stopLonkindAiSpeech();
-      setSpeakingMessageId(null);
-      setIsSpeechPaused(false);
+      stopAllVoicePlayback();
     } else {
       toast({
         title: 'Voice Replies: On',
-        description: 'Lonkind AI will automatically speak replies aloud.',
+        description: 'Lonkind AI will answer aloud with spoken voice audio.',
       });
     }
   };
 
-  const handlePlayPauseMessage = useCallback(
-    (msgId: string, content: string) => {
-      if (!ttsSupported) {
-        toast({
-          variant: 'destructive',
-          title: 'Voice output unavailable',
-          description: 'Speech playback is not supported in this browser.',
-        });
-        return;
-      }
-
-      if (speakingMessageId === msgId) {
-        if (isSpeechPaused) {
-          const resumed = resumeLonkindAiSpeech();
-          if (resumed) {
-            setIsSpeechPaused(false);
-            return;
-          }
-          // Fallback for browsers where resume isn't supported: replay cleanly
-        } else {
-          const paused = pauseLonkindAiSpeech();
-          if (paused) {
-            setIsSpeechPaused(true);
-            return;
-          }
-          // Fallback for mobile WebViews that do not support pause: stop playback
-          stopLonkindAiSpeech();
-          setSpeakingMessageId(null);
-          setIsSpeechPaused(false);
-          return;
-        }
-      }
-
-      setIsSpeechPaused(false);
-      speakLonkindAiText(content, {
-        onStart: () => {
-          if (mountedRef.current) {
-            setSpeakingMessageId(msgId);
-            setIsSpeechPaused(false);
-          }
-        },
-        onEnd: () => {
+  const playRealVoiceUrl = useCallback(
+    (msgId: string, audioUrl: string, fallbackContent?: string) => {
+      stopAllVoicePlayback();
+      try {
+        const audio = new Audio(audioUrl);
+        activeAudioElementRef.current = audio;
+        setSpeakingMessageId(msgId);
+        setIsSpeechPaused(false);
+        audio.onended = () => {
           if (mountedRef.current) {
             setSpeakingMessageId((curr) => (curr === msgId ? null : curr));
             setIsSpeechPaused(false);
           }
-        },
-        onError: (reason) => {
-          if (mountedRef.current) {
+          if (activeAudioElementRef.current === audio) {
+            activeAudioElementRef.current = null;
+          }
+        };
+        audio.onerror = () => {
+          if (activeAudioElementRef.current === audio) {
+            activeAudioElementRef.current = null;
+          }
+          if (fallbackContent && isSpeechSynthesisSupported()) {
+            speakLonkindAiText(fallbackContent, {
+              onStart: () => mountedRef.current && setSpeakingMessageId(msgId),
+              onEnd: () =>
+                mountedRef.current &&
+                setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
+            });
+          } else if (mountedRef.current) {
             setSpeakingMessageId(null);
             setIsSpeechPaused(false);
-            toast({ variant: 'destructive', title: 'Audio Notice', description: reason });
           }
-        },
-      });
+        };
+        void audio.play().catch(() => {
+          if (fallbackContent && isSpeechSynthesisSupported()) {
+            speakLonkindAiText(fallbackContent, {
+              onStart: () => mountedRef.current && setSpeakingMessageId(msgId),
+              onEnd: () =>
+                mountedRef.current &&
+                setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
+            });
+          } else if (mountedRef.current) {
+            setSpeakingMessageId(null);
+            setIsSpeechPaused(false);
+          }
+        });
+      } catch {
+        if (mountedRef.current) {
+          setSpeakingMessageId(null);
+          setIsSpeechPaused(false);
+        }
+      }
     },
-    [isSpeechPaused, speakingMessageId, ttsSupported]
+    [stopAllVoicePlayback]
+  );
+
+  const handlePlayPauseMessage = useCallback(
+    async (msgId: string, content: string, existingAudioUrl?: string | null) => {
+      if (speakingMessageId === msgId) {
+        if (activeAudioElementRef.current) {
+          if (activeAudioElementRef.current.paused) {
+            try {
+              await activeAudioElementRef.current.play();
+              setIsSpeechPaused(false);
+              return;
+            } catch {
+              stopAllVoicePlayback();
+              return;
+            }
+          } else {
+            activeAudioElementRef.current.pause();
+            setIsSpeechPaused(true);
+            return;
+          }
+        }
+        if (isSpeechPaused) {
+          if (resumeLonkindAiSpeech()) {
+            setIsSpeechPaused(false);
+            return;
+          }
+        } else {
+          if (pauseLonkindAiSpeech()) {
+            setIsSpeechPaused(true);
+            return;
+          }
+          stopAllVoicePlayback();
+          return;
+        }
+      }
+
+      if (existingAudioUrl) {
+        playRealVoiceUrl(msgId, existingAudioUrl, content);
+        return;
+      }
+
+      // Generate natural server WAV voice audio first; fall back seamlessly to Web Speech
+      setSpeakingMessageId(msgId);
+      setIsSpeechPaused(false);
+      const generatedAudioUrl = await synthesizeLonkiVoiceAudio(content, postAuthedJson);
+      if (!mountedRef.current) return;
+
+      if (generatedAudioUrl) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, audioUrl: generatedAudioUrl } : m))
+        );
+        playRealVoiceUrl(msgId, generatedAudioUrl, content);
+        return;
+      }
+
+      if (isSpeechSynthesisSupported()) {
+        speakLonkindAiText(content, {
+          onStart: () => {
+            if (mountedRef.current) {
+              setSpeakingMessageId(msgId);
+              setIsSpeechPaused(false);
+            }
+          },
+          onEnd: () => {
+            if (mountedRef.current) {
+              setSpeakingMessageId((curr) => (curr === msgId ? null : curr));
+              setIsSpeechPaused(false);
+            }
+          },
+          onError: (reason) => {
+            if (mountedRef.current) {
+              setSpeakingMessageId(null);
+              setIsSpeechPaused(false);
+              toast({ variant: 'destructive', title: 'Audio Notice', description: reason });
+            }
+          },
+        });
+      } else {
+        setSpeakingMessageId(null);
+        toast({
+          variant: 'destructive',
+          title: 'Voice output unavailable',
+          description: 'Audio playback is unavailable on this browser right now.',
+        });
+      }
+    },
+    [isSpeechPaused, playRealVoiceUrl, speakingMessageId, stopAllVoicePlayback]
   );
 
   const handleRemoveAttachedPhoto = useCallback(() => {
@@ -778,13 +888,30 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
   );
 
   const sendPrompt = useCallback(
-    async (rawText: string, options?: { forceChatMode?: boolean }) => {
+    async (
+      rawText: string,
+      options?: {
+        forceChatMode?: boolean;
+        voiceAudioUrl?: string;
+        voiceMimeType?: string;
+        voiceDurationSec?: number;
+      }
+    ) => {
       const text = rawText.trim();
+      const pendingVoiceUrl = options?.voiceAudioUrl || null;
+      const pendingVoiceMime = options?.voiceMimeType || 'audio/webm';
+      const pendingVoiceDuration = options?.voiceDurationSec || null;
+      const isVoiceTurn = Boolean(pendingVoiceUrl);
       const pendingPhoto = options?.forceChatMode ? null : attachedPhoto;
       const naturalImagePrompt =
-        !options?.forceChatMode && !pendingPhoto ? extractNaturalImagePrompt(text) : null;
+        !options?.forceChatMode && !pendingPhoto && !isVoiceTurn
+          ? extractNaturalImagePrompt(text)
+          : null;
       const shouldGenerateImage =
-        !options?.forceChatMode && !pendingPhoto && (imageGenMode || Boolean(naturalImagePrompt));
+        !options?.forceChatMode &&
+        !pendingPhoto &&
+        !isVoiceTurn &&
+        (imageGenMode || Boolean(naturalImagePrompt));
       const effectiveImagePrompt = naturalImagePrompt || text;
 
       if (isSending) return;
@@ -795,7 +922,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         });
         return;
       }
-      if (!text && !pendingPhoto) return;
+      if (!text && !pendingPhoto && !pendingVoiceUrl) return;
 
       if (!activeUid) {
         toast({
@@ -814,7 +941,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         setIsLegacySession(false);
       }
 
-      stopLonkindAiSpeech();
+      stopAllVoicePlayback();
       shouldScrollBottomRef.current = true;
 
       const priorMessages = messages;
@@ -823,6 +950,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         ? naturalImagePrompt
           ? text
           : `Create image: ${text}`
+        : isVoiceTurn
+        ? text || 'Voice message'
         : text || 'Analyze this photo';
 
       const optimisticMsg: LonkindAiMessage = {
@@ -830,6 +959,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         role: 'user',
         content: displayUserText,
         imageUrl: pendingPhoto?.previewUrl || null,
+        audioUrl: pendingVoiceUrl,
+        audioDurationSec: pendingVoiceDuration,
         createdAt: new Date(),
         pending: true,
       };
@@ -908,10 +1039,13 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           );
         }
 
-        // Backend `lonkindAiChat` (`lonkiChatWithMemoryFlow`) reads last 12 turns from
-        // `lonki_sessions/{sessionId}/messages`, generates reply, and saves both turns atomically
+        // Backend `lonkindAiChat` / `/api/personal-ai` handles Text + Vision + Native Voice Audio
         const reply = await requestLonkindAiReply({
-          question: text || 'Please examine this photo and describe what you see in a helpful way.',
+          question:
+            text ||
+            (isVoiceTurn
+              ? 'Listen to my voice message and answer warmly.'
+              : 'Please examine this photo and describe what you see in a helpful way.'),
           sessionId: targetSessionId,
           history: priorMessages.slice(-AI_CONTEXT_WINDOW).map((m) => ({
             role: m.role,
@@ -919,6 +1053,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           })),
           imageUrl: uploadedImageUrl,
           imageContentType: uploadedContentType,
+          audioUrl: pendingVoiceUrl,
+          audioContentType: pendingVoiceMime,
         });
 
         if (reply.rateLimit && mountedRef.current) {
@@ -926,6 +1062,8 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
         }
 
         const aiMsgId = `ai-${Date.now()}`;
+        const shouldSpeakReply = isVoiceTurn || voiceRepliesRef.current;
+
         if (mountedRef.current) {
           shouldScrollBottomRef.current = true;
           setMessages((prev) => [
@@ -944,38 +1082,54 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           upsertLocalSessionPreview(targetSessionId, displayUserText, reply.answer);
           refreshSessionsList();
 
-          // Auto-speak reply if Voice Replies toggle is On
-          if (voiceRepliesRef.current && isSpeechSynthesisSupported()) {
-            speakLonkindAiText(reply.answer, {
-              onStart: () => {
-                if (mountedRef.current) {
-                  setSpeakingMessageId(aiMsgId);
-                  setIsSpeechPaused(false);
-                }
-              },
-              onEnd: () => {
-                if (mountedRef.current) {
-                  setSpeakingMessageId((curr) => (curr === aiMsgId ? null : curr));
-                  setIsSpeechPaused(false);
-                }
-              },
-              onError: () => {
-                if (mountedRef.current) {
-                  setSpeakingMessageId(null);
-                  setIsSpeechPaused(false);
-                }
-              },
-            });
+          // Speak aloud cleanly with natural server WAV voice first, or Web Speech fallback
+          if (shouldSpeakReply) {
+            void (async () => {
+              const voiceUrl = await synthesizeLonkiVoiceAudio(reply.answer, postAuthedJson);
+              if (!mountedRef.current) return;
+              if (voiceUrl) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === aiMsgId ? { ...m, audioUrl: voiceUrl } : m))
+                );
+                playRealVoiceUrl(aiMsgId, voiceUrl, reply.answer);
+              } else if (isSpeechSynthesisSupported()) {
+                speakLonkindAiText(reply.answer, {
+                  onStart: () => {
+                    if (mountedRef.current) {
+                      setSpeakingMessageId(aiMsgId);
+                      setIsSpeechPaused(false);
+                    }
+                  },
+                  onEnd: () => {
+                    if (mountedRef.current) {
+                      setSpeakingMessageId((curr) => (curr === aiMsgId ? null : curr));
+                      setIsSpeechPaused(false);
+                    }
+                  },
+                  onError: () => {
+                    if (mountedRef.current) {
+                      setSpeakingMessageId(null);
+                      setIsSpeechPaused(false);
+                    }
+                  },
+                });
+              }
+            })();
           }
         }
       } catch (error: any) {
         console.error('[LonkindAI] Request failed:', error);
         if (mountedRef.current) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+          const rawMessage = String(error?.message || '').trim();
+          const friendly =
+            rawMessage && !rawMessage.includes('functions/') && !rawMessage.includes('Firebase')
+              ? rawMessage
+              : safeErrorMessage(error, 'Lonki had trouble responding right now. Please try again.');
           toast({
             variant: 'destructive',
             title: 'Lonkind AI Notice',
-            description: safeErrorMessage(error, 'Could not reach Lonki right now. Please try again.'),
+            description: friendly,
           });
         }
       } finally {
@@ -994,7 +1148,9 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       isLegacySession,
       isSending,
       messages,
+      playRealVoiceUrl,
       refreshSessionsList,
+      stopAllVoicePlayback,
       upsertLocalSessionPreview,
     ]
   );
@@ -1004,131 +1160,201 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     sendPromptRef.current = sendPrompt;
   }, [sendPrompt]);
 
-  // Start Web Speech Recognition (WhatsApp walkie-talkie & hands-free voice)
-  const startVoiceRecording = useCallback(() => {
+  // Real Voice Recorder (MediaRecorder audio note + optional live SpeechRecognition caption)
+  const startVoiceRecording = useCallback(async () => {
     if (isRecording || isSending) return;
 
-    // Stop AI voice playback immediately so recording never picks up TTS audio
-    stopLonkindAiSpeech();
-    setSpeakingMessageId(null);
-    setIsSpeechPaused(false);
+    stopAllVoicePlayback();
     setVoiceFallbackNotice(null);
 
-    const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
-    if (!SpeechRecognitionCtor) {
-      const msg =
-        'Voice recording is not supported in this browser. Try Chrome, Edge, or Safari, or type your message below.';
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      const msg = 'Voice recording requires microphone access in a supported browser. Type below or try Chrome/Safari.';
       setVoiceFallbackNotice(msg);
       toast({ variant: 'destructive', title: 'Voice input unavailable', description: msg });
       return;
     }
 
     try {
-      const recognition = new SpeechRecognitionCtor();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang =
-        typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
-      recognition.maxAlternatives = 1;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
 
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
       finalTranscriptRef.current = '';
       liveTranscriptRef.current = '';
       cancelledRecordingRef.current = false;
+      recordingStartedAtRef.current = Date.now();
 
-      recognition.onstart = () => {
-        if (!mountedRef.current) return;
-        setIsRecording(true);
-        setInterimTranscript('');
+      const preferredTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const chosenType = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = chosenType
+        ? new MediaRecorder(stream, { mimeType: chosenType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
       };
 
-      recognition.onresult = (event) => {
-        if (!mountedRef.current) return;
-        let finalText = '';
-        let interimText = '';
-        for (let i = 0; i < event.results.length; i++) {
-          const res = event.results[i];
-          const phrase = res?.[0]?.transcript || '';
-          if (res.isFinal) {
-            finalText += `${phrase} `;
-          } else {
-            interimText += phrase;
+      recorder.onstop = async () => {
+        const currentStream = mediaStreamRef.current;
+        if (currentStream) {
+          currentStream.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch {
+            // Ignore
           }
-        }
-        finalTranscriptRef.current = finalText.trim();
-        const combined = [finalText.trim(), interimText.trim()].filter(Boolean).join(' ');
-        liveTranscriptRef.current = combined;
-        setInterimTranscript(combined);
-      };
-
-      recognition.onerror = (event) => {
-        if (!mountedRef.current) return;
-        setIsRecording(false);
-        setInterimTranscript('');
-        recognitionRef.current = null;
-
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          const msg =
-            'Microphone access was denied. Allow microphone permission in your browser settings to talk with Lonkind AI, or type your message.';
-          setVoiceFallbackNotice(msg);
-          toast({ variant: 'destructive', title: 'Microphone Permission Needed', description: msg });
-        } else if (event.error === 'audio-capture') {
-          const msg = 'No microphone detected on this device. You can still type to Lonkind AI.';
-          setVoiceFallbackNotice(msg);
-          toast({ variant: 'destructive', title: 'Microphone Not Found', description: msg });
-        } else if (event.error === 'no-speech') {
-          toast({
-            title: 'No speech detected',
-            description: 'Tap or hold the microphone button and speak clearly.',
-          });
-        } else if (event.error !== 'aborted') {
-          setVoiceFallbackNotice('Voice recording stopped unexpectedly. Please try again or type below.');
-        }
-      };
-
-      recognition.onend = () => {
-        if (!mountedRef.current) return;
-        setIsRecording(false);
-        setInterimTranscript('');
-        recognitionRef.current = null;
-
-        if (cancelledRecordingRef.current) {
-          cancelledRecordingRef.current = false;
-          finalTranscriptRef.current = '';
-          liveTranscriptRef.current = '';
-          return;
+          recognitionRef.current = null;
         }
 
-        const spokenText = (finalTranscriptRef.current || liveTranscriptRef.current).trim();
+        const wasCancelled = cancelledRecordingRef.current;
+        const durationSec = Math.max(
+          1,
+          Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
+        );
+        const transcript = (finalTranscriptRef.current || liveTranscriptRef.current).trim();
+        const chunks = audioChunksRef.current.slice();
+        audioChunksRef.current = [];
         finalTranscriptRef.current = '';
         liveTranscriptRef.current = '';
 
-        if (spokenText) {
-          // Send hands-free right away (WhatsApp voice-to-message feel)
-          sendPromptRef.current(spokenText);
+        if (mountedRef.current) {
+          setIsRecording(false);
+          setInterimTranscript('');
+        }
+
+        if (wasCancelled) {
+          cancelledRecordingRef.current = false;
+          return;
+        }
+
+        if (chunks.length === 0) {
+          if (transcript) {
+            sendPromptRef.current(transcript);
+          }
+          return;
+        }
+
+        const mime = recorder.mimeType || chosenType || 'audio/webm';
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size > 3 * 1024 * 1024) {
+          toast({
+            variant: 'destructive',
+            title: 'Voice note too long',
+            description: 'Please keep voice messages under 45 seconds.',
+          });
+          return;
+        }
+
+        const dataUrl = await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+
+        if (dataUrl) {
+          void sendPromptRef.current(transcript, {
+            voiceAudioUrl: dataUrl,
+            voiceMimeType: mime.split(';')[0].trim(),
+            voiceDurationSec: durationSec,
+          });
+        } else if (transcript) {
+          void sendPromptRef.current(transcript);
         }
       };
 
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecording(true);
+      setInterimTranscript('');
+
+      // Start optional parallel SpeechRecognition strictly for live preview text
+      const SpeechRecognitionCtor = getSpeechRecognitionConstructor();
+      if (SpeechRecognitionCtor) {
+        try {
+          const recognition = new SpeechRecognitionCtor();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.lang =
+            typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
+          recognition.maxAlternatives = 1;
+          recognition.onresult = (event) => {
+            if (!mountedRef.current) return;
+            let finalText = '';
+            let interimText = '';
+            for (let i = 0; i < event.results.length; i++) {
+              const res = event.results[i];
+              const phrase = res?.[0]?.transcript || '';
+              if (res.isFinal) finalText += `${phrase} `;
+              else interimText += phrase;
+            }
+            finalTranscriptRef.current = finalText.trim();
+            const combined = [finalText.trim(), interimText.trim()].filter(Boolean).join(' ');
+            liveTranscriptRef.current = combined;
+            setInterimTranscript(combined);
+          };
+          recognition.onerror = () => {
+            // Live preview fallback only — real MediaRecorder audio still works seamlessly
+          };
+          recognitionRef.current = recognition;
+          recognition.start();
+        } catch {
+          // Optional caption preview skipped cleanly
+        }
+      }
+    } catch (err: any) {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+      }
+      mediaRecorderRef.current = null;
       setIsRecording(false);
-      const msg = 'Could not start voice recording. Please check microphone permissions or type below.';
+      const errName = String(err?.name || '');
+      const msg =
+        errName === 'NotAllowedError' || errName === 'PermissionDeniedError'
+          ? 'Microphone access was denied. Allow microphone permission in your browser settings to send voice messages to Lonki.'
+          : errName === 'NotFoundError'
+          ? 'No microphone detected on this device. You can still type to Lonki below.'
+          : 'Could not start voice recording right now. Please check microphone permissions.';
       setVoiceFallbackNotice(msg);
-      toast({ variant: 'destructive', title: 'Voice Recording Error', description: msg });
+      toast({ variant: 'destructive', title: 'Microphone Notice', description: msg });
     }
-  }, [isRecording, isSending]);
+  }, [isRecording, isSending, stopAllVoicePlayback]);
 
   const finishAndSendVoiceRecording = useCallback(() => {
     cancelledRecordingRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+        return;
+      } catch {
+        // Fall through
+      }
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
-        setIsRecording(false);
+        // Ignore
       }
-    } else {
-      setIsRecording(false);
     }
+    setIsRecording(false);
   }, []);
 
   const cancelVoiceRecording = useCallback(() => {
@@ -1136,6 +1362,17 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     finalTranscriptRef.current = '';
     liveTranscriptRef.current = '';
     setInterimTranscript('');
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.abort();
@@ -1155,7 +1392,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
     e.preventDefault();
     micPointerDownAtRef.current = Date.now();
     isHoldModeRef.current = false;
-    startVoiceRecording();
+    void startVoiceRecording();
 
     if (micHoldTimerRef.current) clearTimeout(micHoldTimerRef.current);
     micHoldTimerRef.current = setTimeout(() => {
@@ -1171,7 +1408,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
       }
       const heldMs = Date.now() - micPointerDownAtRef.current;
       // Walkie-Talkie mode: user held >= 350ms -> releasing sends immediately
-      if ((isHoldModeRef.current || heldMs >= 350) && recognitionRef.current) {
+      if ((isHoldModeRef.current || heldMs >= 350) && mediaRecorderRef.current) {
         isHoldModeRef.current = false;
         finishAndSendVoiceRecording();
       }
@@ -1526,16 +1763,47 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           </div>
         ) : messages.length === 0 ? (
           /* Clean Welcome State when conversation is brand new or cleared */
-          <div className="flex flex-col items-center justify-center min-h-full text-center px-3 py-6 max-w-sm mx-auto">
+          <div className="flex flex-col items-center justify-center min-h-full text-center px-3 py-6 max-w-md mx-auto">
             <div className="h-16 w-16 rounded-full bg-gradient-to-tr from-indigo-500/20 to-pink-500/20 flex items-center justify-center mb-4 border border-indigo-500/20 shadow-lg">
               <Sparkles className="h-8 w-8 text-indigo-400" />
             </div>
             <h3 className="text-lg font-bold mb-1">Say hi to Lonki</h3>
-            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              Your personal Lonkind creator coach &amp; AI assistant. Ask about space, science,
-              everyday life, or Lonkind — upload a photo for Vision analysis, tap the wand to
-              create custom images, or hold the mic to talk hands-free.
+            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed mb-4">
+              Your personal Lonkind creator coach &amp; AI assistant. Talk with real voice messages,
+              upload a photo for Lonki to inspect, or generate custom images.
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => photoInputRef.current?.click()}
+                className="rounded-full text-xs gap-1.5 border-indigo-500/35 hover:bg-indigo-500/10"
+              >
+                <ImagePlus className="h-3.5 w-3.5 text-indigo-400" />
+                Upload Photo
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleToggleImageGenMode}
+                className="rounded-full text-xs gap-1.5 border-purple-500/35 hover:bg-purple-500/10"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-purple-400" />
+                Create Image
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void startVoiceRecording()}
+                className="rounded-full text-xs gap-1.5 border-emerald-500/35 hover:bg-emerald-500/10"
+              >
+                <Mic className="h-3.5 w-3.5 text-emerald-400" />
+                Talk to Lonki
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-2 pb-1">
@@ -1656,9 +1924,63 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                           </div>
                         )}
 
-                        <p className="whitespace-pre-wrap text-sm sm:text-[15px] leading-relaxed break-words">
-                          {msg.content}
-                        </p>
+                        {/* Playable Voice Note Player (User Voice Recording OR Lonki Spoken Reply) */}
+                        {msg.audioUrl && (
+                          <div
+                            className={cn(
+                              'mb-2 flex items-center gap-2 rounded-xl px-2.5 py-1.5 border',
+                              isModel
+                                ? 'bg-indigo-500/10 border-indigo-500/25 text-foreground'
+                                : 'bg-indigo-700/70 border-indigo-300/30 text-white'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handlePlayPauseMessage(msg.id, msg.content, msg.audioUrl)}
+                              className={cn(
+                                'h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition-colors',
+                                isModel
+                                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                  : 'bg-white text-indigo-600 hover:bg-indigo-50'
+                              )}
+                              aria-label={
+                                isThisSpeaking && !isSpeechPaused
+                                  ? 'Pause voice audio'
+                                  : 'Play voice audio'
+                              }
+                            >
+                              {isThisSpeaking && !isSpeechPaused ? (
+                                <Pause className="h-3.5 w-3.5 fill-current" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                              )}
+                            </button>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1 h-4" aria-hidden="true">
+                                {[3, 6, 4, 8, 5, 9, 4, 7, 5, 6, 3].map((h, barIdx) => (
+                                  <span
+                                    key={barIdx}
+                                    className={cn(
+                                      'w-1 rounded-full transition-all',
+                                      isModel ? 'bg-indigo-400/80' : 'bg-white/80',
+                                      isThisSpeaking && !isSpeechPaused && !dataSaverActive && 'animate-pulse'
+                                    )}
+                                    style={{ height: `${Math.min(16, h * 1.6)}px` }}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-mono opacity-85 shrink-0">
+                              {msg.audioDurationSec ? formatRecordingTimer(msg.audioDurationSec) : 'Voice'}
+                            </span>
+                          </div>
+                        )}
+
+                        {(!msg.audioUrl || (msg.content && msg.content !== 'Voice message')) && (
+                          <p className="whitespace-pre-wrap text-sm sm:text-[15px] leading-relaxed break-words">
+                            {msg.content}
+                          </p>
+                        )}
 
                         {/* Footer row: Timestamp + Checkmarks (User) OR Play/Pause Voice + Timestamp (AI) */}
                         <div
@@ -1671,7 +1993,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => handlePlayPauseMessage(msg.id, msg.content)}
+                                onClick={() => handlePlayPauseMessage(msg.id, msg.content, msg.audioUrl)}
                                 className={cn(
                                   'inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full transition-colors',
                                   isThisSpeaking
@@ -1700,11 +2022,7 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
                               {isThisSpeaking && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    stopLonkindAiSpeech();
-                                    setSpeakingMessageId(null);
-                                    setIsSpeechPaused(false);
-                                  }}
+                                  onClick={stopAllVoicePlayback}
                                   className="inline-flex items-center justify-center h-5 w-5 rounded-full text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                                   title="Stop audio"
                                   aria-label="Stop audio"

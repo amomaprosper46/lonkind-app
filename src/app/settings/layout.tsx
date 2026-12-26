@@ -20,6 +20,9 @@ function getPageMeta(pathname: string): { title: string; backHref: string; backL
   if (pathname === '/settings/pro') {
     return { title: 'Lonkind Pro', backHref: '/settings', backLabel: 'Settings' };
   }
+  if (pathname === '/settings/creator-vip') {
+    return { title: 'Creator VIP Clubs', backHref: '/settings', backLabel: 'Settings' };
+  }
   if (pathname === '/settings/promotions') {
     return { title: 'Ads & Promotions', backHref: '/settings', backLabel: 'Settings' };
   }

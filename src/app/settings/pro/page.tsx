@@ -43,9 +43,9 @@ export default function LonkindProPage() {
               <ArrowLeft className="h-4 w-4" /> Back to Lonkind
             </Button>
           </Link>
-          <Link href="/marketplace">
+          <Link href="/settings/creator-vip">
             <Button variant="outline" size="sm" className="rounded-xl text-xs font-bold">
-              Creator Hub &amp; Marketplace →
+              Creator VIP Clubs →
             </Button>
           </Link>
         </div>
