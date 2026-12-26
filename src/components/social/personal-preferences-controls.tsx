@@ -23,6 +23,7 @@ import {
   Trash2,
   Loader2,
   Compass,
+  Shield,
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -176,6 +177,35 @@ export function PrivacyAndActivityGroupCard({
               )
             }
             aria-label="Toggle Private Account"
+          />
+        </div>
+
+        {/* Family-Safe Feed Filter (Hide 18+ Mature Content) */}
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
+              <Shield className="h-4 w-4 text-amber-500" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold">Family-Safe Content Filter</p>
+              <p className="text-xs text-muted-foreground">
+                Hide 18+ mature posts, VIP paywalled posts, and adult discussions across Feed, Reels &amp; Explore
+              </p>
+            </div>
+          </div>
+          <Switch
+            checked={Boolean(p.familySafeMode)}
+            disabled={isSaving}
+            onCheckedChange={(checked) =>
+              void updatePrivacy(
+                { familySafeMode: checked },
+                checked ? 'Family-Safe Filter Enabled' : 'Family-Safe Filter Turned Off',
+                checked
+                  ? '18+ mature posts are now hidden across your feeds.'
+                  : 'Age-appropriate 18+ community posts can appear in your feed.'
+              )
+            }
+            aria-label="Toggle Family-Safe Content Filter"
           />
         </div>
 

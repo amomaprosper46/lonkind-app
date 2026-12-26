@@ -88,23 +88,26 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   }
 
   return {
-    title: 'Lonkind — Connect, Share, Chat & Go Live',
-    description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
+    title: 'Lonkind — Live Creators, Voice Chat, Topic Communities & Creator Gifts',
+    description:
+      'Lonkind (lonkind.com) is the creator-first social network built for interactive live streams, PK battles, voice notes, public topic communities, Lonkind AI, and 75% creator gift payouts.',
     alternates: {
       canonical: '/',
     },
     openGraph: {
-      title: 'Lonkind — Connect, Share, Chat & Go Live',
-      description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
+      title: 'Lonkind — Live Creators, Voice Chat, Topic Communities & Creator Gifts',
+      description:
+        'Join Lonkind (lonkind.com) to go live with PK battles & Q&A, chat with voice notes, discover niche communities, and earn 75% creator gift share.',
       url: siteUrl,
       siteName: 'Lonkind',
-      images: [{ url: `${siteUrl}/og-banner.png`, width: 1200, height: 630, alt: 'Lonkind — Global Social Media Platform' }],
+      images: [{ url: `${siteUrl}/og-banner.png`, width: 1200, height: 630, alt: 'Lonkind — Live Creators, Voice Chat & Communities' }],
       type: 'website',
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'Lonkind — Connect, Share, Chat & Go Live',
-      description: 'Share posts and videos, join communities, chat and call friends, explore AI tools, support creators, and go live worldwide on Lonkind.',
+      title: 'Lonkind — Live Creators, Voice Chat & Creator Communities',
+      description:
+        'Go live with interactive Q&A and PK battles, share voice stories, join niche communities, and earn on Lonkind (lonkind.com).',
       images: [`${siteUrl}/og-banner.png`],
     },
   };

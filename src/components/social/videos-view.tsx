@@ -38,6 +38,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import UnifiedReportDialog from './unified-report-dialog';
 import type { CurrentUser } from './social-dashboard';
+import { useUserSettings } from '@/lib/settings-schema';
+import { filterPostsForAudience } from '@/lib/content-safety-tier';
 
 interface VideosViewProps {
   currentUser: CurrentUser;
@@ -314,6 +316,7 @@ export default function VideosView({
 }: VideosViewProps) {
   const [videos, setVideos] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const { settings: userSettings } = useUserSettings(currentUser?.uid);
   const [api, setApi] = React.useState<CarouselApi>();
   const [current, setCurrent] = React.useState(0);
   const [isMuted, setIsMuted] = useState(false);
@@ -352,14 +355,22 @@ export default function VideosView({
     return () => unsubscribe();
   }, []);
 
-  const visibleVideos = videos.filter((v) => {
-    const authorUid = v.author?.uid || '';
-    if ((v as any).isHidden && currentUser?.uid !== authorUid) return false;
-    if ((v as any).groupId) return false;
-    if (blockedUids?.has(authorUid)) return false;
-    if (mutedUids?.has(authorUid)) return false;
-    return true;
-  });
+  const visibleVideos = filterPostsForAudience(
+    videos.filter((v) => {
+      const authorUid = v.author?.uid || '';
+      if ((v as any).isHidden && currentUser?.uid !== authorUid) return false;
+      if ((v as any).groupId) return false;
+      if (blockedUids?.has(authorUid)) return false;
+      if (mutedUids?.has(authorUid)) return false;
+      return true;
+    }),
+    {
+      viewerUid: currentUser?.uid,
+      isAdult: (currentUser as any)?.isAdult,
+      age: typeof (currentUser as any)?.age === 'number' ? (currentUser as any).age : null,
+      safeModeEnabled: Boolean(userSettings?.privacy?.familySafeMode),
+    }
+  );
 
   if (isLoading) {
     return (

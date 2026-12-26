@@ -19,6 +19,21 @@ export function PublicFooter() {
           aria-label="Legal and Support"
           className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 font-medium"
         >
+          <Link href="/creators" className="hover:text-primary transition-colors">
+            Creators
+          </Link>
+          <Link href="/live" className="hover:text-primary transition-colors">
+            Live
+          </Link>
+          <Link href="/communities" className="hover:text-primary transition-colors">
+            Communities
+          </Link>
+          <Link href="/ai" className="hover:text-primary transition-colors">
+            Lonkind AI
+          </Link>
+          <Link href="/posts" className="hover:text-primary transition-colors">
+            Popular Posts
+          </Link>
           <Link href="/about" className="hover:text-primary transition-colors">
             About
           </Link>

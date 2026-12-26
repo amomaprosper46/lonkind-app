@@ -9,7 +9,7 @@ import { PublicContactClient } from '@/components/social/public-contact-client';
 export const metadata: Metadata = {
   title: 'Help & Support Center — Lonkind',
   description:
-    'Contact Lonkind global support (support@lonkind.com), browse FAQs on Gmail verification, Virtual Coins, Creator Payouts, and Sponsored Ads, or submit a ticket.',
+    'Contact Lonkind global support (support@lonkind.com), browse FAQs on Email & Phone verification, Android app support (com.lonkind.app), Account Deletion, Virtual Coins, Creator Payouts, and Sponsored Ads, or submit a ticket.',
   alternates: { canonical: '/contact' },
   openGraph: {
     title: 'Help & Support Center — Lonkind',
@@ -28,7 +28,7 @@ export default function ContactPage() {
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur-md">
         <div className="container max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
-            <Image src="/logo.png" alt="Lonkind" width={32} height={32} className="rounded-lg" />
+            <Image src="/logo.png?v=6" alt="Lonkind" width={32} height={32} className="rounded-lg" />
             <span>Lonkind</span>
           </Link>
           <Link
@@ -54,8 +54,9 @@ export default function ContactPage() {
             How can we help you?
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground max-w-2xl leading-relaxed">
-            Whether you’re a viewer, creator, or advertiser anywhere in the world, our team is here
-            to help with account verification, Virtual Coins, creator payouts, and sponsored ads.
+            Whether you’re a viewer, creator, mobile app user, or advertiser anywhere in the world,
+            our team is here to help with Email &amp; Phone verification, the Lonkind Android app,
+            Account Deletion requests, Virtual Coins, creator payouts, and sponsored ads.
           </p>
         </section>
 

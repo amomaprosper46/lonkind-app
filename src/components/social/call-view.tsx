@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { db } from '@/lib/firebase';
 import {
   collection,
@@ -104,6 +105,11 @@ export default function CallView({
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(callType === 'video');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [isPortalReady, setIsPortalReady] = useState(false);
+
+  useEffect(() => {
+    setIsPortalReady(true);
+  }, []);
 
   const isConnected = callStatus === 'connected';
   const signalingRoomId = `call_${roomId.replace(/[^a-zA-Z0-9_]/g, '_')}`;
@@ -531,8 +537,8 @@ export default function CallView({
     } catch (_) {}
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] bg-slate-950 flex flex-col items-center justify-center overflow-hidden select-none">
+  const callOverlay = (
+    <div className="fixed inset-0 w-screen h-[100dvh] m-0 p-0 z-[9999] bg-slate-950 flex flex-col items-center justify-center overflow-hidden select-none">
       {/* Dedicated remote audio element guarantees crisp voice playback on iOS/Android/Desktop */}
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
@@ -670,4 +676,10 @@ export default function CallView({
       )}
     </div>
   );
+
+  if (!isPortalReady || typeof document === 'undefined') {
+    return null;
+  }
+
+  return createPortal(callOverlay, document.body);
 }

@@ -7,6 +7,7 @@ import {
   rankAndDiversifyPosts,
   EXPLORE_TOPICS,
 } from '@/lib/recommendation-engine';
+import { filterPostsForAudience } from '@/lib/content-safety-tier';
 
 /**
  * POST /api/explore/feed
@@ -65,9 +66,11 @@ export async function POST(request: Request) {
       ? clientProfile.mutedUids
       : [];
     let storedProfile: Partial<UserInterestProfile> = {};
+    let viewerSafetyMeta: { isAdult?: boolean; age?: number | null; safeModeEnabled?: boolean } = {};
 
     if (uid) {
-      const [recSnap, followingSnap, blockedSnap, mutedSnap] = await Promise.all([
+      const [userSnap, recSnap, followingSnap, blockedSnap, mutedSnap] = await Promise.all([
+        adminDb.collection('users').doc(uid).get().catch(() => null),
         adminDb
           .collection('users')
           .doc(uid)
@@ -104,6 +107,14 @@ export async function POST(request: Request) {
           : Promise.resolve(null),
       ]);
 
+      if (userSnap && userSnap.exists) {
+        const uData = userSnap.data() || {};
+        viewerSafetyMeta = {
+          isAdult: uData.isAdult,
+          age: typeof uData.age === 'number' ? uData.age : null,
+          safeModeEnabled: Boolean(uData?.settings?.privacy?.familySafeMode),
+        };
+      }
       if (recSnap && recSnap.exists) {
         storedProfile = recSnap.data() as Partial<UserInterestProfile>;
       }
@@ -221,9 +232,15 @@ export async function POST(request: Request) {
       });
     }
 
-    const candidates = Array.from(rawCandidatesMap.values()).filter(
+    const rawCandidates = Array.from(rawCandidatesMap.values()).filter(
       (c) => c?.isHidden !== true && c?.moderationStatus !== 'hidden'
     );
+    const candidates = filterPostsForAudience(rawCandidates, {
+      viewerUid: uid,
+      isAdult: viewerSafetyMeta.isAdult,
+      age: viewerSafetyMeta.age,
+      safeModeEnabled: viewerSafetyMeta.safeModeEnabled,
+    });
 
     // 3. Rank and Diversify Candidates
     const rankedBatch = rankAndDiversifyPosts(candidates, profile, {

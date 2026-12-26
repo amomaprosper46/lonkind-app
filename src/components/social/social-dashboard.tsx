@@ -237,8 +237,9 @@ export interface NotificationFromUser {
 
 export interface Notification {
     id: string;
-    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started' | 'creator_match' | 'creator_match_interest';
+    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started' | 'creator_match' | 'creator_match_interest' | 'admin_broadcast';
     fromUser?: NotificationFromUser;
+    title?: string;
     postId?: string;
     reactionType?: ReactionType;
     commentText?: string;
@@ -827,6 +828,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 } else if (latest.type === 'group_post') {
                     title = latest.groupName || 'Group Update';
                     description = `${actor} posted in ${latest.groupName || 'your group'}.`;
+                } else if (latest.type === 'admin_broadcast') {
+                    title = latest.title || `Announcement from ${actor}`;
+                    description = (latest.message || '').slice(0, 120) || 'Tap to view the message.';
                 }
 
                 void playNotificationSound({ dedupeKey: latest.id });
@@ -1594,10 +1598,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         (!Array.isArray((currentUser as any)?.interests) || (currentUser as any).interests.length === 0);
 
     const isMobileFullscreenFeature = !['home', 'explore', 'groups'].includes(currentView);
+    const isMessagesView = currentView === 'messages';
 
     // Main Layout Skeleton Return
     return (
-        <div className="min-h-screen bg-background text-foreground flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200 pb-20 md:pb-0">
+        <div
+            className={cn(
+                "bg-background text-foreground flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200",
+                isMessagesView ? "h-[100dvh] overflow-hidden" : "min-h-screen pb-20 md:pb-0"
+            )}
+        >
             {isClient && !currentUser.hasCompletedTour && currentView === 'home' && (
                 <Joyride
                     steps={[
@@ -1870,6 +1880,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                     }
                                                 } else if (n.type === 'creator_match_interest') {
                                                     changeView('matching');
+                                                } else if (n.type === 'admin_broadcast') {
+                                                    if (n.conversationId) {
+                                                        setInitialConversationId(n.conversationId);
+                                                        changeView('messages');
+                                                    } else {
+                                                        changeView('home');
+                                                    }
                                                 } else if (n.type === 'scheduled_live_started') {
                                                     const targetHost = (n.hostUid || n.fromUser?.uid || '').replace(/^live_/, '');
                                                     if (targetHost) {
@@ -1897,6 +1914,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                         <AvatarFallback>
                                                             {n.type === 'payout_approved' ? '💸' :
                                                              n.type === 'payout_rejected' ? '⚠️' :
+                                                             n.type === 'admin_broadcast' ? '📢' :
                                                              n.fromUser?.name ? n.fromUser.name.charAt(0) : '🔔'}
                                                         </AvatarFallback>
                                                     </Avatar>
@@ -1937,6 +1955,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                                             {n.message || 'wants to co-host or collab with you! Tap to review.'}
                                                                         </span>
                                                                     )}
+                                                                    {n.type === 'admin_broadcast' && (
+                                                                        <span className="text-amber-300 font-semibold">
+                                                                            {n.title ? `${n.title}: ` : ''}
+                                                                            {(n.message || '').slice(0, 120)}
+                                                                            {(n.message?.length || 0) > 120 ? '…' : ''}
+                                                                        </span>
+                                                                    )}
                                                                 </>
                                                             )}
                                                         </p>
@@ -1965,8 +1990,15 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
             <NotificationPermission onPermissionChange={setPushPermission} />
 
-            {/* Dashboard Core Body Space Layout wrapper (pb-24 on mobile so content never hides behind bottom bar) */}
-            <div className="flex-1 container max-w-7xl mx-auto px-4 pt-6 pb-24 md:pb-8 grid grid-cols-12 gap-6 items-start">
+            {/* Dashboard Core Body Space Layout wrapper (pb-24 on mobile so content never hides behind bottom bar; Messages locks full viewport cleanly) */}
+            <div
+                className={cn(
+                    "flex-1 grid grid-cols-12",
+                    isMessagesView
+                        ? "min-h-0 overflow-hidden w-full px-0 pt-0 pb-0 md:container md:max-w-7xl md:mx-auto md:px-4 md:py-4 md:gap-6 items-stretch"
+                        : "container max-w-7xl mx-auto px-4 pt-6 pb-24 md:pb-8 gap-6 items-start"
+                )}
+            >
                 {/* Clean, Minimal Left Side Navigation Panel (Hidden on Mobile) */}
                 <aside className="hidden md:block col-span-12 md:col-span-3 space-y-2.5 sticky top-24">
                     <NavigationItem label="Home Feed" icon={Home} active={currentView === 'home'} onClick={() => changeView('home')} />
@@ -2058,7 +2090,14 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 </aside>
 
                 {/* Center Rendered View Matrix Switchboard (Native Keep-Alive Core Tabs + Instant Transitions) */}
-                <main className="col-span-12 md:col-span-9 lg:col-span-6 space-y-6 relative">
+                <main
+                    className={cn(
+                        "relative",
+                        isMessagesView
+                            ? "col-span-12 md:col-span-9 h-full min-h-0 flex flex-col overflow-hidden"
+                            : "col-span-12 md:col-span-9 lg:col-span-6 space-y-6"
+                    )}
+                >
                     {isPendingView && (
                         <div className="fixed top-0 left-0 right-0 z-[120] h-[2.5px] bg-gradient-to-r from-indigo-500 via-cyan-400 to-indigo-500 animate-pulse" />
                     )}
@@ -2165,7 +2204,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         )}
                         {/* Core Tab 4: Messages (Kept alive once visited for instant chat resume) */}
                         {mountedCoreTabs.messages && (
-                            <div className={currentView === 'messages' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'messages'}>
+                            <div className={currentView === 'messages' ? 'lonkind-view-enter h-full min-h-0 flex flex-col flex-1' : 'hidden'} aria-hidden={currentView !== 'messages'}>
                                 <MessagingView initialConversationId={initialConversationId} />
                             </div>
                         )}
@@ -2300,7 +2339,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     </Suspense>
                 </main>
 
-                {/* Right Side Social Graph Panel */}
+                {/* Right Side Social Graph Panel (hidden on wide Messages chat workspace) */}
+                {!isMessagesView && (
                 <aside className="hidden lg:block lg:col-span-3 space-y-6 sticky top-24">
                     
                     {/* Trending Hashtags Section */}
@@ -2419,6 +2459,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         </div>
                     </div>
                 </aside>
+                )}
             </div>
 
             {/* Minimalist 5-Item Mobile Bottom Navigation Bar (Spacious, Balanced, Uncluttered) */}

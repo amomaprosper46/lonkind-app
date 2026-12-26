@@ -108,6 +108,55 @@ export default function RootLayout({
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
         <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                {
+                  '@type': 'Organization',
+                  '@id': `${SITE_URL}/#organization`,
+                  name: 'Lonkind',
+                  alternateName: ['Lonkind Social', 'Lonkind Live', 'Lonkind Technologies'],
+                  legalName: 'Lonkind Technologies',
+                  url: SITE_URL,
+                  logo: `${SITE_URL}/logo.png`,
+                  email: 'support@lonkind.com',
+                  description:
+                    'Lonkind (lonkind.com) is an independent creator-first live social network for interactive live streams, voice communities, creator monetization, and AI tools.',
+                },
+                {
+                  '@type': 'WebSite',
+                  '@id': `${SITE_URL}/#website`,
+                  name: 'Lonkind',
+                  alternateName: 'Lonkind — Live Creators, Voice Social & Communities',
+                  url: SITE_URL,
+                  publisher: { '@id': `${SITE_URL}/#organization` },
+                  potentialAction: {
+                    '@type': 'SearchAction',
+                    target: `${SITE_URL}/creators?q={search_term_string}`,
+                    'query-input': 'required name=search_term_string',
+                  },
+                },
+                {
+                  '@type': 'MobileApplication',
+                  name: 'Lonkind',
+                  operatingSystem: 'Android',
+                  applicationCategory: 'SocialNetworkingApplication',
+                  downloadUrl: `${SITE_URL}/download`,
+                  url: `${SITE_URL}/download`,
+                  identifier: 'com.lonkind.app',
+                  offers: {
+                    '@type': 'Offer',
+                    price: '0',
+                    priceCurrency: 'USD',
+                  },
+                },
+              ],
+            }),
+          }}
+        />
       </head>
 
       <body className="font-sans antialiased">

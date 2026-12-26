@@ -649,14 +649,14 @@ function SocialHomePageInner() {
                     priority
                     className="h-14 w-14 rounded-2xl object-cover border border-cyan-400/40 shadow-lg shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200"
                   />
-                  <span className="text-2xl font-black tracking-tight text-foreground">
-                    Lonkind
-                  </span>
+                  <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+                    Lonkind — Live Creators, Voice Social &amp; Communities
+                  </h1>
                 </Link>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground max-w-sm">
                   {authView === 'signIn'
-                    ? 'Sign in to connect, share, message, and explore Lonkind.'
-                    : 'Create your Lonkind account in under a minute.'}
+                    ? 'Sign in to Lonkind to go live with PK battles & Q&A, send voice notes, join communities, and unlock 75% creator gift share.'
+                    : 'Create your Lonkind account in under a minute for live rooms, voice chat, AI creator tools, and communities.'}
                 </p>
               </div>
 
@@ -716,18 +716,33 @@ function SocialHomePageInner() {
 
           {/* Public Legal & SEO Footer (Accessible Without Login) */}
           <footer className="relative z-10 py-5 border-t border-border/60 bg-background/80 backdrop-blur-sm">
-            <div className="container max-w-4xl mx-auto px-4 flex flex-wrap justify-center items-center text-muted-foreground gap-x-4 gap-y-2 text-xs font-medium">
-              <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
-              <span className="hidden sm:inline opacity-50">•</span>
-              <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
+            <div className="container max-w-4xl mx-auto px-4 flex flex-col items-center gap-2.5 text-xs font-medium text-muted-foreground">
+              <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-1.5">
+                <Link href="/creators" className="text-foreground/90 hover:text-primary hover:underline transition-colors">Creators</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/live" className="text-foreground/90 hover:text-primary hover:underline transition-colors">Live</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/communities" className="text-foreground/90 hover:text-primary hover:underline transition-colors">Communities</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/ai" className="text-foreground/90 hover:text-primary hover:underline transition-colors">Lonkind AI</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/posts" className="text-foreground/90 hover:text-primary hover:underline transition-colors">Popular Posts</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/download" className="text-primary font-semibold hover:underline transition-colors">Download App</Link>
+              </div>
+              <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-1.5">
+                <p>&copy; 2026 Lonkind Technologies. All rights reserved.</p>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/about" className="hover:text-primary hover:underline transition-colors">About</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/privacy" className="hover:text-primary hover:underline transition-colors">Privacy Policy</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/terms" className="hover:text-primary hover:underline transition-colors">Terms of Service</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/refund-policy" className="hover:text-primary hover:underline transition-colors">Virtual Coins, Gifts, Ads &amp; Refund Policy</Link>
+                <span className="hidden sm:inline opacity-50">•</span>
+                <Link href="/contact" className="hover:text-primary hover:underline transition-colors">Contact</Link>
+              </div>
             </div>
           </footer>
         </div>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendPhoneAuthOtp } from '@/services/otpFailoverRouter';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { normalizeToE164, sendPhoneAuthOtp } from '@/services/otpFailoverRouter';
 import {
   isPhoneVerificationLocked,
   PHONE_VERIFICATION_LOCKED_CODE,
@@ -32,6 +33,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const phoneNumber = typeof body?.phoneNumber === 'string' ? body.phoneNumber.trim() : '';
     const channel: 'sms' | 'whatsapp' = body?.channel === 'whatsapp' ? 'whatsapp' : 'sms';
+    const mode: 'signin' | 'signup' | 'check_only' =
+      body?.mode === 'signin'
+        ? 'signin'
+        : body?.mode === 'check_only'
+        ? 'check_only'
+        : 'signup';
 
     if (!phoneNumber) {
       return NextResponse.json({ error: 'Valid phone number is required.' }, { status: 400 });
@@ -54,6 +61,43 @@ export async function POST(req: NextRequest) {
         details: { endpoint: '/api/sendchamp/send-otp' },
       });
       return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
+    // For Phone Sign-In, verify a Lonkind account actually exists before dispatching any OTP
+    if (mode === 'signin' || mode === 'check_only') {
+      const normalized = normalizeToE164(phoneNumber);
+      if (!normalized) {
+        return NextResponse.json({ error: 'Valid phone number with country code is required.' }, { status: 400 });
+      }
+      let hasRegisteredAccount = false;
+      const registrySnap = await adminDb.collection('phone_registry').doc(normalized).get().catch(() => null);
+      if (registrySnap?.exists && registrySnap.data()?.uid) {
+        const userDoc = await adminDb.collection('users').doc(String(registrySnap.data()!.uid)).get().catch(() => null);
+        hasRegisteredAccount = Boolean(userDoc?.exists);
+      } else {
+        try {
+          const authUser = await adminAuth.getUserByPhoneNumber(normalized);
+          const userDoc = await adminDb.collection('users').doc(authUser.uid).get().catch(() => null);
+          hasRegisteredAccount = Boolean(userDoc?.exists);
+        } catch {
+          hasRegisteredAccount = false;
+        }
+      }
+
+      if (!hasRegisteredAccount) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'ACCOUNT_NOT_FOUND',
+            error: 'No Lonkind account is registered with this phone number yet. Please Sign Up first.',
+          },
+          { status: 404 }
+        );
+      }
+
+      if (mode === 'check_only') {
+        return NextResponse.json({ success: true, exists: true, phoneE164: normalized });
+      }
     }
 
     const result = await sendPhoneAuthOtp({

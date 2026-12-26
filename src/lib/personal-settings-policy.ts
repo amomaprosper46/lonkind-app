@@ -42,6 +42,7 @@ export const UserSettingsSchema = z.object({
     loginAlerts: z.boolean().default(true),
     whoCanMessage: AudienceOptionSchema.default('everyone'),
     whoCanTag: AudienceOptionSchema.default('everyone'),
+    familySafeMode: z.boolean().default(false),
   }),
   notifications: z.object({
     push: z.object({
@@ -125,6 +126,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     loginAlerts: true,
     whoCanMessage: 'everyone',
     whoCanTag: 'everyone',
+    familySafeMode: false,
   },
   notifications: {
     push: {

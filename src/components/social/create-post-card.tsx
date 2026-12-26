@@ -5,7 +5,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle, BarChart3, Plus } from 'lucide-react';
+import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle, BarChart3, Plus, ShieldAlert } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
@@ -57,6 +57,7 @@ export default function CreatePostCard({
 }: CreatePostCardProps) {
     const mediaInputRef = useRef<HTMLInputElement>(null);
     const [isVipOnly, setIsVipOnly] = React.useState(false);
+    const [isAdultOnly, setIsAdultOnly] = React.useState(false);
     const [unlockCoins, setUnlockCoins] = React.useState(50);
     const [isCause, setIsCause] = React.useState(false);
     const [causeTitle, setCauseTitle] = React.useState('');
@@ -440,6 +441,22 @@ export default function CreatePostCard({
                                 </div>
                             </PopoverContent>
                         </Popover>
+
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setIsAdultOnly((prev) => !prev)}
+                            disabled={isCreatingPost}
+                            title="Tag this post as 18+ Mature so under-18 & Safe Mode feeds filter it out"
+                            className={`rounded-lg h-9 px-2.5 text-xs transition-all ${
+                                isAdultOnly
+                                    ? 'bg-rose-500/15 text-rose-500 font-bold border border-rose-500/35'
+                                    : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                        >
+                            <ShieldAlert className="mr-1 h-4 w-4" />
+                            18+
+                        </Button>
                     </div>
                     
                     { (newPostContent.trim() || newPostMedia || cleanPollPreview) && (
@@ -447,6 +464,7 @@ export default function CreatePostCard({
                             onClick={() => {
                                 handleCreatePost({
                                     isVipOnly,
+                                    isAdultOnly: isAdultOnly || isVipOnly,
                                     unlockCoins: isVipOnly ? unlockCoins : undefined,
                                     isCause,
                                     causeTitle: isCause ? (causeTitle || 'Community Cause') : undefined,
@@ -454,6 +472,7 @@ export default function CreatePostCard({
                                     poll: cleanPollPreview || undefined,
                                 });
                                 setIsVipOnly(false);
+                                setIsAdultOnly(false);
                                 setIsCause(false);
                                 setCauseTitle('');
                                 setIsPollEnabled(false);

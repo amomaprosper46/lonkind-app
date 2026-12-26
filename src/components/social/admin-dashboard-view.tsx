@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { collection, query, where, getDocs, doc, deleteDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
-import { Loader2, ShieldAlert, Trash2, UserX, CheckCircle, Sparkles, Newspaper, Play, DollarSign, Clock, AlertTriangle, CheckCheck, XCircle, Search, ActivitySquare, TrendingUp, Users, FileText as FileTextIcon, Gift, Video } from 'lucide-react';
+import { Loader2, ShieldAlert, Trash2, UserX, CheckCircle, Sparkles, Newspaper, Play, DollarSign, Clock, AlertTriangle, CheckCheck, XCircle, Search, ActivitySquare, TrendingUp, Users, FileText as FileTextIcon, Gift, Video, Megaphone } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -13,6 +13,7 @@ import AdminModerationDashboard from './admin-moderation-dashboard';
 import AdminUserManagement from './admin-user-management';
 import AutoNewsBotView from './auto-news-bot-view';
 import AdminEventsAndGiftsStudio from './admin-events-and-gifts-studio';
+import AdminBroadcastPanel from './admin-broadcast-panel';
 import { format } from 'date-fns';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { getCountFromServer } from 'firebase/firestore';
@@ -345,9 +346,12 @@ export default function AdminDashboardView() {
             </div>
 
             <Tabs defaultValue="events" className="w-full">
-                <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 h-auto gap-1 p-1.5 mb-6">
+                <TabsList className="grid w-full grid-cols-2 sm:grid-cols-5 lg:grid-cols-9 h-auto gap-1 p-1.5 mb-6">
                     <TabsTrigger value="events" className="font-semibold text-xs sm:text-sm">
                         <Gift className="h-4 w-4 mr-1.5 text-pink-500" /> Events & Perms
+                    </TabsTrigger>
+                    <TabsTrigger value="broadcast" className="font-semibold text-xs sm:text-sm">
+                        <Megaphone className="h-4 w-4 mr-1.5 text-indigo-500" /> Broadcast
                     </TabsTrigger>
                     <TabsTrigger value="gift-studio" className="font-semibold text-xs sm:text-sm">
                         <Video className="h-4 w-4 mr-1.5 text-purple-500" /> Gift Studio
@@ -375,6 +379,11 @@ export default function AdminDashboardView() {
                 {/* ── Events, Free Gifts & Permissions Tab ── */}
                 <TabsContent value="events">
                     <AdminEventsAndGiftsStudio mode="events" />
+                </TabsContent>
+
+                {/* ── Founder All-Users Broadcast Tab ── */}
+                <TabsContent value="broadcast">
+                    <AdminBroadcastPanel />
                 </TabsContent>
 
                 {/* ── AI 3D Gift Video Studio Tab ── */}

@@ -72,6 +72,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
   const [phoneForOtp, setPhoneForOtp] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phoneNoAccount, setPhoneNoAccount] = useState(false);
   const firebaseConfirmRef = React.useRef<ConfirmationResult | null>(null);
 
   React.useEffect(() => {
@@ -115,8 +116,38 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
 
   const dispatchPhoneOtp = async (targetPhone: string): Promise<boolean> => {
     setPhoneError(null);
+    setPhoneNoAccount(false);
     setIsLoading(true);
     try {
+      const res = await fetch('/api/sendchamp/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: targetPhone,
+          channel: deliveryChannel,
+          mode: deliveryChannel === 'sms' ? 'check_only' : 'signin',
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (!res.ok || resData?.error) {
+        if (res.status === 404 || resData?.code === 'ACCOUNT_NOT_FOUND') {
+          setPhoneNoAccount(true);
+          const notFoundMsg =
+            resData?.error || 'No Lonkind account is registered with this phone number yet. Please Sign Up first.';
+          setPhoneError(notFoundMsg);
+          toast({
+            variant: 'destructive',
+            title: 'No Account Found',
+            description: 'This phone number is not registered yet. Tap Sign Up to create your account.',
+          });
+          return false;
+        }
+        throw new Error(
+          resData?.error || 'Could not send verification code. Please check your phone number and try again.'
+        );
+      }
+
       if (deliveryChannel === 'sms') {
         const confirmation = await sendFirebasePhoneCode({
           containerId: 'signin-phone-recaptcha',
@@ -134,22 +165,6 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
       }
 
       firebaseConfirmRef.current = null;
-      const res = await fetch('/api/sendchamp/send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phoneNumber: targetPhone,
-          channel: deliveryChannel,
-        }),
-      });
-      const contentType = res.headers.get('content-type') || '';
-      const resData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
-      if (!res.ok || resData?.error) {
-        throw new Error(
-          resData?.error || 'Could not send verification code. Please check your phone number and try again.'
-        );
-      }
-
       setPhoneForOtp(targetPhone);
       setOtpCode('');
       setPhoneStep('enter_code');
@@ -215,6 +230,9 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
           await signOut(auth).catch(() => {});
           firebaseConfirmRef.current = null;
         }
+        if (res.status === 404 || resData?.code === 'ACCOUNT_NOT_FOUND') {
+          setPhoneNoAccount(true);
+        }
         throw new Error(resData?.error || 'Invalid or expired 6-digit code. Please try again.');
       }
 
@@ -242,6 +260,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
     if (next === authMethod) return;
     setAuthMethod(next);
     setPhoneError(null);
+    setPhoneNoAccount(false);
     setPhoneStep('enter_phone');
     setOtpCode('');
   };
@@ -426,6 +445,7 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
                 onChange={(e) => {
                   setPhoneInput(e.target.value);
                   if (phoneError) setPhoneError(null);
+                  if (phoneNoAccount) setPhoneNoAccount(false);
                 }}
                 className="h-10 flex-1"
               />
@@ -461,9 +481,20 @@ export function SignInForm({ onSignIn, onForgotPassword, onShowSignUp }: SignInF
           </div>
 
           {phoneError && (
-            <p role="alert" className="text-xs font-medium text-destructive">
-              {phoneError}
-            </p>
+            <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 space-y-2">
+              <p className="text-xs font-medium text-destructive">{phoneError}</p>
+              {phoneNoAccount && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={onShowSignUp}
+                  className="w-full h-8 text-xs font-bold rounded-lg"
+                >
+                  No account? Go to Sign Up →
+                </Button>
+              )}
+            </div>
           )}
 
           <Button

@@ -26,8 +26,16 @@ import { toast } from '@/hooks/use-toast';
 
 const FAQ_ITEMS = [
   {
-    q: 'Why didn’t I receive my email verification link or code after signing up?',
-    a: 'First check your Spam, Promotions, Junk, or Updates folders for an email from Lonkind / Firebase Auth. You can also tap "Resend Verification Email" on the confirmation screen after the 60-second cooldown. Make sure you entered a valid, active email address (Gmail, Yahoo, Outlook, iCloud, etc.) without typos.',
+    q: 'Why didn’t I receive my Email or Phone OTP verification code after signing up?',
+    a: 'If signing up with Email, check your Spam, Promotions, or Junk folders and ensure there are no typos — Lonkind supports major email providers worldwide (Gmail, Yahoo, Outlook, iCloud, Proton, work domains). If verifying via Phone Number, confirm your country code and SMS/WhatsApp signal or wait for the 60-second cooldown before tapping Resend.',
+  },
+  {
+    q: 'Android App (com.lonkind.app): How do I update or fix Camera, Mic, Location, or Notification permissions?',
+    a: 'You can always get the latest signed Lonkind Android release from Samsung Galaxy Store, APKPure, or https://lonkind.com/download. Lonkind prompts you in-app before triggering Android system permission dialogs. If you previously denied Camera or Microphone access for Live Streams or Voice Notes, open Android Settings -> Apps -> Lonkind -> Permissions and allow Camera, Microphone, and Notifications.',
+  },
+  {
+    q: 'How do I delete my Lonkind account and personal data?',
+    a: 'You can initiate account deletion inside Settings -> Privacy & Safety, or request permanent account & data deletion without signing in by emailing support@lonkind.com from your registered email address (include your @handle) or selecting "Safety, Privacy & Data Deletion" in the ticket form below. Verified deletion requests are processed cleanly within 7 business days.',
   },
   {
     q: 'How do Virtual Coins and the 20% First-Time Buyer Bonus work?',
@@ -159,7 +167,7 @@ export function PublicContactClient() {
             Frequently Asked Questions
           </CardTitle>
           <CardDescription className="text-xs">
-            Quick answers on Signup &amp; Gmail Verification, Virtual Coins, Payouts, and Sponsored Ads.
+            Quick answers on Email &amp; Phone Verification, Android App Help, Account Deletion, Virtual Coins, and Payouts.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
@@ -254,7 +262,8 @@ export function PublicContactClient() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="account_signup">Signup &amp; Email Verification</SelectItem>
+                    <SelectItem value="account_signup">Signup, Email &amp; Phone Verification</SelectItem>
+                    <SelectItem value="android_app">Android App (com.lonkind.app) &amp; Store Help</SelectItem>
                     <SelectItem value="coins_billing">Virtual Coins &amp; 20% Bonus</SelectItem>
                     <SelectItem value="creator_payouts">Creator Payouts &amp; Withdrawals</SelectItem>
                     <SelectItem value="sponsored_ads">Sponsored Ads &amp; Refunds</SelectItem>

@@ -15,8 +15,10 @@ const safeError = loadTsModule('src/utils/safeErrorMessage.ts');
 const phoneLock = loadTsModule('src/lib/phone-verification-lock.ts');
 const profileBadges = loadTsModule('src/lib/profile-badges.ts');
 const recommendationEngine = loadTsModule('src/lib/recommendation-engine.ts');
+const contentSafetyTier = loadTsModule('src/lib/content-safety-tier.ts');
 const feedRanking = loadTsModule('src/lib/feed-ranking.ts', {
   './recommendation-engine': recommendationEngine,
+  './content-safety-tier': contentSafetyTier,
 });
 const vibesBotPolicy = loadTsModule('src/lib/vibes-bot-policy.ts');
 
@@ -733,6 +735,192 @@ async function main() {
     assert(
       ruleSrc.includes('IS_WEBPACK_TEST') &&
         ruleSrc.includes('Do NOT place four-point sparkles')
+    );
+  });
+
+  await runTest('26. Samsung Store / multi-store Seller Help URLs (/contact, /help, /support) & account deletion coverage hold', async () => {
+    const helpSrc = readSrc('src/app/help/page.tsx');
+    const supportSrc = readSrc('src/app/support/page.tsx');
+    const contactSrc = readSrc('src/app/contact/page.tsx');
+    const clientSrc = readSrc('src/components/social/public-contact-client.tsx');
+
+    assert(helpSrc.includes("@/app/contact/page") && supportSrc.includes("@/app/contact/page"));
+    assert(contactSrc.includes('com.lonkind.app') && contactSrc.includes('Account Deletion'));
+    assert(
+      clientSrc.includes('com.lonkind.app') &&
+        clientSrc.includes('delete my Lonkind account') &&
+        clientSrc.includes('value="android_app"') &&
+        clientSrc.includes('support@lonkind.com')
+    );
+  });
+
+  await runTest('27. Phone Sign-In check, Lean HomeFeed, Portal CallView, Sticky DM header, Adult vs Kids separation & Google SEO hold', async () => {
+    const kidPost = { id: 'p_kid', author: { uid: 'u1' }, content: 'Weekend football highlight & music vibes ⚽🎧' };
+    const adultVipPost = { id: 'p_vip', author: { uid: 'u2' }, content: 'Exclusive backstage VIP club', isVipOnly: true, unlockCoins: 100 };
+    const adultKeywordPost = { id: 'p_18', author: { uid: 'u3' }, content: 'Adults only afterparty tonight #18plus' };
+    const authorOwnAdult = { id: 'p_own', author: { uid: 'minor_uid' }, content: 'My own tagged post #nsfw', isAdultOnly: true };
+
+    assert.strictEqual(contentSafetyTier.classifyPostAudienceRating(kidPost), 'general');
+    assert.strictEqual(contentSafetyTier.classifyPostAudienceRating(adultVipPost), 'mature_18');
+    assert.strictEqual(contentSafetyTier.classifyPostAudienceRating(adultKeywordPost), 'mature_18');
+
+    const minorVisible = contentSafetyTier.filterPostsForAudience(
+      [kidPost, adultVipPost, adultKeywordPost, authorOwnAdult],
+      { viewerUid: 'minor_uid', isAdult: false, age: 15, safeModeEnabled: false }
+    );
+    assert.deepStrictEqual(minorVisible.map((p) => p.id), ['p_kid', 'p_own']);
+
+    const safeModeFeed = feedRanking.rankAndDiversifyForYouFeed(
+      [
+        { ...kidPost, timestamp: Date.now() },
+        { ...adultVipPost, timestamp: Date.now() },
+        { ...adultKeywordPost, timestamp: Date.now() },
+      ],
+      { audienceAccess: { viewerUid: 'adult_uid', isAdult: true, age: 25, safeModeEnabled: true } }
+    );
+    assert.deepStrictEqual(safeModeFeed.map((p) => p.id), ['p_kid']);
+
+    const sendOtpSrc = readSrc('src/app/api/sendchamp/send-otp/route.ts');
+    const signInSrc = readSrc('src/components/social/sign-in-form.tsx');
+    assert(sendOtpSrc.includes("ACCOUNT_NOT_FOUND") && signInSrc.includes('phoneNoAccount') && signInSrc.includes('onShowSignUp'));
+
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    const profileViewSrc = readSrc('src/components/social/profile-view.tsx');
+    assert(!homeFeedSrc.includes('<DailyStreakWidget') && !homeFeedSrc.includes('<InviteFriendsCard'));
+    assert(profileViewSrc.includes('<DailyStreakWidget') && profileViewSrc.includes('<InviteFriendsCard'));
+
+    const callViewSrc = readSrc('src/components/social/call-view.tsx');
+    const messagingSrc = readSrc('src/components/social/messaging-view.tsx');
+    assert(callViewSrc.includes('createPortal(') && callViewSrc.includes('w-screen h-[100dvh]'));
+    assert(messagingSrc.includes('messagesContainerRef') && messagingSrc.includes('shrink-0 z-10'));
+
+    const robotsSrc = readSrc('src/app/robots.ts');
+    const sitemapSrc = readSrc('src/app/sitemap.ts');
+    const layoutSrc = readSrc('src/app/layout.tsx');
+    assert(
+      robotsSrc.includes("'/admin'") &&
+        robotsSrc.includes("'/settings'") &&
+        sitemapSrc.includes('fetchPublicCreatorsDirectory')
+    );
+    assert(layoutSrc.includes('application/ld+json') && layoutSrc.includes('com.lonkind.app'));
+  });
+
+  await runTest('28. Indexable niche SEO routes, Lonkind brand disambiguation, safe public post filter & @mow all-users broadcast hold', async () => {
+    const publicSeo = loadTsModule('src/lib/public-discovery-seo.ts', {
+      '@/lib/firebase-admin': { adminDb: null },
+      '@/lib/public-profile': publicProfile,
+      '@/lib/content-safety-tier': contentSafetyTier,
+    });
+
+    const safePopular = publicSeo.isPopularPublicPostEligible({
+      content: 'Going live at 8pm with musical acoustic session & Q&A!',
+      visibility: 'public',
+      likesCount: 18,
+      commentsCount: 4,
+    });
+    assert.strictEqual(safePopular.eligible, true);
+    assert(safePopular.engagementScore >= 26);
+
+    assert.strictEqual(
+      publicSeo.isPopularPublicPostEligible({
+        content: 'Exclusive VIP member-only drop tonight',
+        isVipOnly: true,
+        unlockCoins: 100,
+        likesCount: 50,
+      }).eligible,
+      false,
+      'VIP posts must never be indexed publicly'
+    );
+    assert.strictEqual(
+      publicSeo.isPopularPublicPostEligible({
+        content: 'Adults only #18plus party recap',
+        likesCount: 80,
+      }).eligible,
+      false,
+      'Mature 18+ posts must never be indexed publicly'
+    );
+    assert.strictEqual(
+      publicSeo.isPopularPublicPostEligible({
+        content: 'Friends-only personal note',
+        visibility: 'friends',
+        likesCount: 25,
+      }).eligible,
+      false
+    );
+
+    const homePageSrc = readSrc('src/app/page.tsx');
+    const socialHomeSrc = readSrc('src/components/social/social-home-page.tsx');
+    const layoutSrc = readSrc('src/app/layout.tsx');
+    assert(
+      homePageSrc.includes('Lonkind — Live Creators') &&
+        socialHomeSrc.includes('<h1') &&
+        socialHomeSrc.includes('Lonkind — Live Creators'),
+      'Homepage <title> and <h1> must explicitly highlight Lonkind brand + core live/creator hook'
+    );
+    assert(
+      layoutSrc.includes("'@type': 'Organization'") &&
+        layoutSrc.includes("'@type': 'WebSite'") &&
+        layoutSrc.includes('SearchAction'),
+      'Root <head> must expose Organization + WebSite JSON-LD structured data'
+    );
+
+    for (const relPath of [
+      'src/app/creators/page.tsx',
+      'src/app/live/page.tsx',
+      'src/app/communities/page.tsx',
+      'src/app/communities/[groupId]/page.tsx',
+      'src/app/ai/page.tsx',
+      'src/app/posts/page.tsx',
+      'src/app/posts/[postId]/page.tsx',
+    ]) {
+      const src = readSrc(relPath);
+      assert(src.includes('<h1') && src.includes('Lonkind'), `${relPath} must render a semantic Lonkind <h1>`);
+    }
+
+    const robotsSrc = readSrc('src/app/robots.ts');
+    const sitemapSrc = readSrc('src/app/sitemap.ts');
+    for (const slug of ['/creators', '/live', '/communities', '/ai', '/posts']) {
+      assert(robotsSrc.includes(`'${slug}'`), `robots.ts must allow ${slug}`);
+      assert(sitemapSrc.includes(slug), `sitemap.ts must include ${slug}`);
+    }
+
+    const broadcastApiSrc = readSrc('src/app/api/admin/broadcast-message/route.ts');
+    assert(
+      broadcastApiSrc.includes('verifySuperAdminRequest') &&
+        broadcastApiSrc.includes('checkRateLimit') &&
+        broadcastApiSrc.includes('writeSecurityAuditLog') &&
+        broadcastApiSrc.includes("type: 'admin_broadcast'") &&
+        broadcastApiSrc.includes('isBroadcast: true'),
+      'Broadcast API must enforce super_admin auth, rate limit, audit log, notification, and DM delivery'
+    );
+
+    const adminDashSrc = readSrc('src/components/social/admin-dashboard-view.tsx');
+    const socialDashSrc = readSrc('src/components/social/social-dashboard.tsx');
+    assert(
+      adminDashSrc.includes('AdminBroadcastPanel') &&
+        socialDashSrc.includes("admin_broadcast"),
+      'Admin dashboard & user notification feed must wire Founder Broadcast cleanly'
+    );
+  });
+
+  await runTest('29. PostCard single-click Like + hold-for-reactions tray & full-viewport Messages scroll lock hold', async () => {
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    assert(
+      postCardSrc.includes('handleLikeClick') &&
+        postCardSrc.includes("userReaction || 'like'") &&
+        postCardSrc.includes('handleLikePointerDown') &&
+        postCardSrc.includes('isReactionTrayOpen') &&
+        postCardSrc.includes('touch-manipulation'),
+      'PostCard must immediately toggle Like on tap and open reactions tray only on hold'
+    );
+
+    const messagingSrc = readSrc('src/components/social/messaging-view.tsx');
+    const socialDashSrc = readSrc('src/components/social/social-dashboard.tsx');
+    assert(
+      messagingSrc.includes('overscroll-y-contain') &&
+        messagingSrc.includes('rounded-none border-0 md:rounded-2xl md:border') &&
+        socialDashSrc.includes('h-[100dvh] overflow-hidden'),
+      'Messages workspace must lock outer viewport without scrolling 4-corner frame'
     );
   });
 

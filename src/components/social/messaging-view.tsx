@@ -157,7 +157,7 @@ function ActiveChatHeader({
     const displayHandle = liveOther.handle !== 'member' ? liveOther.handle : otherUser?.handle;
 
     return (
-        <CardHeader className="p-4 border-b flex-row items-center justify-between gap-4 bg-background">
+        <CardHeader className="p-4 border-b flex-row items-center justify-between gap-4 bg-background shrink-0 z-10">
             <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Button variant="ghost" size="icon" className="md:hidden shrink-0" onClick={onBack}>
                     <ChevronLeft className="h-5 w-5" />
@@ -528,8 +528,15 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
         return () => clearInterval(iv);
     }, []);
 
+    const messagesContainerRef = useRef<HTMLDivElement>(null);
+
     const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        const container = messagesContainerRef.current;
+        if (container) {
+            container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+        } else {
+            messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
     }
 
     useEffect(() => {
@@ -1157,17 +1164,17 @@ const handleSendMessage = async () => {
     }
 
     return (
-        <main className="col-span-9">
-            <Card className="h-[calc(100vh-10rem)] flex overflow-hidden">
+        <main className="h-full min-h-0 flex-1 flex flex-col w-full">
+            <Card className="flex-1 min-h-0 h-full w-full flex overflow-hidden rounded-none border-0 md:rounded-2xl md:border">
                 {/* Conversation List */}
-                <div className={cn("border-r flex flex-col transition-all", selectedConversation ? "hidden md:flex md:w-1/3" : "w-full md:w-1/3")}>
-                    <CardHeader className="p-4 border-b">
+                <div className={cn("border-r flex flex-col min-h-0 h-full transition-all", selectedConversation ? "hidden md:flex md:w-1/3" : "w-full md:w-1/3")}>
+                    <CardHeader className="p-4 border-b shrink-0">
                          <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
                             <Input placeholder="Search messages" className="pl-10" />
                         </div>
                     </CardHeader>
-                     <ScrollArea className="flex-1">
+                     <ScrollArea className="flex-1 min-h-0 overscroll-y-contain touch-pan-y">
                         {isLoading ? (
                             <div className="p-4 space-y-4">
                                 {[...Array(3)].map((_, i) => (
@@ -1208,7 +1215,7 @@ const handleSendMessage = async () => {
                 </div>
 
                 {/* Chat Window */}
-                <div className={cn("flex flex-col bg-secondary/30 transition-all", activeConversation ? "w-full md:w-2/3" : "hidden md:flex md:w-2/3")}>
+                <div className={cn("flex flex-col min-h-0 h-full overflow-hidden bg-secondary/30 transition-all", activeConversation ? "w-full md:w-2/3" : "hidden md:flex md:w-2/3")}>
                     {activeConversation ? (
                         <>
                             <ActiveChatHeader
@@ -1217,7 +1224,7 @@ const handleSendMessage = async () => {
                                 isOtherTyping={isParticipantTyping(activeConversation, getOtherParticipant(activeConversation)?.uid)}
                                 onBack={() => setSelectedConversation(null)}
                             />
-                            <ScrollArea className="flex-1 p-4">
+                            <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-3 sm:p-4">
                                 <div className="space-y-2">
                                                     {messages
                       // Filter out messages the user has deleted
@@ -1309,8 +1316,8 @@ const handleSendMessage = async () => {
                                  )}
                                 <div ref={messagesEndRef} />
                                 </div>
-                            </ScrollArea>
-                            <CardContent className="p-4 border-t bg-background space-y-2.5">
+                            </div>
+                            <CardContent className="p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t bg-background space-y-2.5 shrink-0 z-10">
                                 {replyingTo && (
                                     <div className="flex items-center justify-between gap-2 rounded-xl border-l-4 border-primary bg-muted/60 px-3 py-2 text-xs">
                                         <div className="min-w-0 flex-1">

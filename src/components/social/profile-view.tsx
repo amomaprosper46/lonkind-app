@@ -53,6 +53,8 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import LikesView from './likes-view';
 const CreatorMediaKitModal = dynamic(() => import('./creator-media-kit-modal'), { ssr: false });
+const DailyStreakWidget = dynamic(() => import('./daily-streak-widget'), { ssr: false });
+const InviteFriendsCard = dynamic(() => import('./invite-friends-card'), { ssr: false });
 import type { CurrentUser } from './social-dashboard';
 import UnifiedReportDialog from './unified-report-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -821,6 +823,13 @@ const ProfileView = ({
           }
         }}
       />
+
+      {isCurrentUser && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <DailyStreakWidget />
+          <InviteFriendsCard />
+        </div>
+      )}
 
       {/* Profile Content Tabs */}
       <Tabs value={activeProfileTab} onValueChange={setActiveProfileTab} className="w-full space-y-5">

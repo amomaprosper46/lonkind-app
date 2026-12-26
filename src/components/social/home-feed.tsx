@@ -22,8 +22,6 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { compressImage } from '@/lib/image-compression';
 import UpcomingLivesBanner, { type ScheduledStreamDoc } from './upcoming-lives-banner';
-const DailyStreakWidget = dynamic(() => import('./daily-streak-widget'), { ssr: false });
-const InviteFriendsCard = dynamic(() => import('./invite-friends-card'), { ssr: false });
 import { SponsoredAdCard } from './sponsored-ad-card';
 import type { AdCampaign } from '@/lib/ads-schema';
 import { filterEligibleAdsForViewer } from '@/lib/ad-frequency';
@@ -32,6 +30,12 @@ import type { UserInterestProfile } from '@/lib/recommendation-engine';
 import { runPrePublishSafetyCheck } from '@/lib/pre-publish-moderation-client';
 import { isPermissionGrantedSilently } from '@/lib/lonkind-permissions';
 import { rankAndDiversifyForYouFeed } from '@/lib/feed-ranking';
+import { useUserSettings } from '@/lib/settings-schema';
+import {
+    classifyPostAudienceRating,
+    filterPostsForAudience,
+    type ViewerAudienceOptions,
+} from '@/lib/content-safety-tier';
 
 interface NewPostMedia {
     file: File;
@@ -176,6 +180,17 @@ export default function HomeFeed({
     const [newPostMusic, setNewPostMusic] = useState<{title: string, url: string} | null>(null);
     const [followingUids, setFollowingUids] = useState<string[] | null>(null);
 
+    const { settings: userSettings } = useUserSettings(currentUser?.uid);
+    const audienceAccessOptions: ViewerAudienceOptions = React.useMemo(
+        () => ({
+            viewerUid: currentUser?.uid,
+            isAdult: (currentUser as any)?.isAdult,
+            age: typeof (currentUser as any)?.age === 'number' ? (currentUser as any).age : null,
+            safeModeEnabled: Boolean(userSettings?.privacy?.familySafeMode),
+        }),
+        [currentUser, userSettings?.privacy?.familySafeMode]
+    );
+
     const [recProfile, setRecProfile] = useState<UserInterestProfile | null>(() =>
         currentUser?.uid ? recommendationTracker.getCachedProfile(currentUser.uid) : null
     );
@@ -226,9 +241,10 @@ export default function HomeFeed({
                 maxAutomatedPosts: Math.max(4, Math.ceil(posts.length / 5)),
                 userProfile: recProfile,
                 followingUids: followingUids || undefined,
+                audienceAccess: audienceAccessOptions,
             });
         },
-        [recProfile, followingUids]
+        [recProfile, followingUids, audienceAccessOptions]
     );
 
     // Lazily fetch following UIDs ONLY when the user switches to the "Following" tab (unblocks initial For You paint & cuts idle reads)
@@ -439,7 +455,7 @@ export default function HomeFeed({
         const baseList = cleanTag
             ? (hashtagDbPosts.length > 0 ? hashtagDbPosts : localHashtagPosts)
             : (feedType === 'foryou' ? forYouPosts : followingPosts);
-        return baseList.filter((post) => {
+        const safetyFiltered = baseList.filter((post) => {
             const authorUid = post.author?.uid || '';
             if ((post as any).isHidden && currentUser?.uid !== authorUid) return false;
             if (dismissedPostIds.has(post.id)) return false;
@@ -447,7 +463,8 @@ export default function HomeFeed({
             if (mutedUids?.has(authorUid)) return false;
             return true;
         });
-    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, dismissedPostIds, blockedUids, mutedUids]);
+        return filterPostsForAudience(safetyFiltered, audienceAccessOptions);
+    }, [cleanTag, hashtagDbPosts, localHashtagPosts, feedType, forYouPosts, followingPosts, currentUser?.uid, dismissedPostIds, blockedUids, mutedUids, audienceAccessOptions]);
 
     const handleCreatePost = async (extraSettings?: any) => {
         if (!currentUser || (!newPostContent.trim() && !newPostMedia && !extraSettings?.poll)) return;
@@ -524,6 +541,14 @@ export default function HomeFeed({
                 postData.unlockCoins = extraSettings.unlockCoins || 50;
                 postData.unlockedBy = [currentUser.uid];
             }
+            const resolvedRating = classifyPostAudienceRating({
+                ...postData,
+                content: newPostContent,
+                isAdultOnly: Boolean(extraSettings?.isAdultOnly),
+                isVipOnly: Boolean(extraSettings?.isVipOnly),
+            });
+            postData.audienceRating = resolvedRating;
+            postData.isAdultOnly = resolvedRating === 'mature_18';
             if (extraSettings?.isCause) {
                 postData.isCause = true;
                 postData.causeTitle = extraSettings.causeTitle || 'Community Cause';
@@ -691,12 +716,6 @@ export default function HomeFeed({
                 </div>
             ) : null}
 
-            {/* Phase 6: Daily Check-In Streak & Creator Missions */}
-            <DailyStreakWidget onGoLive={onGoLive} />
-
-            {/* Invite Friends & Ambassador Referral Progress */}
-            <InviteFriendsCard />
-
             {/* Upcoming Scheduled Lives Horizontal Row */}
             <UpcomingLivesBanner
                 currentUser={currentUser}
@@ -767,17 +786,19 @@ export default function HomeFeed({
                     const feedAds = eligibleAds.filter(
                         (a) => a.placement !== 'live' && a.targetType !== 'live' && Boolean(a.mediaUrl)
                     );
+                    const filteredExtras = filterPostsForAudience(
+                        extraForYouPosts.filter((ep) => {
+                            const authorUid = ep.author?.uid || '';
+                            if ((ep as any).isHidden && currentUser?.uid !== authorUid) return false;
+                            if (dismissedPostIds.has(ep.id)) return false;
+                            if (blockedUids?.has(authorUid) || mutedUids?.has(authorUid)) return false;
+                            return !activeDisplayPosts.some((ap) => ap.id === ep.id);
+                        }),
+                        audienceAccessOptions
+                    );
                     const mergedFeedPosts =
                         feedType === 'foryou' && !cleanTag
-                            ? sortForYouPosts([
-                                ...activeDisplayPosts,
-                                ...extraForYouPosts.filter((ep) => {
-                                    const authorUid = ep.author?.uid || '';
-                                    if ((ep as any).isHidden && currentUser?.uid !== authorUid) return false;
-                                    if (blockedUids?.has(authorUid) || mutedUids?.has(authorUid)) return false;
-                                    return !activeDisplayPosts.some((ap) => ap.id === ep.id);
-                                }),
-                              ])
+                            ? sortForYouPosts([...activeDisplayPosts, ...filteredExtras])
                             : activeDisplayPosts;
 
                     return (

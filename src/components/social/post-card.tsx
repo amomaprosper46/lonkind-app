@@ -146,6 +146,80 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const totalReactions = Object.values(reactions || {}).reduce((a, b) => a + (b || 0), 0);
     const CurrentReactionIcon = userReaction ? reactionIcons[userReaction] : ThumbsUp;
     const [isReactionDialogOpen, setIsReactionDialogOpen] = useState(false);
+    const [isReactionTrayOpen, setIsReactionTrayOpen] = useState(false);
+    const reactionWrapperRef = useRef<HTMLDivElement>(null);
+    const reactionHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const reactionHoldTriggeredRef = useRef(false);
+    const reactionPressStartRef = useRef<{ x: number; y: number } | null>(null);
+
+    useEffect(() => {
+        if (!isReactionTrayOpen) return;
+        const handleOutside = (event: PointerEvent | MouseEvent | TouchEvent) => {
+            if (
+                reactionWrapperRef.current &&
+                !reactionWrapperRef.current.contains(event.target as Node)
+            ) {
+                setIsReactionTrayOpen(false);
+            }
+        };
+        const handleKey = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setIsReactionTrayOpen(false);
+        };
+        document.addEventListener('pointerdown', handleOutside);
+        document.addEventListener('keydown', handleKey);
+        return () => {
+            document.removeEventListener('pointerdown', handleOutside);
+            document.removeEventListener('keydown', handleKey);
+        };
+    }, [isReactionTrayOpen]);
+
+    useEffect(() => {
+        return () => {
+            if (reactionHoldTimerRef.current) clearTimeout(reactionHoldTimerRef.current);
+        };
+    }, []);
+
+    const clearReactionHoldTimer = () => {
+        if (reactionHoldTimerRef.current) {
+            clearTimeout(reactionHoldTimerRef.current);
+            reactionHoldTimerRef.current = null;
+        }
+        reactionPressStartRef.current = null;
+    };
+
+    const handleLikePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        clearReactionHoldTimer();
+        reactionHoldTriggeredRef.current = false;
+        reactionPressStartRef.current = { x: e.clientX, y: e.clientY };
+        reactionHoldTimerRef.current = setTimeout(() => {
+            reactionHoldTriggeredRef.current = true;
+            setIsReactionTrayOpen(true);
+        }, 360);
+    };
+
+    const handleLikePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (!reactionPressStartRef.current || !reactionHoldTimerRef.current) return;
+        const dx = e.clientX - reactionPressStartRef.current.x;
+        const dy = e.clientY - reactionPressStartRef.current.y;
+        if (Math.hypot(dx, dy) > 12) {
+            clearReactionHoldTimer();
+        }
+    };
+
+    const handleLikeClick = () => {
+        clearReactionHoldTimer();
+        if (reactionHoldTriggeredRef.current) {
+            reactionHoldTriggeredRef.current = false;
+            return;
+        }
+        if (isGuestVisitor) {
+            onRequireAuth?.();
+            return;
+        }
+        setIsReactionTrayOpen(false);
+        onReact(post.id, userReaction || 'like', post.author.uid);
+    };
     
     const [translatedContent, setTranslatedContent] = useState<string | null>(null);
     const [isTranslating, setIsTranslating] = useState(false);
@@ -947,35 +1021,52 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
             </CardContent>
             <CardFooter className="px-2.5 sm:px-4 py-2 flex justify-between items-center gap-1 border-t border-border/60 bg-card/50">
                  <div className="flex gap-0.5 sm:gap-1 items-center min-w-0">
-                    <Popover>
-                        <PopoverTrigger asChild>
-                             <Button 
-                                variant="ghost" 
-                                size="sm" 
-                                className={cn("flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform", { 
-                                    'text-blue-500 bg-blue-500/10': userReaction === 'like',
-                                    'text-red-500 bg-red-500/10': userReaction === 'love',
-                                    'text-amber-500 bg-amber-500/10': userReaction === 'laugh',
-                                    'text-amber-600 bg-amber-600/10': userReaction === 'sad',
-                                 })} 
+                    <div ref={reactionWrapperRef} className="relative">
+                        {isReactionTrayOpen && (
+                            <div
+                                role="menu"
+                                aria-label="Choose reaction"
+                                className="absolute bottom-full left-0 mb-2 z-50 rounded-2xl border border-border/80 bg-popover p-1.5 shadow-xl flex gap-1"
                             >
-                                <CurrentReactionIcon className={cn("h-4 w-4 sm:h-5 sm:w-5", { 'fill-current': userReaction })}/>
-                                <span className="text-xs font-semibold hidden sm:inline">{userReaction ? userReaction.charAt(0).toUpperCase() + userReaction.slice(1) : 'React'}</span>
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-1.5 rounded-2xl shadow-xl">
-                            <div className="flex gap-1">
                                 {(Object.keys(reactionIcons) as ReactionType[]).map(reaction => (
-                                    <ReactionButton 
+                                    <ReactionButton
                                         key={reaction}
                                         reaction={reaction}
-                                        onReact={() => onReact(post.id, reaction, post.author.uid)}
+                                        onReact={() => {
+                                            setIsReactionTrayOpen(false);
+                                            if (isGuestVisitor) {
+                                                onRequireAuth?.();
+                                                return;
+                                            }
+                                            onReact(post.id, reaction, post.author.uid);
+                                        }}
                                         isActive={userReaction === reaction}
                                     />
                                 ))}
                             </div>
-                        </PopoverContent>
-                    </Popover>
+                        )}
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            title="Tap to Like • Hold for more reactions"
+                            onPointerDown={handleLikePointerDown}
+                            onPointerMove={handleLikePointerMove}
+                            onPointerUp={clearReactionHoldTimer}
+                            onPointerCancel={clearReactionHoldTimer}
+                            onContextMenu={(e) => e.preventDefault()}
+                            onClick={handleLikeClick}
+                            className={cn("flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform select-none touch-manipulation", {
+                                'text-blue-500 bg-blue-500/10': userReaction === 'like',
+                                'text-red-500 bg-red-500/10': userReaction === 'love',
+                                'text-amber-500 bg-amber-500/10': userReaction === 'laugh',
+                                'text-amber-600 bg-amber-600/10': userReaction === 'sad',
+                            })}
+                        >
+                            <CurrentReactionIcon className={cn("h-4 w-4 sm:h-5 sm:w-5", { 'fill-current': userReaction })}/>
+                            <span className="text-xs font-semibold hidden sm:inline">{userReaction ? userReaction.charAt(0).toUpperCase() + userReaction.slice(1) : 'Like'}</span>
+                        </Button>
+                    </div>
                     {totalReactions > 0 && (
                         <Dialog open={isReactionDialogOpen} onOpenChange={setIsReactionDialogOpen}>
                             <DialogTrigger asChild>

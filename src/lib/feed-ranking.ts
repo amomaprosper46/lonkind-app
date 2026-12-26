@@ -3,6 +3,10 @@ import {
   isColdStartProfile,
   type UserInterestProfile,
 } from './recommendation-engine';
+import {
+  filterPostsForAudience,
+  type ViewerAudienceOptions,
+} from './content-safety-tier';
 
 export interface FeedRankablePost {
   id: string;
@@ -40,6 +44,8 @@ export interface FeedDiversityOptions {
   userProfile?: Partial<UserInterestProfile> | null;
   /** Followed creator UIDs for relationship affinity boost. */
   followingUids?: string[];
+  /** Optional audience safety filter (separates 18+ mature posts from minor/Safe Mode feeds). */
+  audienceAccess?: ViewerAudienceOptions;
 }
 
 export function isNewsBotPost(post: FeedRankablePost | null | undefined): boolean {
@@ -223,6 +229,11 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
 ): T[] {
   if (!Array.isArray(posts) || posts.length === 0) return [];
 
+  const filteredByAudience = options.audienceAccess
+    ? filterPostsForAudience(posts as any[], options.audienceAccess) as T[]
+    : posts;
+  if (filteredByAudience.length === 0) return [];
+
   const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
   const profile = options.userProfile || null;
   const coldStart = isColdStartProfile(profile);
@@ -243,13 +254,13 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
   const maxNewsPosts = Math.max(0, options.maxNewsPosts ?? 2);
   const maxAutomatedPosts = Math.max(
     maxNewsPosts,
-    options.maxAutomatedPosts ?? Math.max(3, Math.ceil(posts.length / 5))
+    options.maxAutomatedPosts ?? Math.max(3, Math.ceil(filteredByAudience.length / 5))
   );
 
   // Deduplicate & filter dismissed posts/creators
   const seenIds = new Set<string>();
   const uniquePosts: T[] = [];
-  for (const post of posts) {
+  for (const post of filteredByAudience) {
     if (!post?.id || seenIds.has(post.id)) continue;
     if (dismissedPostsSet.has(post.id)) continue;
     const authorUid = String(post.author?.uid || '');

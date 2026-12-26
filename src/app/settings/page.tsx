@@ -37,6 +37,7 @@ import {
   Trash2,
   Gem,
   SlidersHorizontal,
+  Flame,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -309,6 +310,15 @@ export default function SettingsHomePage() {
             href: '/settings/pro',
             badge: (currentUser as any)?.isPro ? 'Active' : 'Pro',
             keywords: 'pro membership verified badge payout fee ai quota subscription',
+          },
+          {
+            id: 'streaks-and-referrals',
+            title: 'Daily Streaks & Invite Friends',
+            subtitle: 'Check in daily, complete missions & earn referral Coin rewards (moved from feed)',
+            icon: <Flame className="h-4 w-4 text-orange-500" />,
+            href: '/?view=profile',
+            badge: 'Rewards',
+            keywords: 'daily streak invite friends earn referral coins rewards missions',
           },
           {
             id: 'ads-promotions',
