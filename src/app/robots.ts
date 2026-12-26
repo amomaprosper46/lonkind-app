@@ -24,7 +24,6 @@ export default function robots(): MetadataRoute.Robots {
           '/marketplace',
           '/rules',
           '/privacy',
-          '/privacy-policy',
           '/terms',
           '/refund-policy',
           '/profile/',

@@ -66,7 +66,10 @@ export function LonkindPermissionDialog() {
         }
       }}
     >
-      <DialogContent className="max-w-md rounded-2xl border-border/80 shadow-2xl">
+      <DialogContent
+        overlayClassName="z-[10040]"
+        className="z-[10050] max-w-md rounded-2xl border-border/80 shadow-2xl"
+      >
         <DialogHeader className="space-y-3">
           <div className="flex items-center justify-between gap-2 pr-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1">

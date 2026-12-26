@@ -24,6 +24,9 @@ export async function runPrePublishSafetyCheck(
     return { allowed: true, flaggedForReview: false };
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+
   try {
     const token = await auth?.currentUser?.getIdToken();
     if (!token) {
@@ -37,6 +40,7 @@ export async function runPrePublishSafetyCheck(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ contentType, text: trimmed, hasMedia }),
+      ...(controller ? { signal: controller.signal } : {}),
     });
 
     if (!res.ok) {
@@ -56,5 +60,7 @@ export async function runPrePublishSafetyCheck(
     };
   } catch {
     return { allowed: true, flaggedForReview: false };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

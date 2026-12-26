@@ -530,7 +530,7 @@ export default function SettingsHomePage() {
             title: 'Privacy Policy (v3.6)',
             subtitle: 'NDPA 2023, Firebase security, global rights & data deletion',
             icon: <FileText className="h-4 w-4 text-muted-foreground" />,
-            href: '/privacy-policy',
+            href: '/privacy',
             keywords: 'privacy policy ndpa gdpr ccpa data',
           },
           {

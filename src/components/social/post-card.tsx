@@ -1,15 +1,16 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
 import { computePollPercentages, type FeedPollData } from '@/lib/post-polls';
 import { PromoteDialog } from './promote-dialog';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Timestamp } from 'firebase/firestore';
+import { Timestamp, doc, updateDoc } from 'firebase/firestore';
 import { formatDistanceToNow } from 'date-fns';
 import Link from 'next/link';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
@@ -23,7 +24,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import TipDialog from './tip-dialog';
 import UnifiedReportDialog from './unified-report-dialog';
 import type { CurrentUser } from './social-dashboard';
-import { auth, getAppCheckHeaders } from '@/lib/firebase';
+import { auth, db, getAppCheckHeaders } from '@/lib/firebase';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
 
@@ -58,6 +59,8 @@ export interface Post {
     targetCoins?: number;
     raisedCoins?: number;
     isHidden?: boolean;
+    isPinned?: boolean;
+    sharesCount?: number;
     moderationStatus?: string;
     hashtags?: string[];
     searchKeywords?: string[];
@@ -238,8 +241,42 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
 
     const cardRef = useRef<HTMLDivElement>(null);
     const videoElementRef = useRef<HTMLVideoElement>(null);
+    const expandedVideoRef = useRef<HTMLVideoElement>(null);
+    const [isVideoExpanded, setIsVideoExpanded] = useState(false);
+    const expandResumeTimeRef = useRef(0);
     const visibleStartMsRef = useRef<number | null>(null);
     const videoPlayStartMsRef = useRef<number | null>(null);
+
+    const openExpandedVideo = () => {
+        if (!videoUrl) return;
+        const inlineVid = videoElementRef.current;
+        if (inlineVid) {
+            expandResumeTimeRef.current = Number.isFinite(inlineVid.currentTime) ? inlineVid.currentTime : 0;
+            if (!inlineVid.paused) inlineVid.pause();
+        }
+        setIsVideoExpanded(true);
+    };
+
+    const closeExpandedVideo = () => {
+        const expVid = expandedVideoRef.current;
+        const inlineVid = videoElementRef.current;
+        if (expVid && inlineVid && Number.isFinite(expVid.currentTime)) {
+            try {
+                inlineVid.currentTime = expVid.currentTime;
+            } catch {}
+        }
+        if (expVid && !expVid.paused) expVid.pause();
+        setIsVideoExpanded(false);
+    };
+
+    useEffect(() => {
+        if (!isVideoExpanded) return;
+        const handleEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') closeExpandedVideo();
+        };
+        document.addEventListener('keydown', handleEsc);
+        return () => document.removeEventListener('keydown', handleEsc);
+    }, [isVideoExpanded]);
 
     const [isPromoteOpen, setIsPromoteOpen] = useState(false);
     const [pollState, setPollState] = useState<FeedPollData | null>(post.poll || null);
@@ -252,7 +289,39 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
 
     const isAuthor = author.uid === currentUser.uid;
     const isOwnerPost = isAuthor;
+    const isSuperAdmin =
+        (currentUser as any)?.role === 'super_admin' ||
+        (currentUser as any)?.isAdmin === true ||
+        String(currentUser?.handle || '').toLowerCase() === 'mow';
+    const [isPinnedLocal, setIsPinnedLocal] = useState(Boolean(post.isPinned));
+    const sharesCount = Math.max(0, Number(post.sharesCount || 0));
     const canViewVip = !post.isVipOnly || isAuthor || post.unlockedBy?.includes(currentUser?.uid) || isUnlocked;
+
+    useEffect(() => {
+        setIsPinnedLocal(Boolean(post.isPinned));
+    }, [post.isPinned]);
+
+    const handleTogglePin = async () => {
+        if (!isSuperAdmin || !post?.id) return;
+        const nextPinned = !isPinnedLocal;
+        setIsPinnedLocal(nextPinned);
+        try {
+            await updateDoc(doc(db, 'posts', post.id), { isPinned: nextPinned });
+            toast({
+                title: nextPinned ? 'Post Pinned to Top' : 'Post Unpinned',
+                description: nextPinned
+                    ? 'This post is now anchored near the top of the Home Feed.'
+                    : 'Removed from top pinned highlights.',
+            });
+        } catch {
+            setIsPinnedLocal(!nextPinned);
+            toast({
+                variant: 'destructive',
+                title: 'Pin Failed',
+                description: 'Could not update pin status right now.',
+            });
+        }
+    };
 
     // Viewport-based impression, dwell time, and offscreen video pause tracking
     useEffect(() => {
@@ -563,7 +632,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     }
 
     return (
-        <Card ref={cardRef} className={cn("overflow-hidden rounded-2xl border-border/70 hover:border-border shadow-sm transition-all duration-150")}>
+        <Card ref={cardRef} className={cn("relative z-0 isolate overflow-hidden rounded-2xl border-border/70 hover:border-border shadow-sm transition-all duration-150")}>
             {!isGuestVisitor && currentUser && <TipDialog isOpen={isTipOpen} onOpenChange={setIsTipOpen} currentUser={currentUser} recipient={post.author} postId={post.id} isCauseDonation={post.isCause} />}
             {!isGuestVisitor && currentUser && (
                 <UnifiedReportDialog
@@ -578,6 +647,12 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     targetAuthorHandle={post.author.handle}
                     targetContentSnippet={post.content}
                 />
+            )}
+            {isPinnedLocal && (
+                <div className="px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 flex items-center gap-1.5 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                    <Pin className="h-3.5 w-3.5 shrink-0" />
+                    <span>Pinned Post</span>
+                </div>
             )}
             {recommendationReason && (
                 <div className="px-4 py-1.5 bg-indigo-500/5 border-b border-border/40 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -681,6 +756,12 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                            {isSuperAdmin && (
+                                <DropdownMenuItem onClick={handleTogglePin} className="cursor-pointer">
+                                    <Pin className="mr-2 h-4 w-4 text-amber-500" />
+                                    {isPinnedLocal ? 'Unpin Post' : 'Pin to Top of Feed'}
+                                </DropdownMenuItem>
+                            )}
                             {onNotInterested && !isAuthor && (
                                 <DropdownMenuItem onClick={() => onNotInterested(post)} className="cursor-pointer">
                                     <EyeOff className="mr-2 h-4 w-4" />
@@ -805,7 +886,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         )}
                         
                         {(imageUrl || videoUrl) && (
-                            <div className="relative rounded-lg border overflow-hidden">
+                            <div className="relative z-0 isolate rounded-xl border overflow-hidden bg-black/5">
                                 {activeAiTask ? (
                                     <div className="aspect-video w-full flex flex-col items-center justify-center bg-muted text-center p-4">
                                         <PulseLoader color="hsl(var(--primary))" loading={true} size={15} />
@@ -825,7 +906,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                         )}
                                     </>
                                 ) : videoUrl && (
-                                    <div className="relative">
+                                    <div className="relative z-0 isolate bg-black overflow-hidden group">
                                         <video
                                             ref={videoElementRef}
                                             src={videoUrl}
@@ -835,11 +916,24 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                             onPlay={handleVideoPlay}
                                             onPause={handleVideoPauseOrEnd}
                                             onEnded={handleVideoPauseOrEnd}
-                                            className="w-full h-auto max-h-[680px] bg-black"
+                                            className="w-full max-h-[460px] sm:max-h-[540px] object-contain bg-black block"
                                             data-ai-hint="social media post video"
                                         />
+                                        {/* Click upper/center video area to immediately enlarge into theater viewer; bottom bar controls stay unobstructed */}
+                                        <button
+                                            type="button"
+                                            onClick={openExpandedVideo}
+                                            aria-label="Enlarge video"
+                                            title="Tap video to enlarge"
+                                            className="absolute inset-x-0 top-0 bottom-12 z-[2] cursor-pointer bg-transparent focus:outline-none"
+                                        >
+                                            <span className="pointer-events-none absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-md border border-white/20 px-2.5 py-1 text-[10px] font-bold text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow">
+                                                <Maximize2 className="h-3 w-3" />
+                                                <span>Expand</span>
+                                            </span>
+                                        </button>
                                         {post.isLiveClip && (
-                                            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 backdrop-blur-md border border-white/20 text-[10px] font-black uppercase tracking-wider text-white shadow-lg">
+                                            <div className="pointer-events-none absolute top-3 left-3 z-[3] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 backdrop-blur-md border border-white/20 text-[10px] font-black uppercase tracking-wider text-white shadow-lg">
                                                 <Scissors className="h-3 w-3" />
                                                 <span>LIVE CLIP{post.clipDurationSec ? ` • ${post.clipDurationSec}s` : ''}</span>
                                             </div>
@@ -1019,9 +1113,9 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     </div>
                 )}
             </CardContent>
-            <CardFooter className="px-2.5 sm:px-4 py-2 flex justify-between items-center gap-1 border-t border-border/60 bg-card/50">
-                 <div className="flex gap-0.5 sm:gap-1 items-center min-w-0">
-                    <div ref={reactionWrapperRef} className="relative">
+            <CardFooter className="px-2 sm:px-3 py-2 flex justify-between items-center gap-1 border-t border-border/60 bg-card/50">
+                 <div className="flex gap-1 items-center min-w-0">
+                    <div ref={reactionWrapperRef} className="relative flex items-center">
                         {isReactionTrayOpen && (
                             <div
                                 role="menu"
@@ -1064,30 +1158,36 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             })}
                         >
                             <CurrentReactionIcon className={cn("h-4 w-4 sm:h-5 sm:w-5", { 'fill-current': userReaction })}/>
+                            <span className="text-xs font-semibold tabular-nums">{totalReactions}</span>
                             <span className="text-xs font-semibold hidden sm:inline">{userReaction ? userReaction.charAt(0).toUpperCase() + userReaction.slice(1) : 'Like'}</span>
                         </Button>
+                        {totalReactions > 0 && (
+                            <Dialog open={isReactionDialogOpen} onOpenChange={setIsReactionDialogOpen}>
+                                <DialogTrigger asChild>
+                                    <button
+                                        type="button"
+                                        aria-label="View reactions"
+                                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline px-1 hidden md:inline"
+                                    >
+                                        •
+                                    </button>
+                                </DialogTrigger>
+                                <ReactionListDialog postId={post.id} open={isReactionDialogOpen} />
+                            </Dialog>
+                        )}
                     </div>
-                    {totalReactions > 0 && (
-                        <Dialog open={isReactionDialogOpen} onOpenChange={setIsReactionDialogOpen}>
-                            <DialogTrigger asChild>
-                                <button className="text-xs font-semibold text-muted-foreground hover:text-foreground hover:underline px-1">
-                                    {totalReactions}
-                                </button>
-                            </DialogTrigger>
-                            <ReactionListDialog postId={post.id} open={isReactionDialogOpen} />
-                        </Dialog>
-                    )}
                     <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform" onClick={() => onCommentClick(post)}>
                         <MessageCircle className="h-4 w-4 sm:h-5 sm:w-5" />
-                         <span className="text-xs font-semibold">{comments > 0 ? comments : ''}</span>
+                         <span className="text-xs font-semibold tabular-nums">{Math.max(0, Number(comments || 0))}</span>
+                         <span className="text-xs font-medium hidden sm:inline">Comment</span>
                     </Button>
                 </div>
-                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                 <div className="flex items-center gap-1 shrink-0">
                     {!isAuthor && (
                          <Button
                             variant="ghost"
                             size="sm"
-                            className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-amber-500 active:scale-95 transition-transform"
+                            className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-amber-500 active:scale-95 transition-transform"
                             onClick={() => {
                                 if (isGuestVisitor) {
                                     onRequireAuth?.();
@@ -1098,14 +1198,14 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             title="Tip Creator with Coins"
                         >
                             <Coins className="h-4 w-4 sm:h-5 sm:w-5" />
-                            <span className="text-xs font-semibold hidden sm:inline">Tip</span>
+                            <span className="text-xs font-semibold">Tip</span>
                         </Button>
                     )}
                      <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                             <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-indigo-400 active:scale-95 transition-transform" disabled={isAiBusy} title="AI Translate">
+                             <Button variant="ghost" size="sm" className="flex items-center gap-1.5 h-9 px-2 rounded-xl text-muted-foreground hover:text-indigo-400 active:scale-95 transition-transform" disabled={isAiBusy} title="Translate Post">
                                 {isAiBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4 sm:h-5 sm:w-5" />}
-                                <span className="text-xs font-semibold hidden md:inline">AI</span>
+                                <span className="text-xs font-semibold hidden md:inline">Translate</span>
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent className="rounded-xl">
@@ -1149,12 +1249,13 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     <Button
                         variant="ghost"
                         size="sm"
-                        className={cn("flex items-center justify-center h-9 w-9 p-0 rounded-xl active:scale-95 transition-transform", isSaved ? "text-indigo-500 bg-indigo-500/10" : "text-muted-foreground hover:text-indigo-400")}
+                        className={cn("flex items-center gap-1 h-9 px-2 rounded-xl active:scale-95 transition-transform", isSaved ? "text-indigo-500 bg-indigo-500/10" : "text-muted-foreground hover:text-indigo-400")}
                         onClick={() => onSavePost(post.id)}
                         title={isSaved ? 'Remove Bookmark' : 'Save Post'}
                         aria-label={isSaved ? 'Remove Bookmark' : 'Save Post'}
                     >
                         <Bookmark className={cn("h-4 w-4 sm:h-5 sm:w-5", isSaved && "fill-current")} />
+                        <span className="text-xs font-medium hidden md:inline">{isSaved ? 'Saved' : 'Save'}</span>
                     </Button>
 
                     <DropdownMenu>
@@ -1162,11 +1263,12 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="flex items-center gap-1.5 h-9 px-2 sm:px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform"
+                                className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform"
                                 title="Share Post"
                             >
                                 <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
-                                <span className="text-xs font-semibold hidden sm:inline">Share</span>
+                                <span className="text-xs font-semibold tabular-nums">{sharesCount}</span>
+                                <span className="text-xs font-medium hidden sm:inline">Share</span>
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="rounded-xl">
@@ -1206,6 +1308,127 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     }}
                 />
             )}
+            {isVideoExpanded &&
+                videoUrl &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={`${author.name}'s video`}
+                        onClick={closeExpandedVideo}
+                        className="fixed inset-0 z-[9995] bg-black/95 flex flex-col items-center justify-between p-3 sm:p-6"
+                    >
+                        {/* Top Header Bar */}
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-4xl flex items-center justify-between gap-3 text-white shrink-0"
+                        >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar className="h-9 w-9 border border-white/20 shrink-0">
+                                    <AvatarImage src={author.avatarUrl} alt={author.name} />
+                                    <AvatarFallback>{author.name.charAt(0)}</AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                    <p className="text-sm font-bold truncate">{author.name}</p>
+                                    <p className="text-[11px] text-white/60 truncate">@{author.handle}</p>
+                                </div>
+                            </div>
+                            <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                onClick={closeExpandedVideo}
+                                aria-label="Close enlarged video"
+                                className="h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0"
+                            >
+                                <X className="h-5 w-5" />
+                            </Button>
+                        </div>
+
+                        {/* Centered Large Video Stage */}
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex-1 w-full max-w-5xl min-h-0 flex items-center justify-center my-3"
+                        >
+                            <video
+                                ref={expandedVideoRef}
+                                src={videoUrl}
+                                controls
+                                autoPlay
+                                playsInline
+                                onLoadedMetadata={(e) => {
+                                    if (expandResumeTimeRef.current > 0) {
+                                        try {
+                                            e.currentTarget.currentTime = expandResumeTimeRef.current;
+                                        } catch {}
+                                    }
+                                }}
+                                onPlay={handleVideoPlay}
+                                onPause={handleVideoPauseOrEnd}
+                                onEnded={handleVideoPauseOrEnd}
+                                className="max-h-full max-w-full w-full rounded-xl bg-black object-contain shadow-2xl"
+                            />
+                        </div>
+
+                        {/* Bottom Quick Engagement & Caption */}
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-4xl space-y-2 text-white shrink-0"
+                        >
+                            {content && (
+                                <p className="text-xs sm:text-sm text-white/85 line-clamp-2 text-center px-2">
+                                    {content}
+                                </p>
+                            )}
+                            <div className="flex items-center justify-center gap-3 pt-1">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                        if (isGuestVisitor) {
+                                            onRequireAuth?.();
+                                            return;
+                                        }
+                                        onReact(post.id, userReaction || 'like', post.author.uid);
+                                    }}
+                                    className={cn(
+                                        'rounded-full bg-white/10 hover:bg-white/20 text-white gap-1.5 px-4',
+                                        userReaction && 'bg-indigo-600/80 hover:bg-indigo-600'
+                                    )}
+                                >
+                                    <ThumbsUp className={cn('h-4 w-4', userReaction && 'fill-current')} />
+                                    <span className="tabular-nums text-xs font-bold">{totalReactions}</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                        closeExpandedVideo();
+                                        onCommentClick(post);
+                                    }}
+                                    className="rounded-full bg-white/10 hover:bg-white/20 text-white gap-1.5 px-4"
+                                >
+                                    <MessageCircle className="h-4 w-4" />
+                                    <span className="tabular-nums text-xs font-bold">{Math.max(0, Number(comments || 0))}</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={handleShare}
+                                    className="rounded-full bg-white/10 hover:bg-white/20 text-white gap-1.5 px-4"
+                                >
+                                    <Share2 className="h-4 w-4" />
+                                    <span className="text-xs font-bold">Share</span>
+                                </Button>
+                            </div>
+                        </div>
+                    </div>,
+                    document.body
+                )}
         </Card>
     );
 }

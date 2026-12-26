@@ -52,12 +52,6 @@ export function CallButton({
     const sessionRoomId = `${baseRoomId}_${Date.now()}`;
     const incomingCallDocId = baseRoomId.replace(/[^a-zA-Z0-9_]/g, '_');
 
-    setActiveSession({
-      type,
-      sessionRoomId,
-      callDocId: incomingCallDocId,
-    });
-
     try {
       // Load real caller name & avatar from Firestore profile if available
       let callerName = user.displayName || 'Lonkind Member';
@@ -71,7 +65,7 @@ export function CallButton({
         }
       } catch (_) {}
 
-      // 1. Ring the recipient in real time via Firestore incomingCalls subcollection
+      // 1. Write incomingCalls doc FIRST so CallView's listener never hits permission-denied on missing doc
       const incomingCallRef = doc(db, 'users', targetUserId, 'incomingCalls', incomingCallDocId);
       await setDoc(incomingCallRef, {
         roomId: sessionRoomId,
@@ -83,6 +77,12 @@ export function CallButton({
         status: 'ringing',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      });
+
+      setActiveSession({
+        type,
+        sessionRoomId,
+        callDocId: incomingCallDocId,
       });
 
       // 2. Log call event inside the conversation thread if conversationId is known

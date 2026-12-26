@@ -52,6 +52,8 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
     {
       urls: 'turn:openrelay.metered.ca:80',
@@ -105,6 +107,7 @@ export default function CallView({
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(callType === 'video');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
   const [isPortalReady, setIsPortalReady] = useState(false);
 
   useEffect(() => {
@@ -183,37 +186,60 @@ export default function CallView({
     if (!callDocPath?.targetUserId || !callDocPath?.callDocId) return;
     const callRef = doc(db, 'users', callDocPath.targetUserId, 'incomingCalls', callDocPath.callDocId);
     let sawAccepted = false;
+    let isDisposed = false;
+    let unsub: (() => void) | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryCount = 0;
 
-    const unsub = onSnapshot(
-      callRef,
-      (snap) => {
-        if (!snap.exists()) {
-          // If caller cancelled or remote ended and deleted doc, close cleanly
-          if (!isCaller || sawAccepted) {
+    const attachCallDocListener = () => {
+      if (isDisposed) return;
+      unsub = onSnapshot(
+        callRef,
+        (snap) => {
+          retryCount = 0;
+          if (!snap.exists()) {
+            // If caller cancelled or remote ended and deleted doc, close cleanly
+            if (!isCaller || sawAccepted) {
+              finishCallOnce('Call ended');
+            }
+            return;
+          }
+          const data = snap.data();
+          if (data?.status === 'accepted') {
+            sawAccepted = true;
+            setCallStatus((prev) => (prev === 'ringing' ? 'connecting' : prev));
+          } else if (data?.status === 'declined') {
+            finishCallOnce(`${callTargetUser?.name || 'User'} declined the call`);
+          } else if (data?.status === 'ended') {
             finishCallOnce('Call ended');
           }
-          return;
+        },
+        () => {
+          // Retry briefly if initial listener fired before caller's setDoc completed
+          if (!isDisposed && retryCount < 4) {
+            retryCount += 1;
+            retryTimer = setTimeout(attachCallDocListener, 500);
+          }
         }
-        const data = snap.data();
-        if (data?.status === 'accepted') {
-          sawAccepted = true;
-          setCallStatus((prev) => (prev === 'ringing' ? 'connecting' : prev));
-        } else if (data?.status === 'declined') {
-          finishCallOnce(`${callTargetUser?.name || 'User'} declined the call`);
-        } else if (data?.status === 'ended') {
-          finishCallOnce('Call ended');
-        }
-      },
-      () => {}
-    );
+      );
+    };
 
-    return () => unsub();
+    attachCallDocListener();
+
+    return () => {
+      isDisposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (unsub) unsub();
+    };
   }, [callDocPath?.targetUserId, callDocPath?.callDocId, callTargetUser?.name, isCaller]);
 
   // Core WebRTC Peer Connection + Deterministic Firestore Signaling
   useEffect(() => {
     let isCancelled = false;
     let unsub: (() => void) | null = null;
+    let candFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    let iceStallTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasSetRemoteAnswer = false;
     const myDocRef = doc(db, 'live_streams', signalingRoomId, 'viewers', userId);
 
     const startCall = async () => {
@@ -271,6 +297,19 @@ export default function CallView({
         pc.addTrack(track, stream!);
       });
 
+      const playRemoteMedia = () => {
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = remoteStream;
+          remoteAudioRef.current.play().catch(() => {
+            if (!isCancelled) setNeedsAudioUnlock(true);
+          });
+        }
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream;
+          remoteVideoRef.current.play().catch(() => {});
+        }
+      };
+
       const remoteStream = new MediaStream();
       pc.ontrack = (event) => {
         if (event.streams?.[0]) {
@@ -285,29 +324,68 @@ export default function CallView({
           }
         }
 
-        setCallStatus('connected');
-
-        if (remoteAudioRef.current) {
-          remoteAudioRef.current.srcObject = remoteStream;
-          remoteAudioRef.current.play().catch(() => {});
+        if (event.track) {
+          event.track.onunmute = () => {
+            if (isCancelled) return;
+            playRemoteMedia();
+            if (pc.iceConnectionState !== 'failed' && pc.iceConnectionState !== 'closed') {
+              setCallStatus('connected');
+            }
+          };
         }
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = remoteStream;
-          remoteVideoRef.current.play().catch(() => {});
+
+        playRemoteMedia();
+      };
+
+      let iceRestartCount = 0;
+      let currentOfferVersion = 1;
+
+      const triggerCallerIceRestart = async () => {
+        if (isCancelled || !isCaller || iceRestartCount >= 2) return;
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
+        iceRestartCount += 1;
+        currentOfferVersion += 1;
+        hasSetRemoteAnswer = false;
+        try {
+          pc.restartIce();
+          const restartedOffer = await pc.createOffer({
+            iceRestart: true,
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: callType === 'video',
+          });
+          await pc.setLocalDescription(restartedOffer);
+          await setDoc(
+            myDocRef,
+            {
+              offer: { type: restartedOffer.type, sdp: restartedOffer.sdp },
+              offerVersion: currentOfferVersion,
+            },
+            { merge: true }
+          );
+        } catch (err) {
+          console.warn('ICE restart offer failed:', err);
         }
       };
 
-      let iceRestarted = false;
       pc.oniceconnectionstatechange = () => {
         if (isCancelled) return;
         const st = pc.iceConnectionState;
         if (st === 'connected' || st === 'completed') {
+          if (iceStallTimer) {
+            clearTimeout(iceStallTimer);
+            iceStallTimer = null;
+          }
           setCallStatus('connected');
-        } else if (st === 'failed' && !iceRestarted && isCaller) {
-          iceRestarted = true;
-          try {
-            pc.restartIce();
-          } catch (_) {}
+          playRemoteMedia();
+        } else if (st === 'checking') {
+          if (isCaller && !iceStallTimer) {
+            iceStallTimer = setTimeout(() => {
+              iceStallTimer = null;
+              void triggerCallerIceRestart();
+            }, 8000);
+          }
+        } else if (st === 'failed' && isCaller) {
+          void triggerCallerIceRestart();
         } else if (st === 'closed') {
           finishCallOnce('Call ended');
         }
@@ -316,14 +394,18 @@ export default function CallView({
       pc.onconnectionstatechange = () => {
         if (isCancelled) return;
         if (pc.connectionState === 'connected') {
+          if (iceStallTimer) {
+            clearTimeout(iceStallTimer);
+            iceStallTimer = null;
+          }
           setCallStatus('connected');
+          playRemoteMedia();
         } else if (pc.connectionState === 'closed') {
           finishCallOnce('Call ended');
         }
       };
 
       const myCandidates: RTCIceCandidateInit[] = [];
-      let candFlushTimer: ReturnType<typeof setTimeout> | null = null;
       const flushMyCandidates = () => {
         if (isCancelled || myCandidates.length === 0) return;
         setDoc(myDocRef, { candidates: [...myCandidates] }, { merge: true }).catch(() => {});
@@ -363,7 +445,10 @@ export default function CallView({
           await pc.setLocalDescription(offer);
           await setDoc(
             myDocRef,
-            { offer: { type: offer.type, sdp: offer.sdp } },
+            {
+              offer: { type: offer.type, sdp: offer.sdp },
+              offerVersion: currentOfferVersion,
+            },
             { merge: true }
           );
         } catch (e) {
@@ -374,7 +459,8 @@ export default function CallView({
       let addedRemoteCands = 0;
       const pendingRemoteCands: RTCIceCandidateInit[] = [];
       let remotePeerSeen = false;
-      let hasAnswered = false;
+      let answeredOfferVersion = 0;
+      let signalQueue: Promise<void> = Promise.resolve();
 
       const drainPendingCandidates = async () => {
         while (pendingRemoteCands.length > 0 && pc.remoteDescription) {
@@ -387,71 +473,90 @@ export default function CallView({
       };
 
       const viewersCol = collection(db, 'live_streams', signalingRoomId, 'viewers');
-      unsub = onSnapshot(viewersCol, async (snapshot) => {
-        if (isCancelled) return;
+      unsub = onSnapshot(viewersCol, (snapshot) => {
+        signalQueue = signalQueue.then(async () => {
+          if (isCancelled) return;
 
-        const remoteDoc = snapshot.docs.find((d) => d.id !== userId);
-        if (!remoteDoc) {
-          // If the remote peer previously joined and now deleted their doc, they hung up
-          if (remotePeerSeen) {
+          const remoteDoc = snapshot.docs.find((d) => d.id !== userId);
+          if (!remoteDoc) {
+            // If the remote peer previously joined and now deleted their doc, they hung up
+            if (remotePeerSeen) {
+              finishCallOnce('Call ended');
+            }
+            return;
+          }
+
+          remotePeerSeen = true;
+          const remoteData = remoteDoc.data();
+
+          if (remoteData.ended === true) {
             finishCallOnce('Call ended');
+            return;
           }
-          return;
-        }
 
-        remotePeerSeen = true;
-        const remoteData = remoteDoc.data();
-
-        if (remoteData.ended === true) {
-          finishCallOnce('Call ended');
-          return;
-        }
-
-        // Callee receives Caller's offer -> sets remote desc -> posts answer
-        if (!isCaller && remoteData.offer && !hasAnswered && !pc.currentRemoteDescription) {
-          hasAnswered = true;
-          setCallStatus('connecting');
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(remoteData.offer));
-            await drainPendingCandidates();
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            await setDoc(
-              myDocRef,
-              { answer: { type: answer.type, sdp: answer.sdp } },
-              { merge: true }
-            );
-          } catch (e) {
-            hasAnswered = false;
-            console.warn('Error answering call offer:', e);
+          // Backup signaling: once remote callee enters room, caller leaves 'ringing' state immediately
+          if (isCaller) {
+            setCallStatus((prev) => (prev === 'ringing' ? 'connecting' : prev));
           }
-        }
 
-        // Caller receives Callee's answer -> sets remote desc
-        if (isCaller && remoteData.answer && pc.signalingState === 'have-local-offer') {
-          setCallStatus('connecting');
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(remoteData.answer));
-            await drainPendingCandidates();
-          } catch (e) {
-            console.warn('Error setting call remote answer:', e);
-          }
-        }
-
-        // Queue or immediately apply any new remote ICE candidates
-        const remoteCands = Array.isArray(remoteData.candidates) ? remoteData.candidates : [];
-        if (remoteCands.length > addedRemoteCands) {
-          for (let i = addedRemoteCands; i < remoteCands.length; i++) {
-            if (pc.remoteDescription) {
-              try {
-                await pc.addIceCandidate(new RTCIceCandidate(remoteCands[i]));
-              } catch (_) {}
-            } else {
-              pendingRemoteCands.push(remoteCands[i]);
+          // Callee receives Caller's offer -> sets remote desc -> posts answer
+          const remoteOfferVer = Number(remoteData.offerVersion || 1);
+          if (!isCaller && remoteData.offer && remoteOfferVer > answeredOfferVersion) {
+            answeredOfferVersion = remoteOfferVer;
+            setCallStatus((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(remoteData.offer));
+              await drainPendingCandidates();
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              await setDoc(
+                myDocRef,
+                {
+                  answer: { type: answer.type, sdp: answer.sdp },
+                  answerVersion: remoteOfferVer,
+                },
+                { merge: true }
+              );
+            } catch (e) {
+              answeredOfferVersion = 0;
+              console.warn('Error answering call offer:', e);
             }
           }
-          addedRemoteCands = remoteCands.length;
-        }
+
+          // Caller receives Callee's answer -> sets remote desc cleanly without duplicate race
+          const remoteAnswerVer = Number(remoteData.answerVersion || 1);
+          if (
+            isCaller &&
+            remoteData.answer &&
+            (!hasSetRemoteAnswer || remoteAnswerVer === currentOfferVersion) &&
+            pc.signalingState === 'have-local-offer'
+          ) {
+            hasSetRemoteAnswer = true;
+            setCallStatus((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(remoteData.answer));
+              await drainPendingCandidates();
+            } catch (e) {
+              hasSetRemoteAnswer = false;
+              console.warn('Error setting call remote answer:', e);
+            }
+          }
+
+          // Queue or immediately apply any new remote ICE candidates in deterministic order
+          const remoteCands = Array.isArray(remoteData.candidates) ? remoteData.candidates : [];
+          if (remoteCands.length > addedRemoteCands) {
+            for (let i = addedRemoteCands; i < remoteCands.length; i++) {
+              if (pc.remoteDescription) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(remoteCands[i]));
+                } catch (_) {}
+              } else {
+                pendingRemoteCands.push(remoteCands[i]);
+              }
+            }
+            addedRemoteCands = remoteCands.length;
+          }
+        });
       });
     };
 
@@ -459,6 +564,8 @@ export default function CallView({
 
     return () => {
       isCancelled = true;
+      if (candFlushTimer) clearTimeout(candFlushTimer);
+      if (iceStallTimer) clearTimeout(iceStallTimer);
       if (unsub) unsub();
       setDoc(myDocRef, { ended: true }, { merge: true }).catch(() => {});
       setTimeout(() => {
@@ -594,6 +701,21 @@ export default function CallView({
                 </span>
               </div>
             </div>
+          )}
+
+          {/* Optional Autoplay Sound Unlock Pill when browser blocks unmuted remote audio */}
+          {needsAudioUnlock && (
+            <button
+              type="button"
+              onClick={() => {
+                remoteAudioRef.current?.play().catch(() => {});
+                remoteVideoRef.current?.play().catch(() => {});
+                setNeedsAudioUnlock(false);
+              }}
+              className="absolute top-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xl animate-bounce"
+            >
+              🔊 Tap to Enable Call Audio
+            </button>
           )}
 
           {/* Top Connected Duration Pill for Video Calls */}

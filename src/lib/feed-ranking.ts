@@ -26,6 +26,8 @@ export interface FeedRankablePost {
   reactions?: Record<string, number | undefined>;
   comments?: number;
   timestamp?: any;
+  isPinned?: boolean;
+  sharesCount?: number;
   isLiveClip?: boolean;
   isAutomated?: boolean;
   botKind?: string;
@@ -67,6 +69,52 @@ export function isVibesBotPost(post: FeedRankablePost | null | undefined): boole
 export function isAutomatedBotPost(post: FeedRankablePost | null | undefined): boolean {
   if (!post) return false;
   return Boolean(post.isAutomated) || isNewsBotPost(post) || isVibesBotPost(post);
+}
+
+const TEST_NOISE_PATTERNS = [
+  /^(?:hey+|hi+|hello+|yo+|sup+|gm|gn)[!.\s]*$/i,
+  /^(?:hey+\s+wass?up+|what'?s\s+up)[!.\s]*$/i,
+  /comment\s*salver/i,
+  /who\s+is\s+the\s+(?:onwer|owner)\s+of\s+this\s+app/i,
+  /^(?:test|testing|first\s*post)[!.\s\d]*$/i,
+];
+
+/**
+ * Identifies zero-media, ultra-low-effort chatter / old test posts (e.g. "Hey wassup",
+ * "HELLO comment salver", "Who is the onwer of this app") so public discovery feeds
+ * lead with real, engaging creator posts.
+ */
+export function isLowQualityTestOrFillerPost(post: FeedRankablePost | null | undefined): boolean {
+  if (!post) return true;
+  if (post.isPinned) return false;
+  const hasMedia = Boolean(post.videoUrl || post.imageUrl || post.mediaUrl || post.poll?.question || post.music?.url);
+  if (hasMedia) return false;
+
+  const reactions = post.reactions || {};
+  const totalReactions =
+    Math.max(0, Number(reactions.like || 0)) +
+    Math.max(0, Number(reactions.love || 0)) +
+    Math.max(0, Number(reactions.laugh || 0)) +
+    Math.max(0, Number(reactions.sad || 0));
+  const comments = Math.max(0, Number(post.comments || 0));
+
+  const trimmed = String(post.content || '').trim();
+  if (!trimmed) return true;
+
+  if (totalReactions < 5 && comments < 2) {
+    if (TEST_NOISE_PATTERNS.some((rx) => rx.test(trimmed))) {
+      return true;
+    }
+  }
+
+  if (totalReactions < 2 && comments === 0) {
+    const hasHashtagOrUrl = /#\w+|https?:\/\//i.test(trimmed);
+    if (!hasHashtagOrUrl && trimmed.length < 24) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function getTimestampMs(ts: any, fallbackMs: number): number {
@@ -127,7 +175,15 @@ export function scoreSocialFeedPost(
 
   const postedMs = getTimestampMs(post.timestamp, nowMs);
   const ageHours = Math.max(0, (nowMs - postedMs) / (1000 * 60 * 60));
-  const recencyDecay = ageHours * 0.55;
+  const ageDays = ageHours / 24;
+  const recencyDecay =
+    ageHours <= 48
+      ? ageHours * 0.55
+      : ageDays <= 30
+        ? 48 * 0.55 + (ageHours - 48) * 0.85
+        : 48 * 0.55 + 672 * 0.85 + (ageDays - 30) * 3.5;
+
+  const pinnedBoost = post.isPinned ? 500 : 0;
 
   // Virality velocity reward: fresh posts gaining quick discussion/expressive reactions jump up
   const velocityBonus = Math.min(20, (weightedInteractions / Math.sqrt(1 + ageHours)) * 3.2);
@@ -209,6 +265,7 @@ export function scoreSocialFeedPost(
   }
 
   return (
+    pinnedBoost +
     Math.min(35, Math.log10(1 + weightedInteractions) * 14) +
     velocityBonus +
     vibeBoost +
@@ -257,17 +314,25 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
     options.maxAutomatedPosts ?? Math.max(3, Math.ceil(filteredByAudience.length / 5))
   );
 
-  // Deduplicate & filter dismissed posts/creators
+  // Deduplicate, filter dismissed posts/creators, and keep low-quality filler/test posts out of For You
   const seenIds = new Set<string>();
-  const uniquePosts: T[] = [];
+  const nonFillerPosts: T[] = [];
+  const fallbackPosts: T[] = [];
   for (const post of filteredByAudience) {
     if (!post?.id || seenIds.has(post.id)) continue;
     if (dismissedPostsSet.has(post.id)) continue;
     const authorUid = String(post.author?.uid || '');
     if (authorUid && dismissedCreatorsSet.has(authorUid)) continue;
     seenIds.add(post.id);
-    uniquePosts.push(post);
+
+    const isFollowed = Boolean(authorUid && ctx.followingSet.has(authorUid));
+    if (!isFollowed && isLowQualityTestOrFillerPost(post)) {
+      fallbackPosts.push(post);
+    } else {
+      nonFillerPosts.push(post);
+    }
   }
+  const uniquePosts = nonFillerPosts.length > 0 ? nonFillerPosts : fallbackPosts;
 
   // Deterministic score sort
   const scored = [...uniquePosts].sort((a, b) => {

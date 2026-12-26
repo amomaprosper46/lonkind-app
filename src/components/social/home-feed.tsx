@@ -73,7 +73,9 @@ const getUserLocation = async (): Promise<GeolocationPosition> => {
             reject(new Error("Geolocation is not supported by your browser."));
         } else {
             navigator.geolocation.getCurrentPosition(resolve, reject, {
-                timeout: 10000,
+                enableHighAccuracy: false,
+                maximumAge: 5 * 60 * 1000,
+                timeout: 1500,
             });
         }
     });
@@ -98,7 +100,8 @@ export default function HomeFeed({
     sharedActiveStreams
 }: HomeFeedProps) {
     const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
-    const [forYouPosts, setForYouPosts] = useState<Post[]>([]);
+    const [rawForYouPosts, setRawForYouPosts] = useState<Post[]>([]);
+    const [pinnedPosts, setPinnedPosts] = useState<Post[]>([]);
     const [localActiveStreams, setLocalActiveStreams] = useState<any[]>([]);
     const activeStreams = (sharedActiveStreams ?? localActiveStreams).filter((s: any) => {
         if (s?.isHidden === true || s?.moderationStatus === 'hidden') return false;
@@ -283,27 +286,33 @@ export default function HomeFeed({
         if (!lastForYouDoc || isLoadingMore || !hasMoreForYou) return;
         setIsLoadingMore(true);
         try {
+            const maxAgeDate = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000);
             const nextQuery = query(
                 collection(db, "posts"),
                 where('groupId', '==', null),
                 orderBy("timestamp", "desc"),
+                where("timestamp", ">=", maxAgeDate),
                 startAfter(lastForYouDoc),
-                limit(15)
+                limit(12)
             );
-            const snap = await getDocs(nextQuery);
-            if (snap.empty) {
+            const timeoutPromise = new Promise<null>((resolve) =>
+                setTimeout(() => resolve(null), 6000)
+            );
+            const snap = await Promise.race([getDocs(nextQuery), timeoutPromise]);
+            if (!snap || snap.empty) {
                 setHasMoreForYou(false);
                 return;
             }
             const nextBatch = snap.docs.map(d => ({ id: d.id, ...d.data() } as Post));
             setLastForYouDoc(snap.docs[snap.docs.length - 1] || null);
-            setHasMoreForYou(snap.docs.length === 15);
+            setHasMoreForYou(snap.docs.length === 12);
             setExtraForYouPosts((prev) => {
                 const seen = new Set(prev.map(p => p.id));
                 return [...prev, ...nextBatch.filter(p => !seen.has(p.id))];
             });
         } catch (err) {
             console.warn("Load more posts error:", err);
+            setHasMoreForYou(false);
         } finally {
             setIsLoadingMore(false);
         }
@@ -322,32 +331,49 @@ export default function HomeFeed({
                     loadMoreForYouPosts();
                 }
             },
-            { rootMargin: '400px 0px' }
+            { rootMargin: '250px 0px' }
         );
         observer.observe(el);
         return () => observer.disconnect();
     }, [feedType, hasMoreForYou, isLoadingMore, loadMoreForYouPosts]);
 
-    // 1. Real-time "For You" feed — starts IMMEDIATELY on mount without waiting for followingUids,
-    // and only stays subscribed while the user is viewing the "For You" tab.
+    // Fetch pinned posts cleanly once so fresh curated/founder highlights always anchor the top
+    useEffect(() => {
+        let cancelled = false;
+        getDocs(query(collection(db, 'posts'), where('isPinned', '==', true), limit(5)))
+            .then((snap) => {
+                if (cancelled) return;
+                setPinnedPosts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Post)));
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    // 1. Real-time "For You" feed — decoupled from ranking dependencies so profile updates never re-subscribe/stall!
     useEffect(() => {
         if (feedType !== 'foryou') return;
-        if (forYouPosts.length === 0) setIsLoadingForYou(true);
+        if (rawForYouPosts.length === 0) setIsLoadingForYou(true);
+
+        const safetyTimer = setTimeout(() => {
+            setIsLoadingForYou(false);
+        }, 7000);
 
         const postsCollection = collection(db, "posts");
         const forYouQuery = query(
             postsCollection,
             where('groupId', '==', null),
             orderBy("timestamp", "desc"),
-            where("timestamp", ">=", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)),
-            limit(45)
+            where("timestamp", ">=", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)),
+            limit(20)
         );
 
         const unsubForYou = onSnapshot(forYouQuery, (querySnapshot) => {
+            clearTimeout(safetyTimer);
             const postList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
-            const sortedList = sortForYouPosts(postList);
             setLastForYouDoc(querySnapshot.docs[querySnapshot.docs.length - 1] || null);
-            setHasMoreForYou(querySnapshot.docs.length === 45);
+            setHasMoreForYou(querySnapshot.docs.length === 20);
 
             if (initialLoadRef.current && postList.length > forYouCountRef.current && forYouCountRef.current > 0) {
                 const diff = postList.length - forYouCountRef.current;
@@ -357,15 +383,31 @@ export default function HomeFeed({
             }
 
             forYouCountRef.current = postList.length;
-            setForYouPosts(sortedList);
+            setRawForYouPosts(postList);
             setIsLoadingForYou(false);
         }, (serverError: any) => {
+            clearTimeout(safetyTimer);
             console.error("For You listener error:", serverError);
             setIsLoadingForYou(false);
         });
 
-        return () => unsubForYou();
-    }, [feedType, sortForYouPosts]);
+        return () => {
+            clearTimeout(safetyTimer);
+            unsubForYou();
+        };
+    }, [feedType]);
+
+    const forYouPosts = React.useMemo(() => {
+        if (rawForYouPosts.length === 0 && pinnedPosts.length === 0) return [];
+        const seen = new Set<string>();
+        const merged: Post[] = [];
+        for (const p of [...pinnedPosts, ...rawForYouPosts]) {
+            if (!p?.id || seen.has(p.id)) continue;
+            seen.add(p.id);
+            merged.push(p);
+        }
+        return sortForYouPosts(merged);
+    }, [pinnedPosts, rawForYouPosts, sortForYouPosts]);
 
     // 2. Real-time "Following" feed — ONLY subscribes when the user activates the "Following" tab (cuts 50% feed reads)
     useEffect(() => {
@@ -471,15 +513,52 @@ export default function HomeFeed({
         setIsCreatingPost(true);
 
         try {
-            // Proactive Pre-Publish AI Content Safety Check
+            // Run safety pre-check (3.5s bound), cached geolocation (1.5s bound), and media compression+upload IN PARALLEL
             const pollCheckText = extraSettings?.poll
                 ? `${extraSettings.poll.question} ${(extraSettings.poll.options || []).map((o: any) => o.label).join(' ')}`
                 : '';
-            const safetyCheck = await runPrePublishSafetyCheck(
+
+            const safetyPromise = runPrePublishSafetyCheck(
                 'post',
                 `${newPostContent} ${pollCheckText}`.trim(),
                 Boolean(newPostMedia)
             );
+
+            const geoPromise: Promise<string | undefined> = (async () => {
+                try {
+                    const [location, { default: ngeohash }] = await Promise.all([
+                        getUserLocation(),
+                        import('ngeohash'),
+                    ]);
+                    return ngeohash.encode(location.coords.latitude, location.coords.longitude, 7);
+                } catch {
+                    return undefined;
+                }
+            })();
+
+            const mediaUploadPromise: Promise<{ url?: string; type?: 'image' | 'video' }> = (async () => {
+                if (!newPostMedia) return {};
+                const fileToUpload =
+                    newPostMedia.type === 'image'
+                        ? await compressImage(newPostMedia.file)
+                        : newPostMedia.file;
+                const storageRef = ref(
+                    storage,
+                    `posts/${currentUser.uid}/${Date.now()}_${fileToUpload.name}`
+                );
+                const snapshot = await uploadBytes(storageRef, fileToUpload, {
+                    contentType: fileToUpload.type || undefined,
+                });
+                const url = await getDownloadURL(snapshot.ref);
+                return { url, type: newPostMedia.type };
+            })();
+
+            const [safetyCheck, geohash, uploadedMedia] = await Promise.all([
+                safetyPromise,
+                geoPromise,
+                mediaUploadPromise,
+            ]);
+
             if (!safetyCheck.allowed) {
                 toast({
                     variant: 'destructive',
@@ -489,30 +568,8 @@ export default function HomeFeed({
                 return;
             }
 
-            let mediaUrl: string | undefined;
-            let mediaType: 'image' | 'video' | undefined;
-            let geohash: string | undefined;
-
-             try {
-                const [location, { default: ngeohash }] = await Promise.all([
-                    getUserLocation(),
-                    import('ngeohash'),
-                ]);
-                geohash = ngeohash.encode(location.coords.latitude, location.coords.longitude, 7);
-            } catch (locationError) {
-                console.warn("Could not get user location:", locationError);
-            }
-
-            if (newPostMedia) {
-                const fileToUpload = newPostMedia.type === 'image' 
-                    ? await compressImage(newPostMedia.file) 
-                    : newPostMedia.file;
-                
-                const storageRef = ref(storage, `posts/${currentUser.uid}/${Date.now()}_${fileToUpload.name}`);
-                const snapshot = await uploadBytes(storageRef, fileToUpload);
-                mediaUrl = await getDownloadURL(snapshot.ref);
-                mediaType = newPostMedia.type;
-            }
+            const mediaUrl = uploadedMedia.url;
+            const mediaType = uploadedMedia.type;
             
             const postData: any = {
                 author: {
@@ -591,7 +648,7 @@ export default function HomeFeed({
             const completePost = { ...postData, id: newPostRef.id };
             // Optimistically add to top of both feeds
             setFollowingPosts(prev => [completePost, ...prev]);
-            setForYouPosts(prev => [completePost, ...prev]);
+            setRawForYouPosts(prev => [completePost, ...prev]);
             setNewPostContent('');
             setNewPostMedia(null);
             setNewPostMusic(null);
@@ -798,7 +855,7 @@ export default function HomeFeed({
                     );
                     const mergedFeedPosts =
                         feedType === 'foryou' && !cleanTag
-                            ? sortForYouPosts([...activeDisplayPosts, ...filteredExtras])
+                            ? [...activeDisplayPosts, ...sortForYouPosts(filteredExtras)]
                             : activeDisplayPosts;
 
                     return (
@@ -838,8 +895,7 @@ export default function HomeFeed({
                         })}
 
                         {feedType === 'foryou' && !cleanTag && hasMoreForYou && (
-                            <div ref={loadMoreSentinelRef} className="pt-2 space-y-4">
-                                {isLoadingMore && <FeedCardSkeleton withMedia={false} />}
+                            <div ref={loadMoreSentinelRef} className="pt-2">
                                 <Button
                                     type="button"
                                     variant="outline"

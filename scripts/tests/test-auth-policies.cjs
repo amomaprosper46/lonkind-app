@@ -476,7 +476,7 @@ async function main() {
     assert(verifySrc.includes('decoded.phone_number !== normalized'), 'verify-otp must match verified Firebase phone_number');
     assert(verifySrc.includes('ACCOUNT_NOT_FOUND'), 'verify-otp must reject nonexistent accounts on sign-in');
 
-    const privacySrc = readSrc('src/app/privacy-policy/page.tsx');
+    const privacySrc = readSrc('src/app/privacy/page.tsx');
     assert(!/allowlist|smsRegionConfig/i.test(privacySrc), 'Privacy policy must never expose internal SMS allowlist settings');
 
     // Verify phone-verified users can claim referrals (while duplicate phones are blocked)
@@ -727,7 +727,7 @@ async function main() {
       homeFeedSrc.includes('handleNotInterested') &&
         homeFeedSrc.includes('recommendationTracker') &&
         homeFeedSrc.includes('.getProfile(') &&
-        homeFeedSrc.includes('limit(45)'),
+        homeFeedSrc.includes('limit(20)'),
       'HomeFeed personalization and candidate pool check failed'
     );
 
@@ -879,10 +879,48 @@ async function main() {
 
     const robotsSrc = readSrc('src/app/robots.ts');
     const sitemapSrc = readSrc('src/app/sitemap.ts');
-    for (const slug of ['/creators', '/live', '/communities', '/ai', '/posts']) {
+    const proxySrc = readSrc('src/proxy.ts');
+    const privacyRedirectSrc = readSrc('src/app/privacy-policy/page.tsx');
+    assert.strictEqual(
+      fs.existsSync(path.join(repoRoot, 'public/sitemap.xml')),
+      false,
+      'Static public/sitemap.xml must stay removed so dynamic src/app/sitemap.ts serves live'
+    );
+    assert.strictEqual(
+      fs.existsSync(path.join(repoRoot, 'public/robots.txt')),
+      false,
+      'Static public/robots.txt must stay removed so dynamic src/app/robots.ts serves live'
+    );
+    assert(
+      robotsSrc.includes("'/privacy'") &&
+        !robotsSrc.includes("'/privacy-policy'") &&
+        privacyRedirectSrc.includes("permanentRedirect('/privacy')") &&
+        proxySrc.includes("targetUrl.pathname = '/privacy'"),
+      '/privacy must be the single canonical Privacy Policy URL with /privacy-policy redirecting to it'
+    );
+    for (const slug of [
+      '/creators',
+      '/live',
+      '/communities',
+      '/ai',
+      '/posts',
+      '/download',
+      '/help',
+      '/support',
+      '/marketplace',
+      '/rules',
+      '/privacy',
+      '/terms',
+      '/refund-policy',
+      '/contact',
+    ]) {
       assert(robotsSrc.includes(`'${slug}'`), `robots.ts must allow ${slug}`);
       assert(sitemapSrc.includes(slug), `sitemap.ts must include ${slug}`);
     }
+    assert(
+      sitemapSrc.includes('priority: 0.3') && !sitemapSrc.includes('2026-11-28'),
+      'Legal pages must use lower sitemap priority (0.3) and dynamic dates (no hardcoded 2026-11-28)'
+    );
 
     const broadcastApiSrc = readSrc('src/app/api/admin/broadcast-message/route.ts');
     assert(
@@ -921,6 +959,123 @@ async function main() {
         messagingSrc.includes('rounded-none border-0 md:rounded-2xl md:border') &&
         socialDashSrc.includes('h-[100dvh] overflow-hidden'),
       'Messages workspace must lock outer viewport without scrolling 4-corner frame'
+    );
+  });
+
+  await runTest('30. CallView permission overlay layering, incomingCalls listener ordering, profile room parity & ICE handshake hold', async () => {
+    const permDialogSrc = readSrc('src/components/lonkind-permission-dialog.tsx');
+    const dialogUiSrc = readSrc('src/components/ui/dialog.tsx');
+    assert(
+      dialogUiSrc.includes('overlayClassName') &&
+        permDialogSrc.includes('z-[10050]') &&
+        permDialogSrc.includes('z-[10040]'),
+      'Permission dialog must render above full-screen z-[9999] CallView portal'
+    );
+
+    const callButtonSrc = readSrc('src/components/social/CallButton.tsx');
+    const callSetIdx = callButtonSrc.indexOf('await setDoc(incomingCallRef');
+    const activeSessionIdx = callButtonSrc.indexOf('setActiveSession({');
+    assert(
+      callSetIdx > -1 && activeSessionIdx > callSetIdx,
+      'CallButton must write incomingCalls doc before mounting CallView listener'
+    );
+
+    const profileClientSrc = readSrc('src/app/profile/[handle]/profile-page-client.tsx');
+    assert(
+      profileClientSrc.includes('isInitiator={true}') &&
+        profileClientSrc.includes('callDocPath=') &&
+        !profileClientSrc.includes("sort().join('_')"),
+      'Profile calls must use shared session roomId, isInitiator={true}, and callDocPath'
+    );
+
+    const callViewSrc = readSrc('src/components/social/call-view.tsx');
+    assert(
+      callViewSrc.includes('signalQueue') &&
+        callViewSrc.includes('triggerCallerIceRestart') &&
+        callViewSrc.includes('attachCallDocListener') &&
+        callViewSrc.includes('needsAudioUnlock'),
+      'CallView must serialize signaling snapshots, retry incomingCalls listener, support ICE restart & audio unlock'
+    );
+  });
+
+  await runTest('31. Feed freshness/pinned highlights, filler suppression, non-overlapping video header & mobile labels hold', async () => {
+    const now = Date.now();
+    assert.strictEqual(feedRanking.isLowQualityTestOrFillerPost({ id: 'q1', content: 'Hey wassup', reactions: {}, comments: 0 }), true);
+    assert.strictEqual(feedRanking.isLowQualityTestOrFillerPost({ id: 'q2', content: 'HELLO comment salver', reactions: {}, comments: 0 }), true);
+    assert.strictEqual(feedRanking.isLowQualityTestOrFillerPost({ id: 'q3', content: 'Who is the onwer of this app', reactions: {}, comments: 0 }), true);
+    assert.strictEqual(
+      feedRanking.isLowQualityTestOrFillerPost({
+        id: 'pinned_1',
+        content: 'Welcome to Lonkind Live!',
+        isPinned: true,
+        reactions: {},
+        comments: 0,
+      }),
+      false
+    );
+
+    const ranked = feedRanking.rankAndDiversifyForYouFeed(
+      [
+        { id: 'old_test', author: { uid: 'u1' }, content: 'Hey wassup', reactions: {}, comments: 0, timestamp: now - 200 * 86400 * 1000 },
+        { id: 'stale_post', author: { uid: 'u2' }, content: 'Older post from many months back with medium text length here', reactions: { like: 3 }, comments: 1, timestamp: now - 180 * 86400 * 1000 },
+        { id: 'fresh_post', author: { uid: 'u3' }, content: 'Fresh afternoon live music hangout starting soon!', reactions: { like: 1 }, comments: 0, timestamp: now - 3600 * 1000 },
+        { id: 'pinned_post', author: { uid: 'mow' }, content: 'Welcome to Lonkind — pinned community highlight!', isPinned: true, reactions: { like: 1 }, comments: 0, timestamp: now - 10 * 86400 * 1000 },
+      ],
+      { nowMs: now }
+    );
+    assert(!ranked.some((p) => p.id === 'old_test'), 'Low-quality test filler must be suppressed when fresh posts exist');
+    assert.strictEqual(ranked[0].id, 'pinned_post', 'Pinned post must anchor at top of For You');
+    assert.strictEqual(ranked[1].id, 'fresh_post', 'Fresh post must rank ahead of 6-month stale post');
+
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    assert(
+      homeFeedSrc.includes('rawForYouPosts') &&
+        homeFeedSrc.includes('pinnedPosts') &&
+        homeFeedSrc.includes('timeoutPromise') &&
+        !homeFeedSrc.includes('{isLoadingMore && <FeedCardSkeleton'),
+      'HomeFeed must decouple snapshot listener, load pinned posts, bound pagination, and avoid bottom skeleton stalls'
+    );
+
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    assert(
+      postCardSrc.includes('tabular-nums') &&
+        postCardSrc.includes('Pin to Top of Feed') &&
+        postCardSrc.includes('relative z-0 isolate bg-black overflow-hidden'),
+      'PostCard must show counts, support admin Pin toggle, and isolate video stacking'
+    );
+
+    const dashSrc = readSrc('src/components/social/social-dashboard.tsx');
+    assert(
+      dashSrc.includes('z-[70] isolate') &&
+        dashSrc.includes('placeholder="Search Lonkind"') &&
+        dashSrc.includes('label="Market"') &&
+        dashSrc.includes('whitespace-nowrap'),
+      'Dashboard must use opaque z-[70] header, concise search placeholder, and non-truncated mobile nav labels'
+    );
+  });
+
+  await runTest('32. Parallel post upload speedup & click-video-to-enlarge theater viewer hold', async () => {
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    const preCheckSrc = readSrc('src/lib/pre-publish-moderation-client.ts');
+    const compressionSrc = readSrc('src/lib/image-compression.ts');
+
+    assert(
+      homeFeedSrc.includes('safetyPromise') &&
+        homeFeedSrc.includes('geoPromise') &&
+        homeFeedSrc.includes('mediaUploadPromise') &&
+        homeFeedSrc.includes('timeout: 1500'),
+      'HomeFeed handleCreatePost must run safety check, fast cached geolocation, and media upload in parallel'
+    );
+    assert(preCheckSrc.includes('3500') && preCheckSrc.includes('AbortController'), 'Pre-publish safety check must bound slow responses with 3.5s AbortController');
+    assert(compressionSrc.includes('createObjectURL') && compressionSrc.includes('350 * 1024'), 'compressImage must use fast objectURL & skip small photos');
+
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    assert(
+      postCardSrc.includes('openExpandedVideo') &&
+        postCardSrc.includes('isVideoExpanded') &&
+        postCardSrc.includes('bottom-12') &&
+        postCardSrc.includes('createPortal('),
+      'PostCard must let users tap anywhere above controls on a feed video to open the full theater viewer'
     );
   });
 

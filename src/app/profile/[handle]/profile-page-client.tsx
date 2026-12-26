@@ -85,7 +85,12 @@ function UserProfilePageInner({
 
     const [selectedPostForComments, setSelectedPostForComments] = useState<Post | null>(null);
 
-    const [callState, setCallState] = useState<{ active: boolean, type: 'audio' | 'video' }>({ active: false, type: 'video' });
+    const [callState, setCallState] = useState<{
+        active: boolean;
+        type: 'audio' | 'video';
+        roomId?: string;
+        callDocId?: string;
+    }>({ active: false, type: 'video' });
 
      useEffect(() => {
         if (!loggedInUser) {
@@ -594,29 +599,44 @@ function UserProfilePageInner({
         }
     };
     
-    const handleStartCall = (type: 'audio' | 'video') => {
-        setCallState({ active: true, type });
-        if (currentUser && profileUser && currentUser.uid !== profileUser.uid) {
-            const roomId = [currentUser.uid, profileUser.uid].sort().join('_');
-            const incomingCallDocId = roomId.replace(/[^a-zA-Z0-9_]/g, '_');
-            setDoc(doc(db, 'users', profileUser.uid, 'incomingCalls', incomingCallDocId), {
-                roomId,
+    const handleStartCall = async (type: 'audio' | 'video') => {
+        if (!currentUser || !profileUser || currentUser.uid === profileUser.uid) return;
+        const baseRoomId = [currentUser.uid, profileUser.uid].sort().join('_call_');
+        const sessionRoomId = `${baseRoomId}_${Date.now()}`;
+        const incomingCallDocId = baseRoomId.replace(/[^a-zA-Z0-9_]/g, '_');
+
+        try {
+            await setDoc(doc(db, 'users', profileUser.uid, 'incomingCalls', incomingCallDocId), {
+                roomId: sessionRoomId,
+                baseRoomId,
                 callType: type,
                 callerUid: currentUser.uid,
                 callerName: currentUser.name || 'Lonkind Member',
                 callerAvatar: currentUser.avatarUrl || '',
                 status: 'ringing',
                 createdAt: serverTimestamp(),
-            }).catch(() => {});
+                updatedAt: serverTimestamp(),
+            });
+            setCallState({ active: true, type, roomId: sessionRoomId, callDocId: incomingCallDocId });
+        } catch (err) {
+            console.error('Failed to initiate call:', err);
+            toast({
+                variant: 'destructive',
+                title: 'Call Could Not Ring',
+                description: 'Could not reach this user right now. Please try again.',
+            });
         }
     };
 
     const handleEndCall = () => {
+        const closingDocId = callState.callDocId;
         setCallState({ active: false, type: 'video' });
-        if (currentUser && profileUser) {
-            const roomId = [currentUser.uid, profileUser.uid].sort().join('_');
-            const incomingCallDocId = roomId.replace(/[^a-zA-Z0-9_]/g, '_');
-            deleteDoc(doc(db, 'users', profileUser.uid, 'incomingCalls', incomingCallDocId)).catch(() => {});
+        if (currentUser && profileUser && closingDocId) {
+            const callRef = doc(db, 'users', profileUser.uid, 'incomingCalls', closingDocId);
+            updateDoc(callRef, { status: 'ended', endedAt: serverTimestamp() }).catch(() => {});
+            setTimeout(() => {
+                deleteDoc(callRef).catch(() => {});
+            }, 1000);
         }
     };
 
@@ -822,11 +842,13 @@ function UserProfilePageInner({
                     currentUser={currentUser}
                 />
             )}
-            {callState.active && loggedInUser && (
+            {callState.active && loggedInUser && callState.roomId && (
                 <CallView 
-                    roomId={[loggedInUser.uid, profileUser.uid].sort().join('_call_')}
+                    roomId={callState.roomId}
                     userId={loggedInUser.uid}
                     userName={currentUser?.name || loggedInUser.displayName || 'User'}
+                    isInitiator={true}
+                    callDocPath={callState.callDocId ? { targetUserId: profileUser.uid, callDocId: callState.callDocId } : undefined}
                     callTargetUser={{
                         uid: profileUser.uid,
                         name: profileUser.name,

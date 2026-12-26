@@ -85,10 +85,10 @@ export function proxy(req: NextRequest) {
     if (isLegacyOrWwwHost || isInsecureProdHttp) {
       return applySecurityHeaders(NextResponse.redirect(`https://lonkind.com${pathname}${search}`, 301));
     }
-    // Canonicalize /privacy alias to /privacy-policy so links to /privacy never 404
-    if (pathname === '/privacy' || pathname === '/privacy/') {
+    // Redirect legacy /privacy-policy alias permanently to canonical /privacy
+    if (pathname === '/privacy-policy' || pathname === '/privacy-policy/') {
       const targetUrl = req.nextUrl.clone();
-      targetUrl.pathname = '/privacy-policy';
+      targetUrl.pathname = '/privacy';
       return applySecurityHeaders(NextResponse.redirect(targetUrl, 301));
     }
   }

@@ -106,7 +106,7 @@ const MobileNavItem = ({
                 <Icon className={cn("h-5 w-5 transition-transform duration-150", active ? "scale-110" : "scale-100")} />
                 {badge}
             </div>
-            <span className={cn("text-[10px] leading-none tracking-tight truncate max-w-full px-0.5", active ? "font-bold text-indigo-400" : "font-medium")}>
+            <span className={cn("text-[10px] leading-tight tracking-tight whitespace-nowrap", active ? "font-bold text-indigo-400" : "font-medium")}>
                 {label}
             </span>
         </div>
@@ -1635,7 +1635,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             <DeviceApprovalPrompt uid={currentUser?.uid} />
             {/* Mobile Fullscreen Header (Only shows when in a feature like Messages, Profile, Settings) */}
             {isMobileFullscreenFeature && (
-                <div className="md:hidden sticky top-0 z-50 w-full bg-background/95 backdrop-blur-xl border-b border-border/60 flex items-center h-14 px-4 shadow-sm">
+                <div className="md:hidden sticky top-0 z-[70] isolate w-full bg-background border-b border-border/60 flex items-center h-14 px-4 shadow-sm">
                     <Button variant="ghost" size="icon" onClick={() => changeView('home')} className="mr-3 -ml-2 h-9 w-9 text-slate-400 hover:text-foreground">
                         <ArrowLeft className="h-5 w-5" />
                     </Button>
@@ -1651,7 +1651,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
             {/* Navigation Header (Hidden on Mobile if Fullscreen Feature) */}
             <header className={cn(
-                "sticky top-0 z-40 w-full border-b border-border/60 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60",
+                "sticky top-0 z-[70] isolate w-full border-b border-border/60 bg-background shadow-sm",
                 isMobileFullscreenFeature ? "hidden md:block" : "block"
             )}>
                 <div className="container max-w-7xl mx-auto h-16 flex items-center justify-between px-4 gap-4">
@@ -1669,11 +1669,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     </div>
 
                     {/* Global OmniSearch Bar */}
-                    <div ref={searchContainerRef} className="flex relative flex-1 max-w-md mx-2 md:mx-6">
+                    <div ref={searchContainerRef} className="flex relative flex-1 max-w-md mx-1.5 sm:mx-2 md:mx-6">
                         <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                         <Input
                             id="omni-search-input"
-                            placeholder="Search accounts, posts, #hashtags, or topics..."
+                            placeholder="Search Lonkind"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             onFocus={() => setIsSearchFocused(true)}
@@ -2468,7 +2468,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     aria-label="Primary mobile navigation"
                     className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-background/95 backdrop-blur-xl border-t border-border/60 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] pb-[env(safe-area-inset-bottom)]"
                 >
-                    <div className="grid grid-cols-5 items-center max-w-md mx-auto px-2 h-16">
+                    <div className="grid grid-cols-5 items-center max-w-md mx-auto px-1 h-16">
                         <MobileNavItem
                             icon={Home}
                             label="Home"
@@ -2491,7 +2491,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         />
                         <MobileNavItem
                             icon={Store}
-                            label="Marketplace"
+                            label="Market"
                             active={false}
                             href="/marketplace"
                         />
