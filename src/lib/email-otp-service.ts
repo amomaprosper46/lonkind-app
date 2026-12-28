@@ -4,6 +4,7 @@ import { adminDb } from '@/lib/firebase-admin';
 import {
   renderOtpVerificationEmail,
   renderSecurityNotificationEmail,
+  renderWelcomeEmail,
   type EmailOtpPurpose,
   type SecurityAlertType,
 } from '@/lib/email-templates';
@@ -177,6 +178,41 @@ export async function sendSecurityAlertEmail(params: {
     return sent.ok;
   } catch (err) {
     console.error('[EmailOTP] Security alert email error:', (err as any)?.message || 'unknown');
+    return false;
+  }
+}
+
+export async function sendWelcomeEmail(params: {
+  to: string;
+  recipientName?: string;
+  handle?: string;
+}): Promise<boolean> {
+  try {
+    const cleanEmail = String(params.to || '').trim().toLowerCase();
+    if (
+      !cleanEmail ||
+      !cleanEmail.includes('@') ||
+      cleanEmail.endsWith('.local') ||
+      cleanEmail.endsWith('@phone.lonkind.com') ||
+      cleanEmail.endsWith('@example.com')
+    ) {
+      return false;
+    }
+
+    const rendered = renderWelcomeEmail({
+      recipientName: params.recipientName,
+      handle: params.handle,
+    });
+
+    const sent = await sendViaResend({
+      to: cleanEmail,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+    return sent.ok;
+  } catch (err) {
+    console.error('[WelcomeEmail] Delivery error:', (err as any)?.message || 'unknown');
     return false;
   }
 }

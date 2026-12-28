@@ -37,7 +37,7 @@ const ENGAGEMENT_RATE_LIMITS: Record<
 > = {
   follow: { maxRequests: 15, windowMs: 10 * 60 * 1000 },
   like: { maxRequests: 40, windowMs: 60 * 1000 },
-  view: { maxRequests: 30, windowMs: 60 * 1000 },
+  view: { maxRequests: 120, windowMs: 60 * 1000 },
 };
 
 const SCRIPT_CLIENT_UA_RE =

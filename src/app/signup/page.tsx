@@ -73,9 +73,17 @@ export default function SignUpPage() {
           data.isAdmin === true ||
           String(data.handle || '').toLowerCase() === 'mow';
         const hasVerifiedEmail = Boolean(latestEmailVerified || data.emailVerified === true);
+        const hasVerifiedPhone = Boolean(data.phoneVerified === true);
 
-        // Enforce server-side 6-digit Gmail OTP verification; phone OTP is only required later for payouts/Settings
-        if (user.email && !hasVerifiedEmail && !isSuperAdmin && data.emailVerified === false) {
+        // Enforce server-side 6-digit email OTP verification for email-primary accounts;
+        // phone-verified signups with an optional suggested email proceed straight in.
+        if (
+          !hasVerifiedPhone &&
+          user.email &&
+          !hasVerifiedEmail &&
+          !isSuperAdmin &&
+          data.emailVerified === false
+        ) {
           setNeedsEmailStep(true);
         } else {
           router.replace('/');

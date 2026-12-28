@@ -6,14 +6,17 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, Video, MoreHorizontal, Reply, X, SmilePlus } from 'lucide-react';
+import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, Video, MoreHorizontal, Reply, X, SmilePlus, Users } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
+import CreateGroupDialog from './create-group-dialog';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { compressImage } from '@/lib/image-compression';
 import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import { formatDistanceToNow } from 'date-fns';
-import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, deleteField, arrayUnion, writeBatch } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, deleteField, arrayUnion, increment, writeBatch } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 // duplicate arrayUnion import removed
 import { CallButton } from '@/components/social/CallButton';
@@ -246,6 +249,7 @@ interface Message {
 interface MessagingViewProps {
     initialConversationId?: string;
     currentUser?: any;
+    onOpenGroup?: (groupId: string) => void;
 }
 
 
@@ -498,9 +502,16 @@ function MessageBubble({
   );
 }
 
-export default function MessagingView({ initialConversationId }: MessagingViewProps) {
+export default function MessagingView({ initialConversationId, currentUser, onOpenGroup }: MessagingViewProps) {
     const [user, loadingAuth] = useAuthState(auth);
     const [conversations, setConversations] = useState<Conversation[]>([]);
+    const [messageSearchQuery, setMessageSearchQuery] = useState('');
+    const [isGroupsModalOpen, setIsGroupsModalOpen] = useState(false);
+    const [groupSearchQuery, setGroupSearchQuery] = useState('');
+    const [availableGroups, setAvailableGroups] = useState<Array<{ id: string; name: string; description: string; memberCount: number; members: string[] }>>([]);
+    const [isLoadingGroups, setIsLoadingGroups] = useState(false);
+    const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
+    const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
     const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [newMessage, setNewMessage] = useState('');
@@ -727,6 +738,56 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
             window.removeEventListener('popstate', handlePopState);
         };
     }, []);
+
+    useEffect(() => {
+        if (!isGroupsModalOpen || !user) return;
+        setIsLoadingGroups(true);
+        const groupsQ = query(collection(db, 'groups'), orderBy('memberCount', 'desc'), limit(40));
+        const unsub = onSnapshot(
+            groupsQ,
+            (snap) => {
+                setAvailableGroups(
+                    snap.docs.map((d) => {
+                        const data = d.data() || {};
+                        return {
+                            id: d.id,
+                            name: String(data.name || 'Group'),
+                            description: String(data.description || ''),
+                            memberCount: Number(data.memberCount || 0),
+                            members: Array.isArray(data.members) ? data.members : [],
+                        };
+                    })
+                );
+                setIsLoadingGroups(false);
+            },
+            () => setIsLoadingGroups(false)
+        );
+        return () => unsub();
+    }, [isGroupsModalOpen, user]);
+
+    const handleJoinOrOpenGroup = async (group: { id: string; name: string; members: string[] }) => {
+        if (!user) return;
+        setJoiningGroupId(group.id);
+        try {
+            if (!group.members.includes(user.uid)) {
+                await updateDoc(doc(db, 'groups', group.id), {
+                    members: arrayUnion(user.uid),
+                    memberCount: increment(1),
+                });
+                toast({ title: 'Joined Group', description: `Welcome to ${group.name}!` });
+            }
+            setIsGroupsModalOpen(false);
+            if (onOpenGroup) {
+                onOpenGroup(group.id);
+            } else if (typeof window !== 'undefined') {
+                window.location.href = `/?view=group-details&groupId=${encodeURIComponent(group.id)}`;
+            }
+        } catch {
+            toast({ variant: 'destructive', title: 'Error', description: 'Could not open group right now.' });
+        } finally {
+            setJoiningGroupId(null);
+        }
+    };
 
     // Decrypt incoming messages & immediately mark unread incoming messages as SEEN (read: true)
     const activeConvoId = activeConversation?.id || null;
@@ -1312,9 +1373,27 @@ const handleSendMessage = async () => {
                 {/* Conversation List */}
                 <div className={cn("border-r flex flex-col min-h-0 h-full transition-all", selectedConversation ? "hidden md:flex md:w-1/3" : "w-full md:w-1/3")}>
                     <CardHeader className="p-4 border-b shrink-0">
-                         <div className="relative">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-                            <Input placeholder="Search messages" className="pl-10" />
+                         <div className="flex items-center gap-2">
+                            <div className="relative flex-1">
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
+                                <Input
+                                    placeholder="Search messages"
+                                    value={messageSearchQuery}
+                                    onChange={(e) => setMessageSearchQuery(e.target.value)}
+                                    className="pl-10"
+                                />
+                            </div>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                onClick={() => setIsGroupsModalOpen(true)}
+                                title="Search existing groups or create group"
+                                aria-label="Search or create group"
+                                className="h-10 w-10 shrink-0 rounded-xl border-border/80 hover:border-primary/50"
+                            >
+                                <Users className="h-4 w-4 text-primary" />
+                            </Button>
                         </div>
                     </CardHeader>
                      <ScrollArea className="flex-1 min-h-0 overscroll-y-contain touch-pan-y">
@@ -1337,7 +1416,17 @@ const handleSendMessage = async () => {
                                 <p className="text-xs">Start a chat from a user's profile.</p>
                             </div>
                         ) : (
-                            conversations.map(convo => {
+                            conversations
+                                .filter((convo) => {
+                                    const q = messageSearchQuery.trim().toLowerCase();
+                                    if (!q) return true;
+                                    const other = getOtherParticipant(convo);
+                                    const name = (other?.name || '').toLowerCase();
+                                    const handle = (other?.handle || '').toLowerCase();
+                                    const last = lastMessageText(convo).toLowerCase();
+                                    return name.includes(q) || handle.includes(q) || last.includes(q);
+                                })
+                                .map(convo => {
                                 const otherUser = getOtherParticipant(convo);
                                 if (!otherUser) return null;
 
@@ -1572,6 +1661,137 @@ const handleSendMessage = async () => {
                     )}
                 </div>
             </Card>
+
+            {/* Groups Discovery & Create Group Modal from Messages Header */}
+            <Dialog open={isGroupsModalOpen} onOpenChange={setIsGroupsModalOpen}>
+                <DialogContent className="sm:max-w-md rounded-2xl">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Users className="h-5 w-5 text-primary" />
+                            Groups
+                        </DialogTitle>
+                        <DialogDescription>
+                            Do you search existing groups? Find a community below or{' '}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsGroupsModalOpen(false);
+                                    setIsCreateGroupOpen(true);
+                                }}
+                                className="underline underline-offset-4 font-semibold text-primary hover:text-primary/80 cursor-pointer"
+                            >
+                                Create group
+                            </button>
+                            .
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-3 pt-1">
+                        <div className="relative">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input
+                                placeholder="Search existing groups..."
+                                value={groupSearchQuery}
+                                onChange={(e) => setGroupSearchQuery(e.target.value)}
+                                className="pl-9"
+                            />
+                        </div>
+
+                        <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                            {isLoadingGroups ? (
+                                <div className="flex items-center justify-center py-6">
+                                    <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                                </div>
+                            ) : (() => {
+                                const q = groupSearchQuery.trim().toLowerCase();
+                                const filtered = q
+                                    ? availableGroups.filter(
+                                          (g) =>
+                                              g.name.toLowerCase().includes(q) ||
+                                              g.description.toLowerCase().includes(q)
+                                      )
+                                    : availableGroups;
+                                if (filtered.length === 0) {
+                                    return (
+                                        <p className="text-center text-xs text-muted-foreground py-6">
+                                            No existing groups match &ldquo;{groupSearchQuery || 'your search'}&rdquo;.
+                                        </p>
+                                    );
+                                }
+                                return filtered.map((group) => {
+                                    const isMember = Boolean(user && group.members.includes(user.uid));
+                                    return (
+                                        <div
+                                            key={group.id}
+                                            className="flex items-center justify-between gap-3 rounded-xl border border-border/70 p-3 hover:bg-muted/40 transition-colors"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2">
+                                                    <p className="text-sm font-bold truncate">{group.name}</p>
+                                                    <Badge variant="secondary" className="text-[10px] shrink-0">
+                                                        {group.memberCount} members
+                                                    </Badge>
+                                                </div>
+                                                <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
+                                                    {group.description}
+                                                </p>
+                                            </div>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={isMember ? 'secondary' : 'default'}
+                                                disabled={joiningGroupId === group.id}
+                                                onClick={() => handleJoinOrOpenGroup(group)}
+                                                className="rounded-lg shrink-0 text-xs font-semibold"
+                                            >
+                                                {joiningGroupId === group.id ? (
+                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                ) : isMember ? (
+                                                    'Open'
+                                                ) : (
+                                                    'Join'
+                                                )}
+                                            </Button>
+                                        </div>
+                                    );
+                                });
+                            })()}
+                        </div>
+
+                        <div className="pt-2 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
+                            <span>Want to start your own community?</span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsGroupsModalOpen(false);
+                                    setIsCreateGroupOpen(true);
+                                }}
+                                className="underline underline-offset-4 font-bold text-primary hover:text-primary/80 cursor-pointer"
+                            >
+                                Create group
+                            </button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {user && (
+                <CreateGroupDialog
+                    isOpen={isCreateGroupOpen}
+                    onOpenChange={setIsCreateGroupOpen}
+                    currentUser={
+                        (currentUser || {
+                            uid: user.uid,
+                            name: user.displayName || 'Creator',
+                            handle: 'creator',
+                            avatarUrl: user.photoURL || '',
+                        }) as any
+                    }
+                    onGroupCreated={(groupId) => {
+                        onOpenGroup?.(groupId);
+                    }}
+                />
+            )}
         </main>
     );
 }

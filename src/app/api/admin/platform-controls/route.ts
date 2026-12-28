@@ -15,7 +15,7 @@ import {
 } from '@/lib/security-shield';
 import {
   clearSupportForwardEmailCache,
-  getConfiguredSupportForwardEmail,
+  getSupportRoutingConfig,
   sendAdminAlertEmail,
 } from '@/lib/admin-alert-email';
 import {
@@ -33,13 +33,13 @@ async function verifyLonkindAdmin(req: NextRequest): Promise<{ uid: string; emai
 
 export async function GET() {
   try {
-    const [eventsSnap, giftOverridesSnap, payoutControlsSnap, supportAutoresponder, forwardToEmail] =
+    const [eventsSnap, giftOverridesSnap, payoutControlsSnap, supportAutoresponder, supportRouting] =
       await Promise.all([
         adminDb.collection('platform_settings').doc('events').get(),
         adminDb.collection('platform_settings').doc('gift_overrides').get(),
         adminDb.collection('platform_settings').doc('payout_controls').get(),
         getSupportAutoresponderConfig(),
-        getConfiguredSupportForwardEmail(),
+        getSupportRoutingConfig(),
       ]);
 
     return NextResponse.json({
@@ -59,7 +59,7 @@ export async function GET() {
           }
         : { payoutsFrozen: false, freezeReason: '' },
       supportAutoresponder,
-      supportRouting: { forwardToEmail },
+      supportRouting,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Failed to load platform controls' }, { status: 500 });
@@ -528,6 +528,7 @@ export async function POST(req: NextRequest) {
       const nextEmail = String(body.forwardToEmail || '')
         .trim()
         .toLowerCase();
+      const alsoDeliverToSupport = Boolean(body.alsoDeliverToSupport);
       if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
         return NextResponse.json(
           { error: 'Please enter a valid active destination email address.' },
@@ -538,6 +539,8 @@ export async function POST(req: NextRequest) {
       await adminDb.collection('platform_settings').doc('support_routing').set(
         {
           forwardToEmail: nextEmail,
+          alsoDeliverToSupport,
+          supportEmailRenewed: alsoDeliverToSupport,
           updatedAt: FieldValue.serverTimestamp(),
           updatedBy: adminUser.uid,
         },
@@ -547,8 +550,10 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        supportRouting: { forwardToEmail: nextEmail },
-        message: `All support tickets & replies now redirect directly to ${nextEmail}.`,
+        supportRouting: { forwardToEmail: nextEmail, alsoDeliverToSupport },
+        message: alsoDeliverToSupport
+          ? `Support & Admin alerts deliver to ${nextEmail} AND support@lonkind.com.`
+          : `All support tickets & Admin 2FA codes redirect directly to ${nextEmail}.`,
       });
     }
 

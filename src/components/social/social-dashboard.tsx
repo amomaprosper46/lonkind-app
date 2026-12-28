@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef, Suspense, useTransition } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords, Volume2, VolumeX, RefreshCw } from 'lucide-react';
+import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords, Volume2, VolumeX, RefreshCw, X } from 'lucide-react';
 import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import type { Post, ReactionType } from './post-card';
 import { Input } from '@/components/ui/input';
@@ -239,6 +240,7 @@ export interface Notification {
     fromUser?: NotificationFromUser;
     title?: string;
     postId?: string;
+    commentId?: string;
     reactionType?: ReactionType;
     commentText?: string;
     timestamp: any;
@@ -466,6 +468,17 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   }, []);
   
   const [selectedPostForComments, setSelectedPostForComments] = useState<Post | null>(null);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
+  const [topBannerAlert, setTopBannerAlert] = useState<{
+    id: string;
+    title: string;
+    description: string;
+    avatarUrl?: string;
+    category: 'message' | 'comment' | 'follow' | 'reaction' | 'live' | 'general';
+    notification?: Partial<Notification>;
+    fcmData?: Record<string, string>;
+  } | null>(null);
+  const topBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sentFriendRequests, setSentFriendRequests] = useState<Set<string>>(new Set());
 
   const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
@@ -521,6 +534,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     const groupId = searchParams.get('groupId');
     const tag = searchParams.get('hashtag') || searchParams.get('tag');
     const postParam = searchParams.get('post');
+    const commentIdParam = searchParams.get('commentId');
     const liveHost = searchParams.get('live') || searchParams.get('host');
     const scheduleId = searchParams.get('scheduleId');
 
@@ -582,6 +596,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
       setCurrentView('group-details');
     }
     if (postParam) {
+      setHighlightedCommentId(commentIdParam || null);
       getDoc(doc(db, 'posts', postParam))
         .then((snap) => {
           if (snap.exists() && snap.data()?.isHidden !== true && snap.data()?.isDeleted !== true) {
@@ -750,6 +765,36 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         return () => window.removeEventListener('lonkind:hashtag-search', handleHashtagSearch);
     }, []);
     
+  const showTopPhoneBanner = useCallback(
+    (payload: {
+      id: string;
+      title: string;
+      description: string;
+      avatarUrl?: string;
+      category: 'message' | 'comment' | 'follow' | 'reaction' | 'live' | 'general';
+      notification?: Partial<Notification>;
+      fcmData?: Record<string, string>;
+    }) => {
+      if (topBannerTimerRef.current) {
+        clearTimeout(topBannerTimerRef.current);
+      }
+      setTopBannerAlert(payload);
+      topBannerTimerRef.current = setTimeout(() => {
+        setTopBannerAlert((prev) => (prev?.id === payload.id ? null : prev));
+      }, 6500);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (topBannerTimerRef.current) clearTimeout(topBannerTimerRef.current);
+    };
+  }, []);
+
+  const showTopBannerRef = useRef(showTopPhoneBanner);
+  showTopBannerRef.current = showTopPhoneBanner;
+
     useEffect(() => {
         if (!currentUser?.uid) return;
         let cancelled = false;
@@ -767,8 +812,27 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         const notifTimer = setTimeout(async () => {
             if (!cancelled && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
                 requestNotificationPermission(currentUser.uid);
-                unsubForeground = await setupForegroundMessageListener((title, body) => {
-                    toast({ title, description: body });
+                unsubForeground = await setupForegroundMessageListener((title, body, data) => {
+                    const msgType = data?.type || '';
+                    const category =
+                        msgType === 'new_message'
+                            ? 'message'
+                            : msgType === 'new_comment'
+                            ? 'comment'
+                            : msgType === 'new_follower' || msgType === 'friend_request' || msgType === 'friend_request_accepted' || msgType === 'follow_request_accepted'
+                            ? 'follow'
+                            : msgType === 'new_reaction' || msgType === 'new_like'
+                            ? 'reaction'
+                            : msgType === 'scheduled_live_started'
+                            ? 'live'
+                            : 'general';
+                    showTopBannerRef.current({
+                        id: data?.notificationId || `fcm-${Date.now()}`,
+                        title,
+                        description: body,
+                        category,
+                        fcmData: data,
+                    });
                 });
             }
         }, 2000);
@@ -799,25 +863,32 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 const actor = latest.fromUser?.name || 'Lonkind';
                 let title = 'New Notification';
                 let description = latest.message || 'You have a new update on Lonkind.';
+                let category: 'message' | 'comment' | 'follow' | 'reaction' | 'live' | 'general' = 'general';
 
                 if (latest.type === 'new_reaction') {
                     title = 'New Reaction';
                     description = `${actor} reacted to your post.`;
+                    category = 'reaction';
                 } else if (latest.type === 'new_comment') {
                     title = `${actor} commented`;
                     description = latest.commentText ? `"${latest.commentText.slice(0, 70)}"` : 'Commented on your post.';
+                    category = 'comment';
                 } else if (latest.type === 'new_follower') {
                     title = 'New Follower';
                     description = `${actor} started following you.`;
+                    category = 'follow';
                 } else if (latest.type === 'friend_request') {
-                    title = 'Friend Request';
-                    description = `${actor} sent you a friend request.`;
+                    title = 'Follow Request';
+                    description = `${actor} sent you a follow request.`;
+                    category = 'follow';
                 } else if (latest.type === 'friend_request_accepted' || latest.type === 'follow_request_accepted') {
-                    title = 'Request Accepted';
-                    description = `${actor} accepted your request.`;
+                    title = 'Follow Request Accepted';
+                    description = `${actor} accepted your follow request.`;
+                    category = 'follow';
                 } else if (latest.type === 'new_message') {
                     title = `New message from ${actor}`;
                     description = latest.messageSnippet ? `"${latest.messageSnippet.slice(0, 70)}"` : 'Sent you a message.';
+                    category = 'message';
                 } else if (latest.type === 'payout_approved') {
                     title = 'Payout Approved';
                     description = `Your payout of ${latest.currency || 'NGN'} ${latest.amount?.toLocaleString() || ''} has been processed.`;
@@ -827,16 +898,25 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 } else if (latest.type === 'scheduled_live_started') {
                     title = `${actor} is LIVE now`;
                     description = latest.streamTitle || 'Tap to join the broadcast!';
+                    category = 'live';
                 } else if (latest.type === 'group_post') {
                     title = latest.groupName || 'Group Update';
                     description = `${actor} posted in ${latest.groupName || 'your group'}.`;
                 } else if (latest.type === 'admin_broadcast') {
                     title = latest.title || `Announcement from ${actor}`;
                     description = (latest.message || '').slice(0, 120) || 'Tap to view the message.';
+                    category = 'message';
                 }
 
                 void playNotificationSound({ dedupeKey: latest.id });
-                toast({ title, description });
+                showTopBannerRef.current({
+                    id: latest.id,
+                    title,
+                    description,
+                    avatarUrl: latest.fromUser?.avatarUrl,
+                    category,
+                    notification: latest,
+                });
             }
         });
 
@@ -1067,7 +1147,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                             authorUid,
                             'New Reaction!',
                             `${currentUser.name} reacted to your post.`,
-                            { url: '/?view=home', type: 'new_reaction' }
+                            { url: `/?view=home&post=${encodeURIComponent(postId)}`, type: 'new_reaction', postId }
                         ).catch(console.error);
                     }
                 }
@@ -1138,6 +1218,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     type: 'new_comment',
                     fromUser: { name: currentUser.name, handle: currentUser.handle, avatarUrl: currentUser.avatarUrl, uid: currentUser.uid },
                     postId: postId,
+                    commentId: newCommentRef.id,
                     postAuthorHandle: postData.author.handle,
                     commentText: commentText.substring(0, 100), // Store a snippet
                     timestamp: serverTimestamp(),
@@ -1149,7 +1230,12 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     authorUid,
                     `${currentUser.name} commented on your post`,
                     commentText.length > 50 ? commentText.substring(0, 50) + '...' : commentText,
-                    { url: '/?view=home', type: 'new_comment' }
+                    {
+                        url: `/?view=home&post=${encodeURIComponent(postId)}&commentId=${encodeURIComponent(newCommentRef.id)}`,
+                        type: 'new_comment',
+                        postId,
+                        commentId: newCommentRef.id,
+                    }
                 ).catch(console.error);
             }
             
@@ -1187,7 +1273,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             await batch.commit();
     
             setSentFriendRequests(prev => new Set(prev).add(theirId));
-            toast({ title: `Friend request sent to ${targetUser.name}` });
+            toast({ title: `Follow request sent to ${targetUser.name}` });
 
             // Send notification separately
             try {
@@ -1198,12 +1284,18 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                     timestamp: serverTimestamp(),
                     read: false,
                 });
+                sendClientPushNotification(
+                    theirId,
+                    `Follow Request from ${currentUser.name}`,
+                    `${currentUser.name} sent you a follow request.`,
+                    { url: '/?view=friends', type: 'friend_request', senderHandle: currentUser.handle }
+                ).catch(console.error);
             } catch (notifError) {
-                console.warn("Could not send friend request notification:", notifError);
+                console.warn("Could not send follow request notification:", notifError);
             }
         } catch (error) {
-            console.error("Error sending friend request: ", error);
-            toast({ variant: 'destructive', title: 'Error', description: 'Could not send friend request.' });
+            console.error("Error sending follow request: ", error);
+            toast({ variant: 'destructive', title: 'Error', description: 'Could not send follow request.' });
         }
     };
     
@@ -1248,10 +1340,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 console.warn("Could not write to sender's friend list due to rules", err);
             }
 
-            toast({ title: `You and ${notif.fromUser.name} are now friends!` });
+            toast({ title: `You are now connected with ${notif.fromUser.name}!` });
         } catch (error) {
-            console.error('Error accepting friend request:', error);
-            toast({ variant: 'destructive', title: 'Error', description: 'Could not accept friend request.' });
+            console.error('Error accepting follow request:', error);
+            toast({ variant: 'destructive', title: 'Error', description: 'Could not accept follow request.' });
         }
     };
     
@@ -1448,8 +1540,151 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     };
 
     const handleOpenComments = (post: Post) => {
+        setHighlightedCommentId(null);
         setSelectedPostForComments(post);
     };
+
+    const openNotificationTarget = useCallback(
+        (notif?: Partial<Notification>, fcmData?: Record<string, string>) => {
+            if (notif?.id && currentUser?.uid) {
+                updateDoc(doc(db, 'users', currentUser.uid, 'notifications', notif.id), {
+                    read: true,
+                }).catch(() => {});
+            }
+
+            const nType = notif?.type || (fcmData?.type as Notification['type'] | undefined);
+            const postId = notif?.postId || fcmData?.postId;
+            const commentId = notif?.commentId || fcmData?.commentId;
+            const conversationId = notif?.conversationId || fcmData?.conversationId;
+            const fromUid = notif?.fromUser?.uid || fcmData?.senderUid;
+            const fromHandle = notif?.fromUser?.handle || fcmData?.senderHandle;
+            const groupId = notif?.groupId || fcmData?.groupId;
+            const hostUid = notif?.hostUid || fcmData?.hostUid;
+
+            if (nType === 'new_comment' && postId) {
+                setHighlightedCommentId(commentId || null);
+                getDoc(doc(db, 'posts', postId))
+                    .then((snap) => {
+                        if (snap.exists() && snap.data()?.isHidden !== true && snap.data()?.isDeleted !== true) {
+                            setSelectedPostForComments({ id: snap.id, ...snap.data() } as Post);
+                            changeView('home');
+                        } else {
+                            changeView('home');
+                        }
+                    })
+                    .catch(() => changeView('home'));
+                return;
+            }
+
+            if (nType === 'new_reaction' && postId) {
+                setHighlightedCommentId(null);
+                getDoc(doc(db, 'posts', postId))
+                    .then((snap) => {
+                        if (snap.exists() && snap.data()?.isHidden !== true && snap.data()?.isDeleted !== true) {
+                            setSelectedPostForComments({ id: snap.id, ...snap.data() } as Post);
+                            changeView('home');
+                        } else {
+                            changeView('home');
+                        }
+                    })
+                    .catch(() => changeView('home'));
+                return;
+            }
+
+            if (nType === 'new_comment' || nType === 'new_reaction') {
+                changeView('home');
+                return;
+            }
+
+            if (nType === 'new_message') {
+                const resolvedConvo =
+                    conversationId ||
+                    (fromUid && currentUser?.uid
+                        ? [currentUser.uid, fromUid].sort().join('_')
+                        : undefined);
+                if (resolvedConvo) setInitialConversationId(resolvedConvo);
+                changeView('messages');
+                return;
+            }
+
+            if (
+                nType === 'new_follower' ||
+                nType === 'friend_request_accepted' ||
+                nType === 'follow_request_accepted'
+            ) {
+                if (fromHandle) {
+                    window.location.href = `/profile/${encodeURIComponent(fromHandle)}`;
+                } else {
+                    changeView('friends');
+                }
+                return;
+            }
+
+            if (nType === 'friend_request') {
+                changeView('friends');
+                return;
+            }
+
+            if (nType === 'group_post') {
+                if (groupId) {
+                    changeView('group-details', groupId);
+                } else {
+                    changeView('groups');
+                }
+                return;
+            }
+
+            if (nType === 'payout_approved' || nType === 'payout_rejected') {
+                changeView('wallet');
+                return;
+            }
+
+            if (nType === 'creator_match') {
+                if (conversationId) {
+                    setInitialConversationId(conversationId);
+                    changeView('messages');
+                } else {
+                    changeView('matching');
+                }
+                return;
+            }
+
+            if (nType === 'creator_match_interest') {
+                changeView('matching');
+                return;
+            }
+
+            if (nType === 'admin_broadcast') {
+                if (conversationId) {
+                    setInitialConversationId(conversationId);
+                    changeView('messages');
+                } else {
+                    changeView('home');
+                }
+                return;
+            }
+
+            if (nType === 'scheduled_live_started') {
+                const targetHost = (hostUid || fromUid || '').replace(/^live_/, '');
+                if (targetHost) {
+                    setSelectedScheduledStream(null);
+                    setSelectedLiveHostUid(targetHost);
+                    changeView('live');
+                    return;
+                }
+            }
+
+            if (fromHandle) {
+                window.location.href = `/profile/${encodeURIComponent(fromHandle)}`;
+                return;
+            }
+
+            if (fcmData?.url && fcmData.url.startsWith('/') && !fcmData.url.startsWith('//')) {
+                window.location.href = fcmData.url;
+            }
+        },
+        [currentUser?.uid]
+    );
 
     const applyViewState = useCallback((view: View, groupId: string | null = null) => {
         if (view !== 'personal-ai') {
@@ -1976,8 +2211,14 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                 if (typeof window !== 'undefined' && 'Notification' in window) {
                                                     setPushPermission(Notification.permission);
                                                     if (Notification.permission === 'granted') {
-                                                        await setupForegroundMessageListener((title, body) => {
-                                                            toast({ title, description: body });
+                                                        await setupForegroundMessageListener((title, body, data) => {
+                                                            showTopPhoneBanner({
+                                                                id: data?.notificationId || `fcm-${Date.now()}`,
+                                                                title,
+                                                                description: body,
+                                                                category: data?.type === 'new_message' ? 'message' : data?.type === 'new_comment' ? 'comment' : 'general',
+                                                                fcmData: data,
+                                                            });
                                                         });
                                                         void playNotificationSound({ force: true });
                                                         toast({ title: 'Push alerts enabled', description: 'You will now receive Lonkind notifications with custom sound.' });
@@ -1994,56 +2235,17 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                         <div className="text-center py-8 text-sm text-slate-500">All quiet for now 🔕</div>
                                     ) : (
                                         notifications.map(n => {
-                                            // Determine where clicking should navigate
                                             const handleNotifClick = () => {
-                                                if (n.type === 'new_comment' || n.type === 'new_reaction') {
-                                                    changeView('home');
-                                                } else if (n.type === 'friend_request' || n.type === 'friend_request_accepted' || n.type === 'new_follower') {
-                                                    changeView('friends');
-                                                } else if (n.type === 'new_message') {
-                                                    if (n.conversationId) setInitialConversationId(n.conversationId);
-                                                    changeView('messages');
-                                                } else if (n.type === 'group_post') {
-                                                    if (n.groupId) setActiveGroupId(n.groupId);
-                                                    changeView('groups');
-                                                } else if (n.type === 'payout_approved' || n.type === 'payout_rejected') {
-                                                    changeView('wallet');
-                                                } else if (n.type === 'creator_match') {
-                                                    if (n.conversationId) {
-                                                        setInitialConversationId(n.conversationId);
-                                                        changeView('messages');
-                                                    } else {
-                                                        changeView('matching');
-                                                    }
-                                                } else if (n.type === 'creator_match_interest') {
-                                                    changeView('matching');
-                                                } else if (n.type === 'admin_broadcast') {
-                                                    if (n.conversationId) {
-                                                        setInitialConversationId(n.conversationId);
-                                                        changeView('messages');
-                                                    } else {
-                                                        changeView('home');
-                                                    }
-                                                } else if (n.type === 'scheduled_live_started') {
-                                                    const targetHost = (n.hostUid || n.fromUser?.uid || '').replace(/^live_/, '');
-                                                    if (targetHost) {
-                                                        setSelectedScheduledStream(null);
-                                                        setSelectedLiveHostUid(targetHost);
-                                                        changeView('live');
-                                                    }
-                                                } else if (n.fromUser?.handle) {
-                                                    window.location.href = `/profile/${n.fromUser.handle}`;
-                                                }
+                                                openNotificationTarget(n);
                                             };
 
                                             return (
                                                 <div
                                                     key={n.id}
-                                                    onClick={n.type !== 'friend_request' ? handleNotifClick : undefined}
+                                                    onClick={handleNotifClick}
                                                     className={cn(
-                                                        "flex gap-3 p-2.5 rounded-lg text-xs transition-colors",
-                                                        !n.read ? "bg-indigo-950/30 border border-indigo-900/30" : "hover:bg-slate-800/40",
-                                                        n.type !== 'friend_request' ? "cursor-pointer" : ""
+                                                        "flex gap-3 p-2.5 rounded-lg text-xs transition-colors cursor-pointer",
+                                                        !n.read ? "bg-indigo-950/30 border border-indigo-900/30 hover:bg-indigo-950/50" : "hover:bg-slate-800/40"
                                                     )}
                                                 >
                                                     <Avatar className="h-7 w-7 border border-slate-800 shrink-0">
@@ -2069,8 +2271,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                             ) : (
                                                                 <>
                                                                     <span className="font-semibold text-slate-100">{n.fromUser?.name || 'Someone'}</span>{' '}
-                                                                    {n.type === 'friend_request' && 'sent you a friend request.'}
-                                                                    {n.type === 'friend_request_accepted' && 'accepted your friend request! 🎉'}
+                                                                    {n.type === 'friend_request' && 'sent you a follow request.'}
+                                                                    {n.type === 'friend_request_accepted' && 'accepted your follow request! 🎉'}
                                                                     {n.type === 'follow_request_accepted' && 'accepted your follow request! 🎉'}
                                                                     {n.type === 'new_reaction' && 'reacted to your post.'}
                                                                     {n.type === 'new_comment' && `commented: "${n.commentText?.slice(0, 60)}${(n.commentText?.length || 0) > 60 ? '…' : ''}"`}
@@ -2140,7 +2342,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 <aside className="hidden md:block col-span-12 md:col-span-3 space-y-2.5 sticky top-24">
                     <NavigationItem label="Home Feed" icon={Home} active={currentView === 'home'} onClick={() => changeView('home')} />
                     <NavigationItem label="Explore" icon={Compass} active={currentView === 'explore'} onPreload={() => preloadViewChunk('explore')} onClick={() => changeView('explore')} />
-                    <NavigationItem label="Friends" icon={Users} active={currentView === 'friends' || currentView === 'suggestions' || currentView === 'friend-requests'} onPreload={() => preloadViewChunk('friends')} onClick={() => changeView('friends')} badgeCount={friendRequests.length} />
+                    <NavigationItem label="Following" icon={Users} active={currentView === 'friends' || currentView === 'suggestions' || currentView === 'friend-requests'} onPreload={() => preloadViewChunk('friends')} onClick={() => changeView('friends')} badgeCount={friendRequests.length} />
                     <NavigationItem label="Messages" icon={MessageSquare} active={currentView === 'messages'} onPreload={() => preloadViewChunk('messages')} onClick={() => changeView('messages')} badgeCount={0} />
                     <NavigationItem 
                         label="Go Live" 
@@ -2358,7 +2560,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         {/* Core Tab 4: Messages (Kept alive once visited for instant chat resume) */}
                         {mountedCoreTabs.messages && (
                             <div className={currentView === 'messages' ? 'lonkind-view-enter h-full min-h-0 flex flex-col flex-1' : 'hidden'} aria-hidden={currentView !== 'messages'}>
-                                <MessagingView initialConversationId={initialConversationId} />
+                                <MessagingView
+                                    initialConversationId={initialConversationId}
+                                    currentUser={currentUser}
+                                    onOpenGroup={(groupId) => changeView('group-details', groupId)}
+                                />
                             </div>
                         )}
                         {currentView === 'videos' && (
@@ -2544,11 +2750,11 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         </div>
                     )}
 
-                    {/* Friend Requests Section */}
+                    {/* Follow Requests Section */}
                     {friendRequests.length > 0 && (
                         <div>
                             <div className="flex items-center justify-between px-2 text-slate-500 border-b border-border/40 pb-2">
-                                <h3 className="font-semibold text-sm">Friend Requests</h3>
+                                <h3 className="font-semibold text-sm">Follow Requests</h3>
                                 <Badge className="bg-indigo-500">{friendRequests.length}</Badge>
                             </div>
                             <div className="space-y-3 mt-4">
@@ -2584,10 +2790,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         </div>
                     )}
 
-                    {/* Friend Suggestions Section */}
+                    {/* Suggested to Follow Section */}
                     <div>
                         <div className="flex items-center justify-between px-2 text-slate-500 border-b border-border/40 pb-2">
-                            <h3 className="font-semibold text-sm">Suggested Friends</h3>
+                            <h3 className="font-semibold text-sm">Suggested to Follow</h3>
                         </div>
                         <div className="space-y-3 mt-4">
                             {friendSuggestions.length === 0 && (
@@ -2625,7 +2831,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         </div>
                         <div className="pt-3">
                             <Button variant="outline" className="w-full text-xs font-semibold text-indigo-600 border-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 flex items-center justify-center gap-2" onClick={() => changeView('friends')}>
-                                <Users className="h-4 w-4" /> View All Friends & Requests
+                                <Users className="h-4 w-4" /> View All Following & Requests
                             </Button>
                         </div>
                     </div>
@@ -2689,12 +2895,78 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             {selectedPostForComments && (
                 <CommentSheet
                     post={selectedPostForComments}
-                    onOpenChange={(open) => !open && setSelectedPostForComments(null)}
+                    highlightedCommentId={highlightedCommentId}
+                    onOpenChange={(open) => {
+                        if (!open) {
+                            setSelectedPostForComments(null);
+                            setHighlightedCommentId(null);
+                        }
+                    }}
                     onCommentSubmit={handleComment}
                     currentUser={currentUser}
                     blockedUids={blockedUidsSet}
                 />
             )}
+            {isClient &&
+                topBannerAlert &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        role="status"
+                        aria-live="assertive"
+                        className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-1rem)] max-w-md pt-[env(safe-area-inset-top)] pointer-events-none animate-in slide-in-from-top-4 fade-in duration-200"
+                    >
+                        <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-indigo-500/45 bg-slate-950/95 text-slate-100 p-3 shadow-2xl shadow-black/60 backdrop-blur-xl ring-1 ring-white/10">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const targetNotif = topBannerAlert.notification;
+                                    const targetFcm = topBannerAlert.fcmData;
+                                    setTopBannerAlert(null);
+                                    openNotificationTarget(targetNotif, targetFcm);
+                                }}
+                                className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                            >
+                                <Avatar className="h-10 w-10 border border-indigo-500/40 shrink-0">
+                                    <AvatarImage src={topBannerAlert.avatarUrl} />
+                                    <AvatarFallback className="bg-indigo-600 text-white text-xs font-bold">
+                                        {topBannerAlert.category === 'message'
+                                            ? '💬'
+                                            : topBannerAlert.category === 'comment'
+                                            ? '💭'
+                                            : topBannerAlert.category === 'follow'
+                                            ? '👤'
+                                            : topBannerAlert.category === 'live'
+                                            ? '🔴'
+                                            : '🔔'}
+                                    </AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                            {topBannerAlert.title}
+                                        </span>
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 shrink-0">
+                                            View
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-300 line-clamp-2 leading-snug mt-0.5">
+                                        {topBannerAlert.description}
+                                    </p>
+                                </div>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Dismiss notification"
+                                onClick={() => setTopBannerAlert(null)}
+                                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-white/10 shrink-0"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>,
+                    document.body
+                )}
         </div>
     );
 }

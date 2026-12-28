@@ -19,7 +19,7 @@ interface LonkindMediaSaverPlugin {
     url: string;
     filename: string;
     mimeType: string;
-  }) => Promise<{ queued: boolean; downloadId: number; filename: string }>;
+  }) => Promise<{ queued?: boolean; savedToGallery?: boolean; downloadId?: number; filename: string }>;
 }
 
 function getLonkindMediaSaverPlugin(): LonkindMediaSaverPlugin | null {
@@ -194,7 +194,7 @@ export async function downloadLonkindMediaWithWatermark({
 
   onStatus?.(
     mediaType === 'video'
-      ? 'Saving Lonkind video...'
+      ? 'Saving Lonkind video to your Gallery...'
       : 'Adding Lonkind watermark & saving photo...'
   );
 
@@ -217,7 +217,7 @@ export async function downloadLonkindMediaWithWatermark({
     return { watermarked: true, filename };
   }
 
-  // Video download (instant & reliable on both Android APK and Web)
+  // Video download directly into Android Gallery (`Movies/Lonkind`) or Web/Mobile browser save
   if (nativeSaver) {
     const directOrProxyUrl = url.startsWith('https://')
       ? url
@@ -232,10 +232,11 @@ export async function downloadLonkindMediaWithWatermark({
     return { watermarked: false, filename };
   }
 
-  // Try direct blob fetch first for instant browser save with clean filename, else navigate attachment URL
+  // On mobile/desktop browsers: stream through attachment endpoint so OS saves video straight to Downloads/Gallery
   try {
     const blob = await fetchMediaBlob(proxyPath, url);
-    triggerBlobDownload(blob, filename);
+    const typedBlob = blob.type?.startsWith('video/') ? blob : new Blob([blob], { type: 'video/mp4' });
+    triggerBlobDownload(typedBlob, filename);
   } catch {
     triggerBrowserUrlDownload(proxyPath, filename, false);
   }

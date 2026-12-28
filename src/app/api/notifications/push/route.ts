@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { adminAuth } from '@/lib/firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { sendPushNotification } from '@/app/actions/sendNotification';
 import { checkRateLimit, getClientIp, rateLimitExceededResponse } from '@/lib/security-shield';
 
@@ -70,6 +71,38 @@ export async function POST(req: NextRequest) {
     }
   }
   safeData.senderUid = senderUid;
+
+  const notifId =
+    safeData.type === 'new_message'
+      ? `msg_${senderUid}_${Date.now()}`
+      : undefined;
+  if (notifId) {
+    safeData.notificationId = notifId;
+    try {
+      const senderSnap = await adminDb.collection('users').doc(senderUid).get();
+      const senderData = senderSnap.exists ? senderSnap.data() || {} : {};
+      await adminDb
+        .collection('users')
+        .doc(recipientUid)
+        .collection('notifications')
+        .doc(notifId)
+        .set({
+          type: 'new_message',
+          fromUser: {
+            uid: senderUid,
+            name: String(senderData.name || title.replace(/\s+sent you a.*$/i, '') || 'Lonkind Member'),
+            handle: String(senderData.handle || 'member'),
+            avatarUrl: String(senderData.avatarUrl || ''),
+          },
+          conversationId: safeData.conversationId || [senderUid, recipientUid].sort().join('_'),
+          messageSnippet: body.slice(0, 120),
+          timestamp: FieldValue.serverTimestamp(),
+          read: false,
+        });
+    } catch (err) {
+      console.warn('[POST /api/notifications/push] Could not persist in-app message notification:', err);
+    }
+  }
 
   const result = await sendPushNotification(recipientUid, title, body, safeData);
   return NextResponse.json(result, { status: 200 });

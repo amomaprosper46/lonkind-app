@@ -20,6 +20,7 @@ interface CreateGroupDialogProps {
     isOpen: boolean;
     onOpenChange: (open: boolean) => void;
     currentUser: CurrentUser;
+    onGroupCreated?: (groupId: string) => void;
 }
 
 const groupSchema = z.object({
@@ -27,7 +28,7 @@ const groupSchema = z.object({
   description: z.string().min(10, "Description must be at least 10 characters.").max(250, "Description cannot exceed 250 characters."),
 });
 
-export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser }: CreateGroupDialogProps) {
+export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser, onGroupCreated }: CreateGroupDialogProps) {
     const [isCreating, setIsCreating] = useState(false);
 
     const form = useForm<z.infer<typeof groupSchema>>({
@@ -43,7 +44,7 @@ export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser }:
         try {
             // Save to Firestore from the client using the authenticated user
             const groupsCollectionRef = collection(db, 'groups');
-            await addDoc(groupsCollectionRef, {
+            const createdDoc = await addDoc(groupsCollectionRef, {
                 name: values.name,
                 description: values.description,
                 coverUrl: 'https://placehold.co/800x400?text=New+Group',
@@ -59,6 +60,7 @@ export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser }:
             });
             form.reset();
             onOpenChange(false);
+            onGroupCreated?.(createdDoc.id);
         } catch (error) {
             console.error('Error creating group:', error);
             toast({

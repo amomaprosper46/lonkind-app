@@ -334,3 +334,102 @@ export async function synthesizeLonkiVoiceAudio(
     return null;
   }
 }
+
+function encodeMonoWavBuffer(samples: Float32Array, sampleRate: number): ArrayBuffer {
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i] || 0));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return buffer;
+}
+
+/**
+ * Converts recorded browser audio (`webm`/`mp4`/`ogg`) into compact 16kHz mono PCM WAV
+ * so Gemini speech/audio understanding never hits codec-container rejections across mobile browsers.
+ */
+export async function convertAudioBlobToWavDataUrl(
+  blob: Blob
+): Promise<{ dataUrl: string; mimeType: string } | null> {
+  if (typeof window === 'undefined' || !blob || blob.size === 0) return null;
+
+  const fallbackRead = async () => {
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    if (!dataUrl) return null;
+    const baseMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const commaIdx = dataUrl.indexOf(',');
+    const normalizedDataUrl =
+      commaIdx >= 0 ? `data:${baseMime};base64,${dataUrl.slice(commaIdx + 1)}` : dataUrl;
+    return { dataUrl: normalizedDataUrl, mimeType: baseMime };
+  };
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return fallbackRead();
+
+    const rawBuffer = await blob.arrayBuffer();
+    const decodeCtx = new AudioCtx();
+    let decoded: AudioBuffer;
+    try {
+      decoded = await decodeCtx.decodeAudioData(rawBuffer.slice(0));
+    } finally {
+      decodeCtx.close().catch(() => {});
+    }
+
+    const targetRate = 16000;
+    const lengthInSamples = Math.max(1, Math.ceil(decoded.duration * targetRate));
+    const offline = new OfflineAudioContext(1, lengthInSamples, targetRate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start(0);
+    const rendered = await offline.startRendering();
+
+    const monoSamples = rendered.getChannelData(0);
+    const wavBuffer = encodeMonoWavBuffer(monoSamples, targetRate);
+    const bytes = new Uint8Array(wavBuffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return {
+      dataUrl: `data:audio/wav;base64,${btoa(binary)}`,
+      mimeType: 'audio/wav',
+    };
+  } catch {
+    return fallbackRead();
+  }
+}

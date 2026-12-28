@@ -424,7 +424,10 @@ export function SignUpForm({
   }
   const initialDraft = initialDraftRef.current || {};
 
-  const [signupMethod, setSignupMethod] = useState<'email' | 'phone'>('email');
+  const phoneLocked = isPhoneVerificationLocked();
+  const [signupMethod, setSignupMethod] = useState<'email' | 'phone'>(
+    phoneLocked ? 'email' : 'phone'
+  );
   const [wizardStep, setWizardStep] = useState<'name' | 'age' | 'contact' | 'password' | 'terms'>(
     initialDraft.resumeStep === 'contact' ? 'contact' : 'name'
   );
@@ -433,7 +436,6 @@ export function SignUpForm({
   const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [invitedByHandle, setInvitedByHandle] = useState('');
-  const phoneLocked = isPhoneVerificationLocked();
 
   React.useEffect(() => {
     const refHandle = captureReferralFromUrl();
@@ -442,9 +444,11 @@ export function SignUpForm({
     }
   }, []);
 
-  // Seamless in-card Phone Sign-Up state (zero page redirects)
+  // Seamless in-card Phone Sign-Up state (primary signup method + optional suggested email)
   const [countryCode, setCountryCode] = useState('+234');
   const [phoneInput, setPhoneInput] = useState('');
+  const [suggestedEmailInput, setSuggestedEmailInput] = useState('');
+  const [suggestedEmailError, setSuggestedEmailError] = useState<string | null>(null);
   const [deliveryChannel, setDeliveryChannel] = useState<'sms' | 'whatsapp'>('sms');
   const [phoneOtpCode, setPhoneOtpCode] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -458,7 +462,7 @@ export function SignUpForm({
 
   const [postSignupStep, setPostSignupStep] = useState<
     | { stage: 'email_otp'; email: string; codeSent: boolean; requestId?: string }
-    | { stage: 'phone_signup_otp'; phone: string; formattedName: string }
+    | { stage: 'phone_signup_otp'; phone: string; formattedName: string; suggestedEmail?: string }
     | null
   >(null);
 
@@ -531,6 +535,50 @@ export function SignUpForm({
           return;
         }
         setPhoneError(null);
+
+        const trimmedSuggestedEmail = suggestedEmailInput.trim();
+        if (trimmedSuggestedEmail) {
+          const emailCheck = validateLegitEmail(trimmedSuggestedEmail);
+          if (!emailCheck.valid) {
+            setExistingAccountEmail(null);
+            setSuggestedEmailError(
+              emailCheck.error || 'Please enter a valid email address or leave this field blank.'
+            );
+            return;
+          }
+          setIsCheckingEmail(true);
+          setExistingAccountEmail(null);
+          setSuggestedEmailError(null);
+          try {
+            const res = await fetch('/api/auth/validate-email', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: trimmedSuggestedEmail }),
+            });
+            const checkData = await res.json().catch(() => null);
+            if (res.status === 409 || checkData?.code === 'EMAIL_ALREADY_IN_USE') {
+              setExistingAccountEmail(trimmedSuggestedEmail);
+              setSuggestedEmailError(
+                'This email is already used by another account. Leave it blank or enter a different email.'
+              );
+              return;
+            }
+            if (!res.ok || (checkData && checkData.valid === false)) {
+              setSuggestedEmailError(
+                checkData?.error || 'Please enter a valid email address or leave this field blank.'
+              );
+              return;
+            }
+          } catch {
+            // Final OTP verification also enforces server checks if offline/flaky
+          } finally {
+            setIsCheckingEmail(false);
+          }
+        } else {
+          setSuggestedEmailError(null);
+          setExistingAccountEmail(null);
+        }
+
         setWizardStep('terms');
         return;
       }
@@ -663,7 +711,12 @@ export function SignUpForm({
           });
           firebasePhoneConfirmRef.current = confirmation;
           setPhoneOtpCode('');
-          setPostSignupStep({ stage: 'phone_signup_otp', phone: fullPhone, formattedName });
+          setPostSignupStep({
+            stage: 'phone_signup_otp',
+            phone: fullPhone,
+            formattedName,
+            suggestedEmail: suggestedEmailInput.trim() || undefined,
+          });
           toast({
             title: '6-Digit Code Sent!',
             description: `We sent a 6-digit SMS verification code to ${fullPhone}.`,
@@ -687,7 +740,12 @@ export function SignUpForm({
         }
 
         setPhoneOtpCode('');
-        setPostSignupStep({ stage: 'phone_signup_otp', phone: fullPhone, formattedName });
+        setPostSignupStep({
+          stage: 'phone_signup_otp',
+          phone: fullPhone,
+          formattedName,
+          suggestedEmail: suggestedEmailInput.trim() || undefined,
+        });
         toast({
           title: '6-Digit Code Sent!',
           description: resData?.message || `We sent a 6-digit verification code to ${fullPhone}.`,
@@ -944,6 +1002,7 @@ export function SignUpForm({
           dob: dobString,
           isSignup: true,
           legalConsent,
+          ...(postSignupStep.suggestedEmail ? { email: postSignupStep.suggestedEmail } : {}),
           ...(activeConfirm ? { verifiedByFirebaseAuth: true } : {}),
         }),
       });
@@ -1433,6 +1492,50 @@ export function SignUpForm({
                       {phoneError}
                     </p>
                   )}
+
+                  {/* Optional Suggested Email below Primary Phone Number */}
+                  <div className="pt-2 space-y-1.5 border-t border-border/50">
+                    <Label htmlFor="signup-suggested-email-input" className="text-xs font-semibold flex items-center gap-1.5">
+                      <Mail className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Email address</span>
+                      <span className="text-[11px] font-normal text-muted-foreground">(Optional)</span>
+                    </Label>
+                    <Input
+                      id="signup-suggested-email-input"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="you@example.com (optional)"
+                      value={suggestedEmailInput}
+                      onChange={(e) => {
+                        setSuggestedEmailInput(e.target.value);
+                        if (suggestedEmailError) setSuggestedEmailError(null);
+                        if (existingAccountEmail) setExistingAccountEmail(null);
+                      }}
+                      className="h-11"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Suggest an email if you want your Welcome Email and account recovery sent there — or leave it blank.
+                    </p>
+                    {suggestedEmailError && (
+                      <p role="alert" className="text-xs font-medium text-destructive">
+                        {suggestedEmailError}
+                      </p>
+                    )}
+                    {existingAccountEmail && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 mt-1"
+                      >
+                        <p className="text-xs font-bold text-foreground">
+                          This email is already linked to another account
+                        </p>
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          Clear the optional email field to continue with your phone number, or log in to{' '}
+                          <strong className="text-foreground">{existingAccountEmail}</strong>.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1499,6 +1602,8 @@ export function SignUpForm({
                     onClick={() => {
                       setSignupMethod('email');
                       setPhoneError(null);
+                      setSuggestedEmailError(null);
+                      setExistingAccountEmail(null);
                     }}
                     className="w-full h-10 rounded-xl text-xs font-bold gap-2"
                   >
@@ -1668,6 +1773,23 @@ export function SignUpForm({
                     </button>
                   </div>
                 </div>
+                {signupMethod === 'phone' && suggestedEmailInput.trim() && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Email (Suggested)</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-bold text-foreground truncate">
+                        {suggestedEmailInput.trim()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setWizardStep('contact')}
+                        className="text-[11px] font-semibold text-primary hover:underline shrink-0"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Key Rights & Platform Summary */}

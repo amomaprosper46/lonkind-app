@@ -67,9 +67,9 @@ export async function GET(req: NextRequest) {
     }
 
     const contentLength = Number(upstream.headers.get('content-length') || 0);
-    if (contentLength > 60 * 1024 * 1024) {
+    if (contentLength > 120 * 1024 * 1024) {
       return NextResponse.json(
-        { error: 'Media exceeds 60 MB download limit.' },
+        { error: 'Media exceeds 120 MB download limit.' },
         { status: 413 }
       );
     }

@@ -5,6 +5,7 @@ import {
   guardEngagementEndpoint,
   type EngagementGuardType,
 } from '@/lib/anti-manipulation-guard';
+import { formatUtcDayKey, formatUtcHourKey } from '@/lib/post-view-analytics';
 
 export const dynamic = 'force-dynamic';
 
@@ -173,8 +174,61 @@ export async function POST(req: NextRequest) {
     }
 
     const postRef = adminDb.collection('posts').doc(postId);
-    await postRef.update({ viewsCount: FieldValue.increment(1) }).catch(() => {});
-    return NextResponse.json({ success: true, action: 'view', postId });
+    const viewerRef = postRef.collection('unique_views').doc(actorUid);
+    const timeseriesRef = postRef.collection('analytics').doc('timeseries');
+
+    const viewResult = await adminDb.runTransaction(async (tx) => {
+      const [postSnap, viewerSnap] = await Promise.all([
+        tx.get(postRef),
+        tx.get(viewerRef),
+      ]);
+
+      if (!postSnap.exists) {
+        throw new Error('POST_NOT_FOUND');
+      }
+
+      const postData = postSnap.data() || {};
+      const postAuthorUid = String(postData?.author?.uid || postData?.authorId || '');
+      if (postAuthorUid && postAuthorUid === actorUid) {
+        return { counted: false, reason: 'author' as const };
+      }
+
+      // Strictly 1 unique view per user per post (revisits/refreshes do not recount)
+      if (viewerSnap.exists) {
+        return { counted: false, reason: 'duplicate' as const };
+      }
+
+      const nowMs = Date.now();
+      const hourKey = formatUtcHourKey(nowMs);
+      const dayKey = formatUtcDayKey(nowMs);
+
+      tx.set(viewerRef, {
+        uid: actorUid,
+        viewedAt: FieldValue.serverTimestamp(),
+      });
+      tx.update(postRef, { viewsCount: FieldValue.increment(1) });
+      tx.set(
+        timeseriesRef,
+        {
+          totalViews: FieldValue.increment(1),
+          hourlyCounts: { [hourKey]: FieldValue.increment(1) },
+          dailyCounts: { [dayKey]: FieldValue.increment(1) },
+          lastViewedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      return { counted: true, reason: 'counted' as const };
+    });
+
+    return NextResponse.json({
+      success: true,
+      action: 'view',
+      postId,
+      counted: viewResult.counted,
+      ...(viewResult.reason === 'author' ? { skippedAuthorView: true } : {}),
+      ...(viewResult.reason === 'duplicate' ? { skippedDuplicateView: true } : {}),
+    });
   } catch (err: any) {
     if (err?.message === 'TARGET_NOT_FOUND' || err?.message === 'POST_NOT_FOUND') {
       return NextResponse.json({ error: 'Requested item was not found.' }, { status: 404 });

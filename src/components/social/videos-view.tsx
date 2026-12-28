@@ -18,7 +18,10 @@ import {
   VolumeX,
   RefreshCw,
   ArrowLeft,
+  Eye,
 } from 'lucide-react';
+import { formatCompactViews } from '@/lib/post-view-analytics';
+import { submitUniquePostView } from '@/lib/unique-post-view-client';
 import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { db } from '@/lib/firebase';
 import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
@@ -82,7 +85,14 @@ const VideoPost = ({
   const [progress, setProgress] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
   const [showDoubleTapHeart, setShowDoubleTapHeart] = useState(false);
+  const [optimisticViews, setOptimisticViews] = useState<number>(
+    Math.max(0, Number(videoPost.viewsCount ?? 0))
+  );
   const lastTapRef = useRef<number>(0);
+
+  useEffect(() => {
+    setOptimisticViews((prev) => Math.max(prev, Number(videoPost.viewsCount ?? 0)));
+  }, [videoPost.viewsCount]);
 
   const SPEED_STEPS = [1, 1.5, 2] as const;
   const speed = SPEED_STEPS[speedIdx]!;
@@ -106,6 +116,12 @@ const VideoPost = ({
     if (isVisible) {
       video.play().catch((e) => console.log('Video play failed', e));
       setIsPaused(false);
+      submitUniquePostView({
+        uid: currentUser?.uid,
+        authorUid: videoPost.author?.uid,
+        postId: videoPost?.id,
+        onCounted: () => setOptimisticViews((prev) => prev + 1),
+      });
     } else {
       video.pause();
       video.currentTime = 0;
@@ -274,6 +290,12 @@ const VideoPost = ({
             <Share2 className="h-8 w-8" />
             <span className="text-sm font-semibold">Share</span>
           </Button>
+          <div className="flex flex-col items-center text-white/95 select-none" title="Public views">
+            <Eye className="h-7 w-7" />
+            <span className="text-xs font-semibold tabular-nums">
+              {formatCompactViews(optimisticViews)}
+            </span>
+          </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button

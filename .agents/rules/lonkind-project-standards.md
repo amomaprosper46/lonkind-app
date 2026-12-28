@@ -12,7 +12,7 @@ description: Lonkind brand identity guardrails and verified Hosting/Android depl
 ## 2. Verified Deploy & Release Commands (Windows PowerShell)
 - **Hosting deploys**: Next.js 16 Turbopack hangs on `firebase deploy` in this repo (`cpus: 1`). Always set `$env:IS_WEBPACK_TEST = '1'` before running `npx -y firebase-tools deploy --only hosting ...`.
 - **Android APK releases**: Always bump both `versionCode` + `versionName` in `android/app/build.gradle` and `APK_VERSION` / `APK_VERSION_CODE` in `src/app/download/page.tsx`, build with `.\gradlew.bat assembleRelease`, verify certificate SHA-256 against `public/.well-known/assetlinks.json`, and copy to `public/downloads/lonkind.apk`.
-- **Permissions**: Never deploy or push to `origin/main` without explicit user approval.
+- **Permissions (Strict User Command Only)**: NEVER run any deploy command — including full `firebase deploy` OR partial deploys (`--only firestore`, `--only firestore:rules`, `--only firestore:indexes`, `--only storage`, `--only hosting`, `--only functions`) — and NEVER push to `origin/main` unless the user explicitly commands `"deploy"` or `"commit and push"` for that specific step. Making local fixes or database cleanup must NOT trigger a deployment without explicit user authorization.
 
 ## 3. Product Architecture, UX & Safety Rules
 - **Lean HomeFeed & Progressive Rollouts**: Keep promotional/retention widgets (`DailyStreakWidget`, `InviteFriendsCard`) inside Profile / Settings instead of stacking them above the home timeline. Do not dump every new module onto the main screen at once.

@@ -79,6 +79,7 @@ import {
   type LonkindAiRateLimitInfo,
 } from '@/lib/lonkind-ai-chats';
 import {
+  convertAudioBlobToWavDataUrl,
   getSpeechRecognitionConstructor,
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
@@ -1252,7 +1253,14 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
 
         const mime = recorder.mimeType || chosenType || 'audio/webm';
         const blob = new Blob(chunks, { type: mime });
-        if (blob.size > 3 * 1024 * 1024) {
+        if (blob.size < 400 && !transcript) {
+          toast({
+            title: 'Voice message too short',
+            description: 'Tap the mic (or hold while speaking) for at least 1 second.',
+          });
+          return;
+        }
+        if (blob.size > 4 * 1024 * 1024) {
           toast({
             variant: 'destructive',
             title: 'Voice note too long',
@@ -1261,17 +1269,11 @@ export default function PersonalAiView({ currentUser }: PersonalAiViewProps) {
           return;
         }
 
-        const dataUrl = await new Promise<string | null>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-          reader.onerror = () => resolve(null);
-          reader.readAsDataURL(blob);
-        });
-
-        if (dataUrl) {
+        const preparedAudio = await convertAudioBlobToWavDataUrl(blob);
+        if (preparedAudio?.dataUrl) {
           void sendPromptRef.current(transcript, {
-            voiceAudioUrl: dataUrl,
-            voiceMimeType: mime.split(';')[0].trim(),
+            voiceAudioUrl: preparedAudio.dataUrl,
+            voiceMimeType: preparedAudio.mimeType,
             voiceDurationSec: durationSec,
           });
         } else if (transcript) {

@@ -1364,6 +1364,216 @@ async function main() {
     );
   });
 
+  await runTest('41. Promotions author.uid query, posts index, Messages Groups Search + underlined Create Group, and hardened groups/spaces rules hold', async () => {
+    const promoSrc = readSrc('src/components/social/my-promotions-view.tsx');
+    const indexesSrc = readSrc('firestore.indexes.json');
+    const messagingSrc = readSrc('src/components/social/messaging-view.tsx');
+    const rulesSrc = readSrc('firestore.rules');
+
+    assert(
+      !promoSrc.includes("where('authorId'") &&
+        promoSrc.includes("where('author.uid', '==', currentUser.uid)") &&
+        indexesSrc.includes('"fieldPath": "author.uid"'),
+      'Promotions post picker must query author.uid + timestamp and have matching Firestore index'
+    );
+    assert(
+      messagingSrc.includes('Search or create group') &&
+        messagingSrc.includes('Do you search existing groups?') &&
+        messagingSrc.includes('underline underline-offset-4') &&
+        messagingSrc.includes('Create group'),
+      'Messages header must expose a top Group icon opening Search existing groups dialog with underlined Create group trigger'
+    );
+    assert(
+      rulesSrc.includes("hasOnly(['members', 'memberCount'])") &&
+        rulesSrc.includes("hasOnly(['speakers', 'listeners', 'listenerCount', 'pendingSpeakers'])"),
+      'Firestore rules must scope non-owner updates on groups and spaces strictly to membership/audience fields'
+    );
+  });
+
+  await runTest('42. Post public view counter, time-series tracking, and author-only hours/weeks/months analytics dashboard are enforced', async () => {
+    const analyticsHelperSrc = readSrc('src/lib/post-view-analytics.ts');
+    const engagementSrc = readSrc('src/app/api/engagement/route.ts');
+    const analyticsApiSrc = readSrc('src/app/api/posts/analytics/route.ts');
+    const dialogSrc = readSrc('src/components/social/post-views-analytics-dialog.tsx');
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const videosSrc = readSrc('src/components/social/videos-view.tsx');
+    const profileSrc = readSrc('src/components/social/profile-view.tsx');
+
+    assert(
+      analyticsHelperSrc.includes('last1h') &&
+        analyticsHelperSrc.includes('last24h') &&
+        analyticsHelperSrc.includes('last7d') &&
+        analyticsHelperSrc.includes('last30d') &&
+        analyticsHelperSrc.includes('last90d') &&
+        analyticsHelperSrc.includes('allTime'),
+      'post-view-analytics helper must aggregate past hours (1h/24h), weeks (7d), months (30d/90d), and all-time views'
+    );
+    assert(
+      engagementSrc.includes("collection('analytics').doc('timeseries')") &&
+        engagementSrc.includes('hourlyCounts') &&
+        engagementSrc.includes('dailyCounts'),
+      'POST /api/engagement view handler must persist hourlyCounts and dailyCounts time-series buckets'
+    );
+    assert(
+      analyticsApiSrc.includes('verifyIdToken') &&
+        analyticsApiSrc.includes('authorUid !== uid') &&
+        analyticsApiSrc.includes('403') &&
+        analyticsApiSrc.includes("where('author.uid', '==', uid)"),
+      'GET /api/posts/analytics must authenticate callers and restrict single-post and overview stats strictly to the post author'
+    );
+    assert(
+      dialogSrc.includes('Past Hours') &&
+        dialogSrc.includes('Past Weeks') &&
+        dialogSrc.includes('Past Months') &&
+        postCardSrc.includes('formatCompactViews(optimisticViewsCount)') &&
+        postCardSrc.includes('PostViewsAnalyticsDialog') &&
+        videosSrc.includes('formatCompactViews(optimisticViews)') &&
+        profileSrc.includes('Post Views'),
+      'UI must display public view counts on posts/Reels and expose the Author Post Views Dashboard'
+    );
+  });
+
+  await runTest('43. Onboarding stops sending Welcome DM messages and delivers Welcome Email instead', async () => {
+    const welcomeRouteSrc = readSrc('src/app/api/onboarding/welcome-pack/route.ts');
+    const templatesSrc = readSrc('src/lib/email-templates.ts');
+    const emailServiceSrc = readSrc('src/lib/email-otp-service.ts');
+
+    assert(
+      !welcomeRouteSrc.includes("collection('conversations')") &&
+        !welcomeRouteSrc.includes('welcome_msg_') &&
+        !welcomeRouteSrc.includes("type: 'new_message'"),
+      'Welcome pack route must not create DM conversations, welcome_msg_ records, or new_message notifications'
+    );
+    assert(
+      welcomeRouteSrc.includes('sendWelcomeEmail') &&
+        emailServiceSrc.includes('export async function sendWelcomeEmail') &&
+        templatesSrc.includes('export function renderWelcomeEmail'),
+      'Onboarding must dispatch branded Welcome Email via sendWelcomeEmail and renderWelcomeEmail'
+    );
+  });
+
+  await runTest('44. Phone number is primary sign-up method with optional suggested email preserved and gated safely', async () => {
+    const signUpSrc = readSrc('src/components/social/sign-up-form.tsx');
+    const phoneVerifySrc = readSrc('src/app/api/sendchamp/verify-otp/route.ts');
+    const signupPageSrc = readSrc('src/app/signup/page.tsx');
+    const homePageSrc = readSrc('src/components/social/social-home-page.tsx');
+    const emailGateSrc = readSrc('src/lib/email-verification-gate.ts');
+
+    assert(
+      signUpSrc.includes("useState<'email' | 'phone'>(\n    phoneLocked ? 'email' : 'phone'") &&
+        signUpSrc.includes('signup-suggested-email-input') &&
+        signUpSrc.includes('suggestedEmail'),
+      'SignUpForm must default to phone when unlocked and provide an optional suggested email field'
+    );
+    assert(
+      phoneVerifySrc.includes('validateLegitEmail') &&
+        phoneVerifySrc.includes('suggestedEmail: validatedSuggestedEmail') &&
+        phoneVerifySrc.includes("signupMethod: 'phone'"),
+      'Phone OTP signup verification must validate and store optional suggested email without requiring it'
+    );
+    assert(
+      signupPageSrc.includes('!hasVerifiedPhone') &&
+        homePageSrc.includes('!hasVerifiedPhone') &&
+        emailGateSrc.includes('userData?.phoneVerified === true'),
+      'Phone-verified users who suggested an optional email must not be locked behind email OTP walls'
+    );
+  });
+
+  await runTest('45. Social relationship buttons replace Add Friend/Friend Request with Follow while keeping Connect copy intact', async () => {
+    const profileSrc = readSrc('src/components/social/profile-view.tsx');
+    const friendsViewSrc = readSrc('src/components/social/friends-view.tsx');
+    const suggestionSrc = readSrc('src/components/social/SuggestionCard.tsx');
+    const requestCardSrc = readSrc('src/components/social/FriendRequestCard.tsx');
+    const dashboardSrc = readSrc('src/components/social/social-dashboard.tsx');
+    const layoutSrc = readSrc('src/app/layout.tsx');
+
+    assert(
+      !profileSrc.includes('Add Friend') &&
+        !friendsViewSrc.includes('Add Friend') &&
+        !suggestionSrc.includes('Add Friend') &&
+        profileSrc.includes('Follow') &&
+        friendsViewSrc.includes('Follow') &&
+        suggestionSrc.includes('Follow'),
+      'All Add Friend buttons must be updated to Follow'
+    );
+    assert(
+      !dashboardSrc.includes('Friend Requests') &&
+        !dashboardSrc.includes('Suggested Friends') &&
+        dashboardSrc.includes('Follow Requests') &&
+        dashboardSrc.includes('Suggested to Follow'),
+      'Dashboard headings must use Follow terminology'
+    );
+    assert(
+      friendsViewSrc.includes('Following & Connections') &&
+        requestCardSrc.includes('wants to connect') &&
+        layoutSrc.includes('Connect, Share, Chat & Go Live'),
+      'Signature Lonkind Connect terminology must remain preserved'
+    );
+  });
+
+  await runTest('46. Strict 1-unique-view-per-user (no author or repeat views), Gallery video downloads & top clickable notifications hold', async () => {
+    const engagementSrc = readSrc('src/app/api/engagement/route.ts');
+    const uniqueViewClientSrc = readSrc('src/lib/unique-post-view-client.ts');
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const videosSrc = readSrc('src/components/social/videos-view.tsx');
+    const javaSaverSrc = readSrc('android/app/src/main/java/com/lonkind/app/LonkindMediaSaverPlugin.java');
+    const commentSheetSrc = readSrc('src/components/social/comment-sheet.tsx');
+    const dashboardSrc = readSrc('src/components/social/social-dashboard.tsx');
+    const soundSrc = readSrc('src/lib/notification-sound.ts');
+
+    assert(
+      engagementSrc.includes("collection('unique_views').doc(actorUid)") &&
+        engagementSrc.includes('viewerSnap.exists') &&
+        engagementSrc.includes('skippedDuplicateView: true') &&
+        engagementSrc.includes('skippedAuthorView: true') &&
+        uniqueViewClientSrc.includes('lonkind_viewed_posts_v1_') &&
+        postCardSrc.includes('submitUniquePostView') &&
+        videosSrc.includes('submitUniquePostView'),
+      'Each post must count strictly at most 1 view per unique non-author user across revisits and refreshes'
+    );
+    assert(
+      javaSaverSrc.includes('MediaStore.Video.Media.EXTERNAL_CONTENT_URI') &&
+        javaSaverSrc.includes('DIRECTORY_MOVIES + "/Lonkind"') &&
+        javaSaverSrc.includes('savedToGallery'),
+      'Native media saver plugin must write downloaded videos directly into Android Video Gallery (Movies/Lonkind)'
+    );
+    assert(
+      soundSrc.includes('audio.volume = 1.0') &&
+        soundSrc.includes('/sounds/notification.wav?v=2') &&
+        dashboardSrc.includes('showTopPhoneBanner') &&
+        dashboardSrc.includes('openNotificationTarget') &&
+        dashboardSrc.includes('commentId: newCommentRef.id') &&
+        commentSheetSrc.includes('highlightedCommentId') &&
+        commentSheetSrc.includes('data-comment-id={comment.id}'),
+      'Top-of-phone notification popup, loud updated chime, and click-to-exact-comment navigation must be wired'
+    );
+  });
+
+  await runTest('47. Lonki AI voice chat uses 16kHz WAV + valid live Gemini audio endpoints, and Admin 2FA routes to active personal email with renewal support', async () => {
+    const lonkiRouteSrc = readSrc('src/app/api/personal-ai/route.ts');
+    const lonkiViewSrc = readSrc('src/components/social/personal-ai-view.tsx');
+    const lonkiVoiceSrc = readSrc('src/lib/lonkind-ai-voice.ts');
+    const admin2faSrc = readSrc('src/lib/admin-2fa.ts');
+    const alertEmailSrc = readSrc('src/lib/admin-alert-email.ts');
+    const controlsSrc = readSrc('src/app/api/admin/platform-controls/route.ts');
+
+    assert(
+      !lonkiRouteSrc.includes('gemini-helium') &&
+        lonkiRouteSrc.includes('gemini-3.8-flash') &&
+        lonkiRouteSrc.includes('callDirectAudioGenerateContent') &&
+        lonkiVoiceSrc.includes('convertAudioBlobToWavDataUrl') &&
+        lonkiViewSrc.includes('convertAudioBlobToWavDataUrl'),
+      'Lonki AI voice chat must normalize recordings to WAV and use valid live Gemini endpoints with inlineData audio'
+    );
+    assert(
+      admin2faSrc.includes('resolveAdminAlertRecipients') &&
+        admin2faSrc.includes('isExpiredSupportMailbox') &&
+        alertEmailSrc.includes('alsoDeliverToSupport') &&
+        controlsSrc.includes('alsoDeliverToSupport'),
+      'Admin 2FA and Support alerts must route to amomaprosper2525@gmail.com and support resuming support@lonkind.com once renewed'
+    );
+  });
+
   const failed = results.filter((r) => !r.passed).length;
   console.log(`AUTH POLICIES SUITE: ${results.length - failed}/${results.length} passed.`);
   if (failed > 0) process.exit(1);

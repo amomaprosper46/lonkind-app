@@ -29,9 +29,9 @@ export function SuggestionCard({ suggestion, onAddFriend, requestSent }: Suggest
         disabled={requestSent}
       >
         {requestSent ? (
-          <span className="flex items-center gap-1"><Check className="h-4 w-4" /> Request Sent</span>
+          <span className="flex items-center gap-1"><Check className="h-4 w-4" /> Requested</span>
         ) : (
-          <span className="flex items-center gap-1"><UserPlus className="h-4 w-4" /> Add Friend</span>
+          <span className="flex items-center gap-1"><UserPlus className="h-4 w-4" /> Follow</span>
         )}
       </Button>
     </Card>

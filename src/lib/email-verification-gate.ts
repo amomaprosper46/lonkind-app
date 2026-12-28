@@ -40,8 +40,8 @@ export async function assertEmailVerifiedForAction(
       return { allowed: true };
     }
 
-    // Phone-only accounts without an email address are never blocked
-    if (!authUser.email) {
+    // Phone-verified accounts (even if an optional email was suggested) or phone-only accounts pass
+    if (!authUser.email || userData?.phoneVerified === true) {
       return { allowed: true };
     }
 

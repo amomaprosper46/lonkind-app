@@ -280,3 +280,64 @@ export function renderSecurityNotificationEmail(params: {
 
   return { subject: info.subject, html, text };
 }
+
+export function renderWelcomeEmail(params: {
+  recipientName?: string;
+  handle?: string;
+}): { subject: string; html: string; text: string } {
+  const cleanName = (params.recipientName || '').trim().slice(0, 60);
+  const safeName = escapeHtml(cleanName);
+  const cleanHandle = (params.handle || '').trim().replace(/^@+/, '').slice(0, 40);
+  const safeHandle = escapeHtml(cleanHandle);
+  const greeting = safeName ? `Hi ${safeName},` : 'Hello,';
+  const subject = 'Welcome to Lonkind — Your creator space is ready!';
+
+  const handleLine = safeHandle
+    ? `<p style="margin:0 0 14px 0;font-size:13px;color:#94a3b8;">Your handle: <strong style="color:#c7d2fe;">@${safeHandle}</strong></p>`
+    : '';
+
+  const bodyHtml = `
+    <p style="margin:0 0 16px 0;">${greeting}</p>
+    <p style="margin:0 0 16px 0;">Welcome to <strong>Lonkind</strong>! Connect with inspiring creators, watch live streams, join communities, and share posts, Reels, photos, and music with people who share your vibe.</p>
+    ${handleLine}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin:16px 0 22px 0;">
+      <tr>
+        <td style="font-size:13px;line-height:1.7;color:#cbd5e1;">
+          &bull; Follow creators and explore trending posts &amp; Reels<br />
+          &bull; Join live streams or start your own broadcast anytime<br />
+          &bull; Customize your profile and explore communities &amp; marketplace
+        </td>
+      </tr>
+    </table>
+    <div style="text-align:center;margin:8px 0 20px 0;">
+      <a href="https://lonkind.com" style="display:inline-block;background-color:#4f46e5;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;padding:12px 26px;border-radius:12px;">
+        Open Lonkind
+      </a>
+    </div>
+  `;
+
+  const html = wrapBrandedLayout({
+    badge: 'Welcome to Lonkind',
+    heading: 'Your creator space is ready',
+    bodyHtml,
+    footerNote:
+      'You received this welcome email because you joined Lonkind. Need help? Visit https://lonkind.com/help.',
+  });
+
+  const text = [
+    cleanName ? `Hi ${cleanName},` : 'Hello,',
+    '',
+    'Welcome to Lonkind! Connect with inspiring creators, watch live streams, join communities, and share posts, Reels, photos, and music.',
+    ...(cleanHandle ? ['', `Your handle: @${cleanHandle}`] : []),
+    '',
+    '- Follow creators and explore trending posts & Reels',
+    '- Join live streams or start your own broadcast anytime',
+    '- Customize your profile and explore communities & marketplace',
+    '',
+    'Open Lonkind: https://lonkind.com',
+    'Need help? Visit https://lonkind.com/help',
+    '— Lonkind Technologies (https://lonkind.com)',
+  ].join('\n');
+
+  return { subject, html, text };
+}

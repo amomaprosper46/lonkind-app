@@ -36,7 +36,9 @@ import {
   VolumeX,
   Volume2,
   Ban,
+  BarChart3,
 } from 'lucide-react';
+import PostViewsAnalyticsDialog from './post-views-analytics-dialog';
 import type { Post, ReactionType } from './post-card';
 import PostCard from './post-card';
 import {
@@ -188,6 +190,7 @@ const ProfileView = ({
 }: ProfileViewProps) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isMediaKitOpen, setIsMediaKitOpen] = useState(false);
+  const [isViewsDashboardOpen, setIsViewsDashboardOpen] = useState(false);
   const [isFriendsDialogOpen, setIsFriendsDialogOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isBlockedByViewer, setIsBlockedByViewer] = useState(false);
@@ -462,12 +465,12 @@ const ProfileView = ({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
-                <UserCheck className="mr-2 h-4 w-4" /> Friends
+                <UserCheck className="mr-2 h-4 w-4" /> Following
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="rounded-xl">
               <DropdownMenuItem onClick={() => onFriendAction('unfriend', user)} className="text-destructive cursor-pointer">
-                Remove Friend
+                Unfollow
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -475,7 +478,7 @@ const ProfileView = ({
       case 'pending_sent':
         return (
           <Button variant="outline" onClick={() => onFriendAction('cancel', user)} className="rounded-xl text-muted-foreground">
-            <UserMinus className="mr-2 h-4 w-4" /> Request Sent
+            <UserMinus className="mr-2 h-4 w-4" /> Requested
           </Button>
         );
       case 'pending_received':
@@ -495,7 +498,7 @@ const ProfileView = ({
             onClick={() => onFriendAction('add', user)}
             className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold"
           >
-            <UserPlus className="mr-2 h-4 w-4" /> Add Friend
+            <UserPlus className="mr-2 h-4 w-4" /> Follow
           </Button>
         );
     }
@@ -622,17 +625,27 @@ const ProfileView = ({
               {(!isBlockedByViewer && !isBlockedByTarget) && <RelationshipButton />}
 
               {isCurrentUser && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    if (onOpenSettings) onOpenSettings();
-                    else window.location.href = '/settings';
-                  }}
-                  className="rounded-xl gap-1.5 font-semibold"
-                >
-                  <Settings className="h-4 w-4 text-indigo-400" />
-                  <span>Settings</span>
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => setIsViewsDashboardOpen(true)}
+                    className="rounded-xl gap-1.5 font-semibold border-sky-500/35 text-sky-400 hover:bg-sky-500/10"
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                    <span>Post Views</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (onOpenSettings) onOpenSettings();
+                      else window.location.href = '/settings';
+                    }}
+                    className="rounded-xl gap-1.5 font-semibold"
+                  >
+                    <Settings className="h-4 w-4 text-indigo-400" />
+                    <span>Settings</span>
+                  </Button>
+                </>
               )}
 
               <Button
@@ -756,7 +769,7 @@ const ProfileView = ({
                 <div className="text-base sm:text-lg font-extrabold text-foreground">
                   {formatCount(liveFriendsCount)}
                 </div>
-                <div className="text-[11px] text-muted-foreground font-semibold">Friends</div>
+                <div className="text-[11px] text-muted-foreground font-semibold">Following</div>
               </button>
 
               <div className="px-4 py-2 rounded-2xl bg-secondary/40 border border-border/50 text-center">
@@ -860,7 +873,7 @@ const ProfileView = ({
             className="rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
           >
             <Users className="h-3.5 w-3.5 hidden sm:inline" />
-            <span>Friends ({liveFriendsCount})</span>
+            <span>Following ({liveFriendsCount})</span>
           </TabsTrigger>
 
           <TabsTrigger
@@ -980,22 +993,22 @@ const ProfileView = ({
               {!canViewFriendsList ? (
                 <div className="text-center py-10 text-muted-foreground space-y-2">
                   <Lock className="h-10 w-10 mx-auto text-muted-foreground/50" />
-                  <p className="font-bold text-base text-foreground">Private Friends List</p>
-                  <p className="text-xs">This user has set their friends list to private.</p>
+                  <p className="font-bold text-base text-foreground">Private Following List</p>
+                  <p className="text-xs">This user has set their following list to private.</p>
                 </div>
               ) : isLoadingFriends ? (
                 <div className="text-center py-10 text-muted-foreground">
                   <Loader2 className="h-7 w-7 animate-spin mx-auto mb-2 text-indigo-500" />
-                  <p className="text-xs">Loading friends...</p>
+                  <p className="text-xs">Loading following list...</p>
                 </div>
               ) : friendsList.length === 0 ? (
                 <div className="text-center py-10 text-muted-foreground space-y-2">
                   <Users className="h-10 w-10 mx-auto text-muted-foreground/40" />
-                  <p className="font-bold text-base text-foreground">No Friends Yet</p>
+                  <p className="font-bold text-base text-foreground">Not Following Anyone Yet</p>
                   <p className="text-xs">
                     {isCurrentUser
-                      ? 'Open Friends & Connections to discover and add friends on Lonkind.'
-                      : 'This user has not added any friends yet.'}
+                      ? 'Open Following & Connections to discover and follow people on Lonkind.'
+                      : 'This user is not following anyone yet.'}
                   </p>
                 </div>
               ) : (
@@ -1004,13 +1017,13 @@ const ProfileView = ({
                     <div>
                       <h3 className="font-bold text-base flex items-center gap-2">
                         <Users className="h-4 w-4 text-indigo-400" />
-                        {isCurrentUser ? 'Your Friends' : `${user.name}'s Friends`} ({friendsList.length})
+                        {isCurrentUser ? 'Following' : `${user.name}'s Following`} ({friendsList.length})
                       </h3>
                     </div>
                     <div className="relative w-full sm:w-64">
                       <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                       <Input
-                        placeholder="Search friends..."
+                        placeholder="Search following..."
                         value={friendSearchQuery}
                         onChange={(e) => setFriendSearchQuery(e.target.value)}
                         className="pl-9 h-9 rounded-xl bg-secondary/40 text-xs"
@@ -1087,13 +1100,13 @@ const ProfileView = ({
         </TabsContent>
       </Tabs>
 
-      {/* Friends Modal Dialog */}
+      {/* Following Modal Dialog */}
       <Dialog open={isFriendsDialogOpen} onOpenChange={setIsFriendsDialogOpen}>
         <DialogContent className="sm:max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="h-5 w-5 text-indigo-400" />
-              Friends ({liveFriendsCount})
+              Following ({liveFriendsCount})
             </DialogTitle>
           </DialogHeader>
           <div className="max-h-[60vh] overflow-y-auto pr-1 space-y-3 mt-2">
@@ -1102,7 +1115,7 @@ const ProfileView = ({
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
               </div>
             ) : friendsList.length === 0 ? (
-              <div className="text-center text-muted-foreground p-6">No friends yet.</div>
+              <div className="text-center text-muted-foreground p-6">Not following anyone yet.</div>
             ) : (
               friendsList.map((friend) => (
                 <ProfileFriendCard
@@ -1115,6 +1128,14 @@ const ProfileView = ({
           </div>
         </DialogContent>
       </Dialog>
+      {/* Author Post Views Dashboard Dialog */}
+      {isCurrentUser && (
+        <PostViewsAnalyticsDialog
+          open={isViewsDashboardOpen}
+          onOpenChange={setIsViewsDashboardOpen}
+          authorName={user.name}
+        />
+      )}
     </div>
   );
 };

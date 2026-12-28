@@ -70,11 +70,13 @@ interface CommentSheetProps {
     onCommentSubmit: (postId: string, commentText: string, extra?: CommentSubmitExtra) => Promise<boolean>;
     currentUser: CurrentUser;
     blockedUids?: Set<string>;
+    highlightedCommentId?: string | null;
 }
 
 function CommentItemRow({
     comment,
     currentUser,
+    isHighlighted,
     translatingCommentId,
     translatedComments,
     showOriginalComment,
@@ -86,6 +88,7 @@ function CommentItemRow({
 }: {
     comment: Comment;
     currentUser: CurrentUser;
+    isHighlighted?: boolean;
     translatingCommentId: string | null;
     translatedComments: Map<string, string>;
     showOriginalComment: Set<string>;
@@ -111,7 +114,14 @@ function CommentItemRow({
     };
 
     return (
-        <div className="flex gap-3">
+        <div
+            data-comment-id={comment.id}
+            className={
+                isHighlighted
+                    ? 'flex gap-3 rounded-2xl p-2 -mx-2 bg-indigo-500/15 ring-2 ring-indigo-500 shadow-lg shadow-indigo-500/15 transition-all'
+                    : 'flex gap-3 transition-all'
+            }
+        >
             <Link href={`/profile/${resolvedAuthor.handle}`}>
                 <Avatar className="h-9 w-9">
                     <AvatarImage src={resolvedAuthor.avatarUrl} alt={resolvedAuthor.name} data-ai-hint="user avatar" />
@@ -119,7 +129,7 @@ function CommentItemRow({
                 </Avatar>
             </Link>
             <div className="flex-1">
-                <div className="bg-muted rounded-lg px-4 py-2">
+                <div className={isHighlighted ? 'bg-muted/90 rounded-lg px-4 py-2 border border-indigo-400/50' : 'bg-muted rounded-lg px-4 py-2'}>
                     <div className="flex justify-between items-center">
                         <div className="flex items-center gap-1">
                             <Link href={`/profile/${resolvedAuthor.handle}`} className="font-semibold text-sm hover:underline">
@@ -217,9 +227,10 @@ function CommentItemRow({
     );
 }
 
-export default function CommentSheet({ post, onOpenChange, onCommentSubmit, currentUser, blockedUids }: CommentSheetProps) {
+export default function CommentSheet({ post, onOpenChange, onCommentSubmit, currentUser, blockedUids, highlightedCommentId }: CommentSheetProps) {
     const [comments, setComments] = useState<Comment[]>([]);
     const [isLoading, setIsLoading] = useState(false);
+    const [activeHighlightId, setActiveHighlightId] = useState<string | null>(highlightedCommentId || null);
     const [newComment, setNewComment] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     
@@ -330,6 +341,32 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
             return () => unsubscribe();
         }
     }, [post]);
+
+    useEffect(() => {
+        setActiveHighlightId(highlightedCommentId || null);
+    }, [highlightedCommentId, post?.id]);
+
+    useEffect(() => {
+        if (!post || isLoading || !highlightedCommentId) return;
+        const hasMatch = comments.some((c) => c.id === highlightedCommentId);
+        if (!hasMatch) return;
+
+        const scrollTimer = setTimeout(() => {
+            const el = document.querySelector(`[data-comment-id="${CSS.escape(highlightedCommentId)}"]`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }, 120);
+
+        const clearTimer = setTimeout(() => {
+            setActiveHighlightId((prev) => (prev === highlightedCommentId ? null : prev));
+        }, 5500);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [post, isLoading, highlightedCommentId, comments]);
     
     const isPostAuthorBlocked = async (postAuthorUid?: string): Promise<boolean> => {
         if (!postAuthorUid || !currentUser?.uid || postAuthorUid === currentUser.uid) return false;
@@ -482,6 +519,7 @@ export default function CommentSheet({ post, onOpenChange, onCommentSubmit, curr
                                             key={comment.id}
                                             comment={comment}
                                             currentUser={currentUser}
+                                            isHighlighted={activeHighlightId === comment.id}
                                             translatingCommentId={translatingCommentId}
                                             translatedComments={translatedComments}
                                             showOriginalComment={showOriginalComment}

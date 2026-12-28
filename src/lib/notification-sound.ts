@@ -13,7 +13,7 @@
  * - Lightweight Web Audio API fallback if HTMLAudio playback fails
  */
 
-export const NOTIFICATION_SOUND_URL = '/sounds/notification.wav';
+export const NOTIFICATION_SOUND_URL = '/sounds/notification.wav?v=2';
 
 const MUTE_STORAGE_KEY = 'lonkind-notif-sound-muted';
 const SOUND_EVENT_NAME = 'lonkind:notif-sound-pref';
@@ -71,7 +71,7 @@ function getOrCreateAudio(): HTMLAudioElement | null {
   if (!sharedAudio) {
     sharedAudio = new Audio(NOTIFICATION_SOUND_URL);
     sharedAudio.preload = 'auto';
-    sharedAudio.volume = 0.65;
+    sharedAudio.volume = 1.0;
   }
   return sharedAudio;
 }
@@ -113,10 +113,16 @@ function playWebAudioFallback(): boolean {
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    const triggerTone = (startOffset: number, freq: number, gainPeak: number, decay: number) => {
+    const triggerTone = (
+      startOffset: number,
+      freq: number,
+      gainPeak: number,
+      decay: number,
+      type: OscillatorType = 'triangle'
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
+      osc.type = type;
       osc.frequency.setValueAtTime(freq, now + startOffset);
       gain.gain.setValueAtTime(0.0001, now + startOffset);
       gain.gain.linearRampToValueAtTime(gainPeak, now + startOffset + 0.006);
@@ -127,12 +133,14 @@ function playWebAudioFallback(): boolean {
       osc.stop(now + startOffset + decay + 0.02);
     };
 
-    triggerTone(0, 783.99, 0.22, 0.28);
-    triggerTone(0.085, 1174.66, 0.26, 0.36);
+    // Loud, crisp 3-note Lonkind chime (C6 -> E6 -> G6)
+    triggerTone(0, 1046.5, 0.55, 0.24, 'triangle');
+    triggerTone(0.11, 1318.51, 0.62, 0.28, 'triangle');
+    triggerTone(0.22, 1567.98, 0.72, 0.44, 'sine');
 
     window.setTimeout(() => {
       ctx.close().catch(() => {});
-    }, 650);
+    }, 850);
     return true;
   } catch {
     return false;
@@ -183,9 +191,17 @@ export async function playNotificationSound(
   lastPlayedAt = now;
 
   try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([120, 60, 120]);
+    }
+  } catch {
+    // Ignore unsupported vibration
+  }
+
+  try {
     const audio = getOrCreateAudio();
     if (audio) {
-      audio.volume = 0.65;
+      audio.volume = 1.0;
       audio.currentTime = 0;
       await audio.play();
       return true;

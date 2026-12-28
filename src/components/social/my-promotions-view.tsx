@@ -272,8 +272,8 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
       try {
         const q = query(
           collection(db, 'posts'),
-          where('authorId', '==', currentUser.uid),
-          orderBy('createdAt', 'desc'),
+          where('author.uid', '==', currentUser.uid),
+          orderBy('timestamp', 'desc'),
           limit(30)
         );
         const snap = await getDocs(q);
@@ -281,11 +281,15 @@ export function MyPromotionsView({ currentUser }: { currentUser: CurrentUser }) 
       } catch {
         const fallbackQ = query(
           collection(db, 'posts'),
-          where('authorId', '==', currentUser.uid),
+          where('author.uid', '==', currentUser.uid),
           limit(30)
         );
         const snap = await getDocs(fallbackQ);
-        docs = snap.docs;
+        docs = [...snap.docs].sort((a, b) => {
+          const tA = a.data()?.timestamp?.toMillis?.() || 0;
+          const tB = b.data()?.timestamp?.toMillis?.() || 0;
+          return tB - tA;
+        });
       }
 
       const items: PromotablePostItem[] = [];

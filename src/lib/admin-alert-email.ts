@@ -13,33 +13,67 @@ const DEFAULT_ADMIN_ALERT_RECIPIENTS = [DEFAULT_MAIN_SUPPORT_EMAIL];
 const DEFAULT_ADMIN_ALERT_EMAIL = DEFAULT_ADMIN_ALERT_RECIPIENTS.join(',');
 
 const EXPIRED_MAILBOXES = new Set(['support@lonkind.com']);
+const OFFICIAL_SUPPORT_MAILBOX = 'support@lonkind.com';
 
-let cachedForwardEmail: { value: string; expiresAt: number } | null = null;
+let cachedSupportRouting: {
+  forwardToEmail: string;
+  alsoDeliverToSupport: boolean;
+  expiresAt: number;
+} | null = null;
 
-export async function getConfiguredSupportForwardEmail(): Promise<string> {
-  if (cachedForwardEmail && Date.now() < cachedForwardEmail.expiresAt) {
-    return cachedForwardEmail.value;
-  }
-  try {
-    const { adminDb } = await import('@/lib/firebase-admin');
-    const snap = await adminDb.collection('platform_settings').doc('support_routing').get();
-    const raw = snap.exists ? String(snap.data()?.forwardToEmail || '').trim().toLowerCase() : '';
-    if (raw && raw.includes('@') && !EXPIRED_MAILBOXES.has(raw)) {
-      cachedForwardEmail = { value: raw, expiresAt: Date.now() + 30_000 };
-      return raw;
-    }
-  } catch {
-    // Fallback to env or default active email
+export async function getSupportRoutingConfig(): Promise<{
+  forwardToEmail: string;
+  alsoDeliverToSupport: boolean;
+}> {
+  const envRenewed = process.env.SUPPORT_MAILBOX_RENEWED === 'true';
+  if (cachedSupportRouting && Date.now() < cachedSupportRouting.expiresAt) {
+    return {
+      forwardToEmail: cachedSupportRouting.forwardToEmail,
+      alsoDeliverToSupport: cachedSupportRouting.alsoDeliverToSupport || envRenewed,
+    };
   }
   const envFallback = (process.env.SUPPORT_FORWARD_TO_EMAIL || DEFAULT_MAIN_SUPPORT_EMAIL)
     .trim()
     .toLowerCase();
-  cachedForwardEmail = { value: envFallback, expiresAt: Date.now() + 30_000 };
-  return envFallback;
+  try {
+    const { adminDb } = await import('@/lib/firebase-admin');
+    const snap = await adminDb.collection('platform_settings').doc('support_routing').get();
+    const data = snap.exists ? snap.data() || {} : {};
+    const raw = String(data?.forwardToEmail || '').trim().toLowerCase();
+    const alsoDeliverToSupport = Boolean(data?.alsoDeliverToSupport || data?.supportEmailRenewed || envRenewed);
+    const resolvedForward =
+      raw && raw.includes('@') && (alsoDeliverToSupport || !EXPIRED_MAILBOXES.has(raw))
+        ? raw
+        : envFallback;
+    cachedSupportRouting = {
+      forwardToEmail: resolvedForward,
+      alsoDeliverToSupport,
+      expiresAt: Date.now() + 30_000,
+    };
+    return { forwardToEmail: resolvedForward, alsoDeliverToSupport };
+  } catch {
+    // Fallback to env or default active email
+  }
+  cachedSupportRouting = {
+    forwardToEmail: envFallback,
+    alsoDeliverToSupport: envRenewed,
+    expiresAt: Date.now() + 30_000,
+  };
+  return { forwardToEmail: envFallback, alsoDeliverToSupport: envRenewed };
+}
+
+export async function getConfiguredSupportForwardEmail(): Promise<string> {
+  const routing = await getSupportRoutingConfig();
+  return routing.forwardToEmail;
+}
+
+export function isExpiredSupportMailbox(email?: string | null): boolean {
+  const clean = String(email || '').trim().toLowerCase();
+  return EXPIRED_MAILBOXES.has(clean);
 }
 
 export function clearSupportForwardEmailCache(): void {
-  cachedForwardEmail = null;
+  cachedSupportRouting = null;
 }
 
 export type AdminAlertKind =
@@ -84,10 +118,17 @@ export function getAdminAlertRecipient(): string {
 
 export async function resolveAdminAlertRecipients(): Promise<string[]> {
   const base = getAdminAlertRecipients();
-  const forwardEmail = await getConfiguredSupportForwardEmail();
+  const routing = await getSupportRoutingConfig();
   const merged = new Set<string>(base);
-  if (forwardEmail && forwardEmail.includes('@') && !EXPIRED_MAILBOXES.has(forwardEmail)) {
-    merged.add(forwardEmail);
+  if (
+    routing.forwardToEmail &&
+    routing.forwardToEmail.includes('@') &&
+    (routing.alsoDeliverToSupport || !EXPIRED_MAILBOXES.has(routing.forwardToEmail))
+  ) {
+    merged.add(routing.forwardToEmail);
+  }
+  if (routing.alsoDeliverToSupport) {
+    merged.add(OFFICIAL_SUPPORT_MAILBOX);
   }
   return Array.from(merged);
 }

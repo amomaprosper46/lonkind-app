@@ -43,7 +43,7 @@ export default function FriendRequestsPage() {
 
   return (
     <div className="p-4">
-      <h1 className="text-2xl font-bold mb-4">Friend Requests</h1>
+      <h1 className="text-2xl font-bold mb-4">Follow Requests</h1>
       <div className="space-y-4">
         {requests.map((req, idx) => (
           <FriendRequestCard

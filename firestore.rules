@@ -614,18 +614,61 @@ service cloud.firestore {
       }
     }
 
+    function isValidGroupFields(data) {
+      return (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 200)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 2000)) &&
+             (!('members' in data) || (data.members is list && data.members.size() <= 10000)) &&
+             (!('memberCount' in data) || (data.memberCount is number && data.memberCount >= 0));
+    }
+
     match /groups/{groupId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.createdBy == request.auth.uid &&
+        isValidGroupFields(request.resource.data);
+      allow update: if isValidGroupFields(request.resource.data) && (
+        isAdmin() ||
+        (isSignedIn() &&
+         resource.data.createdBy == request.auth.uid &&
+         request.resource.data.createdBy == resource.data.createdBy) ||
+        (isSignedIn() &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberCount']) &&
+         request.resource.data.createdBy == resource.data.createdBy)
+      );
       allow delete: if isAdmin() || (isSignedIn() && resource.data.createdBy == request.auth.uid);
+    }
+
+    function isValidSpaceFields(data) {
+      return (!('topic' in data) || (data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 500)) &&
+             (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 500)) &&
+             data.host is map &&
+             data.host.uid is string &&
+             (!('speakers' in data) || (data.speakers is list && data.speakers.size() <= 100)) &&
+             (!('listeners' in data) || (data.listeners is list && data.listeners.size() <= 5000)) &&
+             (!('pendingSpeakers' in data) || (data.pendingSpeakers is list && data.pendingSpeakers.size() <= 500)) &&
+             (!('listenerCount' in data) || (data.listenerCount is number && data.listenerCount >= 0));
     }
 
     match /spaces/{spaceId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.auth.uid == request.resource.data.host.uid;
-      allow update: if isSignedIn();
-      allow delete: if isSignedIn() && (request.auth.uid == resource.data.host.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        request.auth.uid == request.resource.data.host.uid &&
+        isValidSpaceFields(request.resource.data);
+      allow update: if isValidSpaceFields(request.resource.data) && (
+        isAdmin() ||
+        (isSignedIn() &&
+         resource.data.host.uid == request.auth.uid &&
+         request.resource.data.host.uid == resource.data.host.uid &&
+         request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)) ||
+        (isSignedIn() &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['speakers', 'listeners', 'listenerCount', 'pendingSpeakers']) &&
+         request.resource.data.host == resource.data.host &&
+         request.resource.data.get('title', null) == resource.data.get('title', null) &&
+         request.resource.data.get('topic', null) == resource.data.get('topic', null) &&
+         request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null))
+      );
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.host.uid == request.auth.uid);
     }
 
     /* ====================================================================== */

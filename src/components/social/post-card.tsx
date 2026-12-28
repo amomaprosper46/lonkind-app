@@ -5,10 +5,12 @@ import { createPortal } from 'react-dom';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, MoreVertical, Download, Play, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, MoreVertical, Download, Play, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, Eye, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
 import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { computePollPercentages, type FeedPollData } from '@/lib/post-polls';
+import { formatCompactViews } from '@/lib/post-view-analytics';
+import PostViewsAnalyticsDialog from './post-views-analytics-dialog';
 import { PromoteDialog } from './promote-dialog';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -29,6 +31,7 @@ import type { CurrentUser } from './social-dashboard';
 import { auth, db, getAppCheckHeaders } from '@/lib/firebase';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { recommendationTracker } from '@/lib/recommendation-tracker';
+import { submitUniquePostView } from '@/lib/unique-post-view-client';
 
 
 interface PostAuthor {
@@ -63,6 +66,7 @@ export interface Post {
     isHidden?: boolean;
     isPinned?: boolean;
     sharesCount?: number;
+    viewsCount?: number;
     moderationStatus?: string;
     hashtags?: string[];
     searchKeywords?: string[];
@@ -237,6 +241,10 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const [activeAiTask, setActiveAiTask] = useState<string | null>(null);
     const [isTipOpen, setIsTipOpen] = useState(false);
     const [isReportOpen, setIsReportOpen] = useState(false);
+    const [isViewsDashboardOpen, setIsViewsDashboardOpen] = useState(false);
+    const [optimisticViewsCount, setOptimisticViewsCount] = useState<number>(
+        Math.max(0, Number((post as any)?.viewsCount ?? 0))
+    );
     const [isUnlocking, setIsUnlocking] = useState(false);
     const [isUnlocked, setIsUnlocked] = useState(false);
     const [showVideoScript, setShowVideoScript] = useState(false);
@@ -251,6 +259,20 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const expandResumeTimeRef = useRef(0);
     const visibleStartMsRef = useRef<number | null>(null);
     const videoPlayStartMsRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        setOptimisticViewsCount((prev) => Math.max(prev, Number((post as any)?.viewsCount ?? 0)));
+    }, [post?.viewsCount]);
+
+    const recordPostView = React.useCallback(() => {
+        submitUniquePostView({
+            uid: currentUser?.uid,
+            authorUid: author?.uid,
+            postId: post?.id,
+            isGuest: isGuestVisitor,
+            onCounted: () => setOptimisticViewsCount((prev) => prev + 1),
+        });
+    }, [post?.id, currentUser?.uid, author?.uid, isGuestVisitor]);
 
     const handleDownloadMedia = async (mediaType: 'image' | 'video', targetUrl: string) => {
         if (!targetUrl || isDownloadingMedia) return;
@@ -385,6 +407,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                 postId: post.id,
                                 authorUid: author.uid,
                             });
+                            recordPostView();
                         }, 1500);
                     }
                 } else {
@@ -424,6 +447,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
 
     const handleVideoPlay = () => {
         videoPlayStartMsRef.current = Date.now();
+        recordPostView();
     };
 
     const handleVideoPauseOrEnd = () => {
@@ -1305,6 +1329,32 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                          <span className="text-xs font-semibold tabular-nums">{Math.max(0, Number(comments || 0))}</span>
                          <span className="text-xs font-medium hidden sm:inline">Comment</span>
                     </Button>
+                    {currentUser?.uid && author?.uid === currentUser.uid ? (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setIsViewsDashboardOpen(true)}
+                            title="Open Post Views Dashboard (Past hours, weeks, months)"
+                            className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-sky-400/90 hover:text-sky-300 hover:bg-sky-500/10 active:scale-95 transition-transform"
+                        >
+                            <Eye className="h-4 w-4 sm:h-5 sm:w-5" />
+                            <span className="text-xs font-semibold tabular-nums">
+                                {formatCompactViews(optimisticViewsCount)}
+                            </span>
+                            <BarChart3 className="h-3.5 w-3.5 hidden sm:inline opacity-80" />
+                        </Button>
+                    ) : (
+                        <div
+                            title={`${optimisticViewsCount.toLocaleString()} views`}
+                            className="inline-flex items-center gap-1.5 h-9 px-2 text-muted-foreground select-none"
+                        >
+                            <Eye className="h-4 w-4 sm:h-5 sm:w-5" />
+                            <span className="text-xs font-semibold tabular-nums">
+                                {formatCompactViews(optimisticViewsCount)}
+                            </span>
+                        </div>
+                    )}
                 </div>
                  <div className="flex items-center gap-1 shrink-0">
                     {!isAuthor && (
@@ -1535,6 +1585,14 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                     </div>,
                     document.body
                 )}
+            {currentUser?.uid && author?.uid === currentUser.uid && (
+                <PostViewsAnalyticsDialog
+                    open={isViewsDashboardOpen}
+                    onOpenChange={setIsViewsDashboardOpen}
+                    initialPostId={post.id}
+                    authorName={author.name}
+                />
+            )}
         </Card>
     );
 }

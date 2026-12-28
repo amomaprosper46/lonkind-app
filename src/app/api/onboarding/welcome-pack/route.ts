@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { sendWelcomeEmail } from '@/lib/email-otp-service';
 
 export const dynamic = 'force-dynamic';
-
-const FALLBACK_ADMIN_UID = '7KTSOaVtOGepngVE7LO3prZvzuo1';
 
 export async function POST(request: Request) {
   try {
@@ -48,6 +47,9 @@ export async function POST(request: Request) {
 
     const adminRef = dbInstance.collection('users').doc(adminUid);
     let grantedNow = false;
+    let recipientEmail = String(decoded.email || '').trim().toLowerCase();
+    let recipientName = String(decoded.name || '').trim();
+    let recipientHandle = '';
 
     await dbInstance.runTransaction(async (tx: any) => {
       const [userSnap, adminSnap] = await Promise.all([
@@ -65,6 +67,17 @@ export async function POST(request: Request) {
       }
 
       grantedNow = true;
+      if (!recipientEmail && typeof userData?.email === 'string') {
+        recipientEmail = userData.email.trim().toLowerCase();
+      }
+      if (!recipientName && typeof userData?.name === 'string') {
+        recipientName = userData.name.trim();
+      } else if (typeof userData?.name === 'string' && userData.name.trim()) {
+        recipientName = userData.name.trim();
+      }
+      if (typeof userData?.handle === 'string') {
+        recipientHandle = userData.handle.trim();
+      }
 
       const adminData = adminSnap.exists
         ? adminSnap.data()
@@ -115,70 +128,33 @@ export async function POST(request: Request) {
         },
         { merge: true }
       );
-
-      // 3. Create Welcome Notification in users/{uid}/notifications
-      const notifRef = userRef.collection('notifications').doc(`welcome_${uid}`);
-      tx.set(notifRef, {
-        type: 'new_message',
-        fromUser: {
-          uid: adminUid,
-          name: adminName,
-          handle: adminHandle,
-          avatarUrl: adminAvatar,
-        },
-        messageSnippet: 'Welcome to Lonkind! 🎉 Connect with creators, watch live streams, and share your ideas.',
-        timestamp: FieldValue.serverTimestamp(),
-        read: false,
-      });
-
-      // 4. Create Welcome Direct Message in conversations
-      const sortedUids = [adminUid, uid].sort();
-      const convId = `${sortedUids[0]}_${sortedUids[1]}`;
-      const convRef = dbInstance.collection('conversations').doc(convId);
-      const welcomeText =
-        'Welcome to Lonkind! 🎉 Connect with inspiring creators, join live streams, and share your ideas with the community.';
-
-      tx.set(
-        convRef,
-        {
-          participantUids: sortedUids,
-          participants: [
-            {
-              uid: adminUid,
-              name: adminName,
-              handle: adminHandle,
-              avatarUrl: adminAvatar,
-            },
-            {
-              uid,
-              name: userData?.name || decoded.name || 'New Creator',
-              handle: userData?.handle || 'creator',
-              avatarUrl: userData?.avatarUrl || decoded.picture || '',
-            },
-          ],
-          lastMessage: {
-            text: welcomeText,
-            senderId: adminUid,
-            timestamp: FieldValue.serverTimestamp(),
-          },
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-
-      const msgRef = convRef.collection('messages').doc(`welcome_msg_${uid}`);
-      tx.set(msgRef, {
-        senderId: adminUid,
-        text: welcomeText,
-        type: 'text',
-        timestamp: FieldValue.serverTimestamp(),
-        read: false,
-      });
     });
+
+    // Welcome messages are now delivered via branded Email rather than DMs.
+    let welcomeEmailSent = false;
+    if (grantedNow && recipientEmail) {
+      welcomeEmailSent = await sendWelcomeEmail({
+        to: recipientEmail,
+        recipientName,
+        handle: recipientHandle,
+      });
+      if (welcomeEmailSent) {
+        await userRef
+          .set(
+            {
+              welcomeEmailSent: true,
+              welcomeEmailSentAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          )
+          .catch(() => {});
+      }
+    }
 
     return NextResponse.json({
       success: true,
       grantedNow,
+      welcomeEmailSent,
     });
   } catch (error: any) {
     console.error('[Welcome Pack API Error]:', error);

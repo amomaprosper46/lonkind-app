@@ -450,10 +450,10 @@ function UserProfilePageInner({
                     avatarUrl: currentUser.avatarUrl,
                     timestamp: serverTimestamp(),
                 });
-                toast({ title: `Friend request sent to ${targetUser.name}` });
+                toast({ title: `Follow request sent to ${targetUser.name}` });
             } else if (action === 'cancel') {
                 batch.delete(requestSentRef);
-                toast({ title: `Friend request canceled` });
+                toast({ title: `Follow request canceled` });
             } else if (action === 'accept') {
                 batch.delete(requestReceivedRef);
                 batch.set(friend1Ref, {
@@ -470,13 +470,13 @@ function UserProfilePageInner({
                 });
                 batch.update(currentUserRef, { friendsCount: increment(1) });
                 batch.update(targetUserRef, { friendsCount: increment(1) });
-                toast({ title: `You and ${targetUser.name} are now friends!` });
+                toast({ title: `You and ${targetUser.name} are now connected!` });
             } else if (action === 'unfriend') {
                 batch.delete(friend1Ref);
                 batch.delete(friend2Ref);
                 batch.update(currentUserRef, { friendsCount: increment(-1) });
                 batch.update(targetUserRef, { friendsCount: increment(-1) });
-                toast({ title: `You have unfriended ${targetUser.name}` });
+                toast({ title: `You unfollowed ${targetUser.name}` });
             }
     
             await batch.commit();
@@ -827,7 +827,7 @@ function UserProfilePageInner({
                         savedPostIds={savedPostIds}
                         onFriendAction={(action, targetUser) => {
                             if (isGuestVisitor) {
-                                promptGuestAuth('add friends');
+                                promptGuestAuth('follow people');
                                 return;
                             }
                             handleFriendAction(action, targetUser);

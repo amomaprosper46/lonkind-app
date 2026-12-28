@@ -56,12 +56,16 @@ self.addEventListener('notificationclick', (event) => {
 
   // Fallback for notifications that didn't send an explicit data.url
   if (!data.url) {
-    if (data.type === 'new_comment' || data.type === 'new_reaction' || data.type === 'new_like') {
+    if (data.type === 'new_comment' && data.postId) {
+      targetUrl = \`/?view=home&post=\${encodeURIComponent(data.postId)}\${data.commentId ? '&commentId=' + encodeURIComponent(data.commentId) : ''}\`;
+    } else if ((data.type === 'new_reaction' || data.type === 'new_like') && data.postId) {
+      targetUrl = \`/?view=home&post=\${encodeURIComponent(data.postId)}\`;
+    } else if (data.type === 'new_comment' || data.type === 'new_reaction' || data.type === 'new_like') {
       targetUrl = '/?view=home';
     } else if (data.type === 'new_message' && data.conversationId) {
       targetUrl = \`/?view=messages&conversationId=\${encodeURIComponent(data.conversationId)}\`;
-    } else if (data.type === 'new_follower' || data.type === 'friend_request') {
-      targetUrl = '/?view=friends';
+    } else if (data.type === 'new_follower' || data.type === 'friend_request' || data.type === 'friend_request_accepted' || data.type === 'follow_request_accepted') {
+      targetUrl = data.senderHandle ? \`/profile/\${encodeURIComponent(data.senderHandle)}\` : '/?view=friends';
     } else if (
       data.type === 'payout_approved' ||
       data.type === 'payout_rejected' ||

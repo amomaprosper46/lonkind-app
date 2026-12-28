@@ -19,11 +19,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PublicFooter } from '@/components/social/public-footer';
 
-const APK_VERSION = '1.3.3';
-const APK_VERSION_CODE = 8;
+const APK_VERSION = '1.3.4';
+const APK_VERSION_CODE = 9;
 const APKPURE_URL = 'https://apkpure.com/lonkind/com.lonkind.app';
 
 const RELEASE_NOTES: Record<string, string> = {
+  '1.3.4': 'Direct Video Gallery saver (Movies/Lonkind), public post view counts & Author Views Dashboard, Follow social actions, phone-primary sign-up, welcome emails, and top clickable notifications with loud chime & exact-comment jump.',
   '1.3.3': 'Native MediaStore photo/video downloader, instant feed video frame previews, opaque full-screen video & Live playback, instant host-end exit, silent refresh, and support redirect routing.',
   '1.3.2': 'Native Android Gaming Live (MediaProjection phone screen + game audio capture) and real physical front/back camera switching.',
   '1.3.1': 'Rotating HomeFeed refresh, in-app & phone Back navigation, clean Live Controls + Tools drawer, Reels safe-area lift, 3-dot media Download (Lonkind badge) & Share, DM tap fix, and self-likes.',

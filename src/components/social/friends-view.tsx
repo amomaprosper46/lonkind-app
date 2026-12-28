@@ -78,7 +78,7 @@ function PendingRequestCard({
           </Link>
           <span className="text-xs text-muted-foreground truncate">@{resolvedFrom.handle}</span>
           <span className="inline-flex items-center gap-1 text-[11px] text-indigo-400 font-semibold mt-1">
-            <UserPlus className="h-3 w-3" /> Sent you a friend request
+            <UserPlus className="h-3 w-3" /> Sent you a follow request
           </span>
         </div>
       </div>
@@ -152,7 +152,7 @@ function FriendListItem({
           </div>
           <span className="text-xs text-muted-foreground truncate">@{liveFriend.handle}</span>
           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400/90 font-medium mt-1">
-            <UserCheck className="h-3 w-3" /> Friend
+            <UserCheck className="h-3 w-3" /> Following
           </span>
         </div>
       </Link>
@@ -199,7 +199,7 @@ function FriendListItem({
               className="cursor-pointer gap-2 text-xs text-rose-400 focus:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Remove Friend
+              Unfollow
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -258,15 +258,15 @@ export default function FriendsView({
       batch.update(doc(db, 'users', currentUser.uid), { friendsCount: increment(-1) });
       batch.update(doc(db, 'users', friendId), { friendsCount: increment(-1) });
       await batch.commit();
-      toast({ title: 'Friend Removed', description: `${name} has been removed from your friends list.` });
+      toast({ title: 'Unfollowed', description: `You unfollowed ${name}.` });
     } catch (error) {
-      console.error('Error removing friend:', error);
+      console.error('Error removing connection:', error);
       // Fallback single delete if cross-user update permission is restricted
       try {
         await deleteDoc(doc(db, 'users', currentUser.uid, 'friends', friendId));
-        toast({ title: 'Friend Removed', description: `${name} has been removed from your friends list.` });
+        toast({ title: 'Unfollowed', description: `You unfollowed ${name}.` });
       } catch {
-        toast({ variant: 'destructive', title: 'Error', description: 'Could not remove friend.' });
+        toast({ variant: 'destructive', title: 'Error', description: 'Could not unfollow right now.' });
       }
     }
   };
@@ -315,10 +315,10 @@ export default function FriendsView({
               <Users className="h-3.5 w-3.5" /> Your Social Network
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
-              Friends & Connections
+              Following & Connections
             </h1>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              Message your friends, respond to friend requests, and discover new people on Lonkind.
+              Connect with people you follow, respond to follow requests, and discover creators on Lonkind.
             </p>
           </div>
 
@@ -330,7 +330,7 @@ export default function FriendsView({
             >
               <div className="text-xl sm:text-2xl font-black text-foreground">{myFriends.length}</div>
               <div className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">
-                Friends
+                Following
               </div>
             </button>
             <div className="h-8 w-[1px] bg-border" />
@@ -351,8 +351,8 @@ export default function FriendsView({
               size="icon"
               disabled={isRefreshingFriends}
               onClick={() => void handleRefreshFriends()}
-              title="Refresh friends & requests"
-              aria-label="Refresh friends"
+              title="Refresh following & requests"
+              aria-label="Refresh following"
               className="h-8 w-8 rounded-xl text-muted-foreground hover:text-foreground"
             >
               <RefreshCw className={`h-4 w-4 ${isRefreshingFriends ? 'animate-spin text-indigo-400' : ''}`} />
@@ -360,13 +360,13 @@ export default function FriendsView({
           </div>
         </div>
 
-        {/* Pending Requests Quick Alert Banner if user is on My Friends tab */}
+        {/* Pending Requests Quick Alert Banner */}
         {friendRequests.length > 0 && activeTab !== 'requests' && (
           <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-indigo-600/20 border border-indigo-500/40">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-indigo-200">
               <UserPlus className="h-4 w-4 text-indigo-400 shrink-0" />
               <span>
-                You have <strong>{friendRequests.length}</strong> pending friend{' '}
+                You have <strong>{friendRequests.length}</strong> pending follow{' '}
                 {friendRequests.length === 1 ? 'request' : 'requests'} waiting!
               </span>
             </div>
@@ -380,11 +380,11 @@ export default function FriendsView({
           </div>
         )}
 
-        {/* Global Friends & People Filter Bar */}
+        {/* Global Connections & People Filter Bar */}
         <div className="relative">
           <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Filter friends or people by name or @username..."
+            placeholder="Filter connections or people by name or @username..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10 pr-9 h-10 bg-secondary/50 border-border/60 focus-visible:ring-indigo-500 rounded-xl text-sm"
@@ -409,7 +409,7 @@ export default function FriendsView({
             className="rounded-xl py-2.5 text-xs font-bold flex items-center justify-center gap-2 data-[state=active]:bg-indigo-600 data-[state=active]:text-white"
           >
             <UserCheck className="h-4 w-4 shrink-0" />
-            <span>My Friends ({myFriends.length})</span>
+            <span>Following ({myFriends.length})</span>
           </TabsTrigger>
 
           <TabsTrigger
@@ -440,10 +440,10 @@ export default function FriendsView({
                 <div>
                   <CardTitle className="flex items-center gap-2 text-base font-bold">
                     <UserCheck className="h-4 w-4 text-emerald-400" />
-                    My Friends ({filteredFriends.length})
+                    Following ({filteredFriends.length})
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Tap any friend to view their profile or start a direct message.
+                    Tap any connection to view their profile or start a direct message.
                   </CardDescription>
                 </div>
                 {myFriends.length === 0 && (
@@ -463,15 +463,15 @@ export default function FriendsView({
               {isLoadingFriends ? (
                 <div className="text-center py-12 text-muted-foreground">
                   <Loader2 className="h-8 w-8 animate-spin mx-auto mb-3 text-indigo-500" />
-                  <p className="text-sm">Loading your friends list...</p>
+                  <p className="text-sm">Loading who you follow...</p>
                 </div>
               ) : myFriends.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground bg-secondary/15 rounded-2xl border border-dashed border-border/60 space-y-3">
                   <Users className="h-12 w-12 mx-auto text-muted-foreground/40" />
                   <div>
-                    <p className="font-bold text-base text-foreground">Your friends list is empty</p>
+                    <p className="font-bold text-base text-foreground">You are not following anyone yet</p>
                     <p className="text-xs mt-1 max-w-sm mx-auto">
-                      Connect with creators and friends in Discover People or accept incoming requests.
+                      Connect with people and creators in Discover People or accept incoming requests.
                     </p>
                   </div>
                   <Button
@@ -479,12 +479,12 @@ export default function FriendsView({
                     onClick={() => setActiveTab('suggestions')}
                     className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold"
                   >
-                    Discover People to Add
+                    Discover People to Follow
                   </Button>
                 </div>
               ) : filteredFriends.length === 0 ? (
                 <div className="text-center py-10 text-muted-foreground text-sm">
-                  No friends match &ldquo;{searchQuery}&rdquo;.
+                  No connections match &ldquo;{searchQuery}&rdquo;.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -503,7 +503,7 @@ export default function FriendsView({
             <CardHeader className="pb-4 border-b border-border/40 bg-muted/20">
               <CardTitle className="flex items-center gap-2 text-base font-bold">
                 <UserPlus className="h-4 w-4 text-indigo-400" />
-                Pending Friend Requests ({friendRequests.length})
+                Pending Follow Requests ({friendRequests.length})
               </CardTitle>
               <CardDescription className="text-xs">
                 People who want to connect with you on Lonkind.
@@ -513,8 +513,8 @@ export default function FriendsView({
               {friendRequests.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground bg-secondary/15 rounded-2xl border border-dashed border-border/60">
                   <ShieldCheck className="h-12 w-12 mx-auto text-muted-foreground/40 mb-3" />
-                  <p className="font-semibold text-base text-foreground">No pending friend requests</p>
-                  <p className="text-xs mt-1">When someone sends you a friend request, it will appear right here.</p>
+                  <p className="font-semibold text-base text-foreground">No pending follow requests</p>
+                  <p className="text-xs mt-1">When someone sends you a follow request, it will appear right here.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -532,7 +532,7 @@ export default function FriendsView({
           </Card>
         </TabsContent>
 
-        {/* TAB 3: SUGGESTED FRIENDS */}
+        {/* TAB 3: SUGGESTED TO FOLLOW */}
         <TabsContent value="suggestions" className="mt-0 space-y-4 focus-visible:outline-none">
           <Card className="rounded-2xl border-border/60 shadow-sm bg-card">
             <CardHeader className="pb-4 border-b border-border/40 bg-muted/20">
@@ -596,11 +596,11 @@ export default function FriendsView({
                           >
                             {requestSent ? (
                               <span className="flex items-center justify-center gap-1.5 text-xs">
-                                <Check className="h-3.5 w-3.5 text-emerald-400" /> Request Sent
+                                <Check className="h-3.5 w-3.5 text-emerald-400" /> Requested
                               </span>
                             ) : (
                               <span className="flex items-center justify-center gap-1.5 text-xs">
-                                <UserPlus className="h-3.5 w-3.5" /> Add Friend
+                                <UserPlus className="h-3.5 w-3.5" /> Follow
                               </span>
                             )}
                           </Button>

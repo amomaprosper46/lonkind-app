@@ -8,6 +8,7 @@ import {
   PHONE_VERIFICATION_LOCKED_MESSAGE,
 } from '@/lib/phone-verification-lock';
 import { validateRealFullName } from '@/lib/real-name-validation';
+import { validateLegitEmail } from '@/lib/gmail-validation';
 import { calculateAgeFromDob } from '@/lib/age-and-ad-safety';
 import {
   CONSENT_VERSION,
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
   }
   try {
     const body = await req.json().catch(() => null);
-    const { phoneNumber, code, name, isSignup, legalConsent, dob, verifiedByFirebaseAuth } = body || {};
+    const { phoneNumber, code, name, email, isSignup, legalConsent, dob, verifiedByFirebaseAuth } = body || {};
     const useFirebaseAuthToken = verifiedByFirebaseAuth === true;
 
     if (!phoneNumber || (!useFirebaseAuthToken && !code)) {
@@ -122,6 +123,40 @@ export async function POST(req: NextRequest) {
         { error: 'Lonkind is an 18+ platform. You must be at least 18 years old to register.' },
         { status: 400 }
       );
+    }
+
+    let validatedSuggestedEmail: string | null = null;
+    let validatedSuggestedCanonicalEmail: string | null = null;
+    if (isSignup && typeof email === 'string' && email.trim().length > 0) {
+      const emailCheck = validateLegitEmail(email.trim());
+      if (!emailCheck.valid) {
+        return NextResponse.json(
+          { error: emailCheck.error || 'Please enter a valid email address or leave email blank.' },
+          { status: 400 }
+        );
+      }
+      validatedSuggestedEmail = emailCheck.normalizedEmail;
+      validatedSuggestedCanonicalEmail = emailCheck.canonicalEmail || emailCheck.normalizedEmail;
+
+      const [existingAuthByEmail, existingFirestoreByCanonical] = await Promise.all([
+        adminAuth.getUserByEmail(validatedSuggestedEmail).catch(() => null),
+        db
+          .collection('users')
+          .where('canonicalEmail', '==', validatedSuggestedCanonicalEmail)
+          .limit(1)
+          .get()
+          .catch(() => null),
+      ]);
+      if (existingAuthByEmail || (existingFirestoreByCanonical && !existingFirestoreByCanonical.empty)) {
+        return NextResponse.json(
+          {
+            error:
+              'That suggested email is already linked to another Lonkind account. Leave email blank or use another email.',
+            code: 'EMAIL_ALREADY_IN_USE',
+          },
+          { status: 409 }
+        );
+      }
     }
 
     let cleanPhone: string;
@@ -264,6 +299,15 @@ export async function POST(req: NextRequest) {
         phoneVerificationProvider: verifiedProvider,
         phoneVerifiedAt: new Date().toISOString(),
         phoneVerificationRequired: false,
+        signupMethod: 'phone',
+        ...(validatedSuggestedEmail
+          ? {
+              email: validatedSuggestedEmail,
+              canonicalEmail: validatedSuggestedCanonicalEmail,
+              suggestedEmail: validatedSuggestedEmail,
+              emailVerified: false,
+            }
+          : {}),
         role: 'user',
         ...(cleanDob && computedAge !== null
           ? {
@@ -303,6 +347,12 @@ export async function POST(req: NextRequest) {
           },
           { merge: true }
         )
+        .catch(() => {});
+    }
+
+    if (isSignup && validatedSuggestedEmail && !userRecord.email) {
+      await adminAuth
+        .updateUser(userRecord.uid, { email: validatedSuggestedEmail })
         .catch(() => {});
     }
 

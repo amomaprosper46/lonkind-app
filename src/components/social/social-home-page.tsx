@@ -380,6 +380,7 @@ function SocialHomePageInner() {
               uData.isAdmin === true ||
               String(uData.handle || '').toLowerCase() === 'mow';
             const hasVerifiedEmail = Boolean(latestEmailVerified || uData.emailVerified === true);
+            const hasVerifiedPhone = Boolean(uData.phoneVerified === true);
             if (latestEmailVerified && uData.emailVerified === false) {
               setDoc(
                 userDocRef,
@@ -388,9 +389,15 @@ function SocialHomePageInner() {
               ).catch(() => {});
             }
 
-            // Enforce 6-digit Gmail OTP for newly registered unverified accounts only.
-            // Phone verification is progressive (required only for creator payouts or via Settings).
-            if (user.email && !hasVerifiedEmail && !isSuperAdminAccount && uData.emailVerified === false) {
+            // Enforce 6-digit email OTP for email-registered unverified accounts only.
+            // Phone-verified accounts with an optional suggested email are already verified.
+            if (
+              !hasVerifiedPhone &&
+              user.email &&
+              !hasVerifiedEmail &&
+              !isSuperAdminAccount &&
+              uData.emailVerified === false
+            ) {
               try {
                 window.sessionStorage.removeItem(VERIFIED_SESSION_UID_KEY);
               } catch {}

@@ -3,6 +3,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { getClientIp, writeSecurityAuditLog } from '@/lib/security-shield';
+import {
+  getSupportRoutingConfig,
+  isExpiredSupportMailbox,
+  resolveAdminAlertRecipients,
+} from '@/lib/admin-alert-email';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const RESEND_FROM = process.env.RESEND_FROM_EMAIL || 'Lonkind Security <no-reply@lonkind.com>';
@@ -57,7 +62,22 @@ export async function issueAdmin2faChallenge(params: {
     });
 
   let emailSent = false;
-  if (RESEND_API_KEY && params.email && params.email.includes('@')) {
+  const [alertRecipients, routing] = await Promise.all([
+    resolveAdminAlertRecipients(),
+    getSupportRoutingConfig(),
+  ]);
+  const targetRecipients = new Set<string>(alertRecipients);
+  const callerEmail = String(params.email || '').trim().toLowerCase();
+  if (
+    callerEmail &&
+    callerEmail.includes('@') &&
+    (routing.alsoDeliverToSupport || !isExpiredSupportMailbox(callerEmail))
+  ) {
+    targetRecipients.add(callerEmail);
+  }
+  const toList = Array.from(targetRecipients);
+
+  if (RESEND_API_KEY && toList.length > 0) {
     try {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -67,7 +87,7 @@ export async function issueAdmin2faChallenge(params: {
         },
         body: JSON.stringify({
           from: RESEND_FROM,
-          to: [params.email],
+          to: toList,
           subject: 'Lonkind Super-Admin 2FA Verification Code',
           text: [
             `Your Lonkind Super-Admin 2FA verification code is: ${code}`,

@@ -234,10 +234,91 @@ export async function POST(req: NextRequest) {
     };
 
     let answer = '';
-    const candidateModels = ['gemini-helium', 'gemini-3.5-flash-lite'] as const;
+    const candidateModels = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
 
-    // 1. Try search-grounded call first when text-only (no audio)
-    if (!hasAudio) {
+    const callDirectAudioGenerateContent = async (): Promise<string> => {
+      if (!hasAudio || !audioUrl) return '';
+      const apiKey = (
+        process.env.GEMINI_API_KEY ||
+        process.env.GOOGLE_GENAI_API_KEY ||
+        ''
+      ).trim();
+      if (!apiKey) return '';
+
+      const commaIdx = audioUrl.indexOf(',');
+      if (commaIdx < 0) return '';
+      const rawBase64 = audioUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+      const cleanMime = (audioContentType || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+
+      const contents = [
+        ...sanitizedHistory.map((m) => ({
+          role: m.role,
+          parts: normalizeContent(m.content).map((p: any) => ({ text: String(p?.text || '') })),
+        })),
+        {
+          role: 'user',
+          parts: [
+            { text: effectiveQuestion },
+            ...(hasImage && imageUrl && imageUrl.startsWith('data:image/')
+              ? [
+                  {
+                    inlineData: {
+                      mimeType: (imageContentType || 'image/jpeg').split(';')[0].trim(),
+                      data: imageUrl.slice(imageUrl.indexOf(',') + 1).replace(/\s+/g, ''),
+                    },
+                  },
+                ]
+              : []),
+            {
+              inlineData: {
+                mimeType: cleanMime,
+                data: rawBase64,
+              },
+            },
+          ],
+        },
+      ];
+
+      for (const modelName of candidateModels) {
+        try {
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'x-goog-api-key': apiKey,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: LONKI_SYSTEM_PROMPT }] },
+                contents,
+              }),
+            }
+          );
+          if (!resp.ok) continue;
+          const json = await resp.json().catch(() => null);
+          const parts = json?.candidates?.[0]?.content?.parts;
+          const textOut = Array.isArray(parts)
+            ? parts
+                .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+                .join('\n')
+                .trim()
+            : '';
+          if (textOut) return textOut;
+        } catch {
+          // Try next model
+        }
+      }
+      return '';
+    };
+
+    // 1. Direct REST native audio call first when voice audio is attached
+    if (hasAudio) {
+      answer = await callDirectAudioGenerateContent();
+    }
+
+    // 2. Search-grounded call for text/image-only prompts
+    if (!answer && !hasAudio) {
       try {
         const response = await ai.generate({
           model: googleAI.model(candidateModels[0]),
@@ -258,7 +339,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Fallback across current models without search tool
+    // 3. Genkit fallback across verified active models
     if (!answer) {
       for (const modelName of candidateModels) {
         try {

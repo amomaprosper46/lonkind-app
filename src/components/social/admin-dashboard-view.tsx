@@ -52,6 +52,7 @@ export default function AdminDashboardView() {
         'Thank you for contacting Lonkind Support. Our founder/support desk is currently away, so replies may take a little longer than usual (typically within 24-48 hours). Account security, payouts, and automated protections remain active 24/7. Please never share your OTP codes, password, or bank PIN with anyone.'
     );
     const [supportForwardEmail, setSupportForwardEmail] = useState('amomaprosper2525@gmail.com');
+    const [alsoDeliverToSupport, setAlsoDeliverToSupport] = useState(false);
     const [isSavingForwardEmail, setIsSavingForwardEmail] = useState(false);
     const [isSavingAutoReply, setIsSavingAutoReply] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
@@ -109,6 +110,7 @@ export default function AdminDashboardView() {
                 }
                 if (cData?.supportRouting?.forwardToEmail) {
                     setSupportForwardEmail(String(cData.supportRouting.forwardToEmail));
+                    setAlsoDeliverToSupport(Boolean(cData.supportRouting.alsoDeliverToSupport));
                 }
             })
             .catch(() => {});
@@ -127,12 +129,14 @@ export default function AdminDashboardView() {
                 body: JSON.stringify({
                     action: 'set_support_forward_email',
                     forwardToEmail: supportForwardEmail,
+                    alsoDeliverToSupport,
                 }),
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to update support redirect email.');
             if (data?.supportRouting?.forwardToEmail) {
                 setSupportForwardEmail(String(data.supportRouting.forwardToEmail));
+                setAlsoDeliverToSupport(Boolean(data.supportRouting.alsoDeliverToSupport));
             }
             toast({
                 title: 'Support Redirect Saved',
@@ -489,27 +493,40 @@ export default function AdminDashboardView() {
                                         </Button>
                                     </div>
                                 </div>
-                                <div className="pt-2 border-t border-border/50 flex flex-col sm:flex-row sm:items-end gap-2">
-                                    <div className="flex-1 space-y-1">
-                                        <label className="text-xs font-semibold text-muted-foreground">
-                                            Forward Support Messages To (Main Active Email)
-                                        </label>
-                                        <input
-                                            type="email"
-                                            value={supportForwardEmail}
-                                            onChange={(e) => setSupportForwardEmail(e.target.value)}
-                                            placeholder="you@gmail.com"
-                                            className="w-full h-9 rounded-lg border border-border bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                        />
+                                <div className="pt-2 border-t border-border/50 space-y-2.5">
+                                    <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                                        <div className="flex-1 space-y-1">
+                                            <label className="text-xs font-semibold text-muted-foreground">
+                                                Forward Support &amp; Admin 2FA Emails To (Active Email)
+                                            </label>
+                                            <input
+                                                type="email"
+                                                value={supportForwardEmail}
+                                                onChange={(e) => setSupportForwardEmail(e.target.value)}
+                                                placeholder="you@gmail.com"
+                                                className="w-full h-9 rounded-lg border border-border bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                            />
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            disabled={isSavingForwardEmail}
+                                            onClick={handleSaveSupportForwardEmail}
+                                        >
+                                            {isSavingForwardEmail ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                                            Save Redirect Email
+                                        </Button>
                                     </div>
-                                    <Button
-                                        size="sm"
-                                        disabled={isSavingForwardEmail}
-                                        onClick={handleSaveSupportForwardEmail}
-                                    >
-                                        {isSavingForwardEmail ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-                                        Save Redirect Email
-                                    </Button>
+                                    <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={alsoDeliverToSupport}
+                                            onChange={(e) => setAlsoDeliverToSupport(e.target.checked)}
+                                            className="rounded border-border"
+                                        />
+                                        <span>
+                                            Also deliver to <strong className="text-foreground">support@lonkind.com</strong> (enable when mailbox is renewed)
+                                        </span>
+                                    </label>
                                 </div>
                             </CardContent>
                         </Card>
