@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
@@ -82,6 +83,8 @@ import SvgaLottieVectorCard from './gifts/SvgaLottieVectorCard';
 import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
+import { flipActiveCameraTrack } from '@/lib/camera-flip';
+import { startGameLiveCaptureStream, type GameCaptureSession } from '@/lib/android-game-capture';
 import {
   computePkHost1BarPercent,
   formatPkClock,
@@ -568,6 +571,9 @@ function LiveStreamViewInner({
   const [streamTitle, setStreamTitle] = useState(`${validUserName}'s Live Stream ✨`);
   const [streamCategory, setStreamCategory] = useState<'chat' | 'music' | 'gaming' | 'creative' | 'lifestyle'>('chat');
   const [streamMode, setStreamMode] = useState<'video' | 'audio'>('video');
+  const [videoSourceMode, setVideoSourceMode] = useState<'camera' | 'game_screen'>('camera');
+  const [includeGameAudio, setIncludeGameAudio] = useState<boolean>(true);
+  const gameCaptureSessionRef = useRef<GameCaptureSession | null>(null);
   const [isCameraEnabled, setIsCameraEnabled] = useState(true);
   const [isMicEnabled, setIsMicEnabled] = useState(true);
   const [streamVisibility, setStreamVisibility] = useState<'public' | 'followers'>('public');
@@ -1913,7 +1919,7 @@ function LiveStreamViewInner({
     return () => unsubscribe();
   }, [validUserId, isGuest]);
 
-  // Immediately tear down remote media and show the professional "Live Broadcast Ended" screen for viewers
+  // Immediately tear down remote media and force viewers out cleanly when host ends live
   const triggerViewerStreamEnded = () => {
     if (isHost) return;
     clearLiveResumeToken();
@@ -1939,25 +1945,14 @@ function LiveStreamViewInner({
     setHasCoHostStream(false);
     setActiveBroadcastStream(null);
     resetGiftQueue();
-    setStreamEndedByHost(true);
+    setStreamEndedByHost(false);
+    const closedByName = streamHostInfo?.name || validUserName || 'Creator';
+    toast({
+      title: `${closedByName}'s live has ended`,
+      description: 'Returning you to Lonkind.',
+    });
+    onLeave();
   };
-
-  // Auto-return viewers to feed smoothly after showing "Live Broadcast Ended" for 4 seconds
-  useEffect(() => {
-    if (!streamEndedByHost || isHost) return;
-    setEndedCountdown(4);
-    const interval = window.setInterval(() => {
-      setEndedCountdown((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          onLeave();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [streamEndedByHost, isHost, onLeave]);
 
   // Listen for stream end status from BOTH `live_streams/{roomId}` and `streams/{roomId}` + stale heartbeat guard
   useEffect(() => {
@@ -2059,52 +2054,54 @@ function LiveStreamViewInner({
     }
   };
 
+  const isFlippingCameraRef = useRef(false);
+
   const handleFlipCamera = async () => {
-    const nextFacing = cameraFacingMode === 'user' ? 'environment' : 'user';
-    setCameraFacingMode(nextFacing);
+    if (isFlippingCameraRef.current) return;
+    isFlippingCameraRef.current = true;
     try {
       const camPerm = await requestLonkindPermission('camera', {
         contextLabel: 'Flip Camera',
         bypassIfPreApproved: true,
       });
       if (!camPerm.allowed) return;
-      const newMedia = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
-      const newVideoTrack = newMedia.getVideoTracks()[0];
-      if (!newVideoTrack) return;
-      newVideoTrack.enabled = isCameraEnabled;
 
       const currentStream = localStreamRef.current || coHostLocalStreamRef.current;
-      if (currentStream) {
-        const oldVideoTracks = currentStream.getVideoTracks();
-        oldVideoTracks.forEach((t) => {
-          t.stop();
-          currentStream.removeTrack(t);
-        });
-        currentStream.addTrack(newVideoTrack);
-      }
+      const peerList: RTCPeerConnection[] = [];
+      hostPeersRef.current.forEach(({ pc }) => peerList.push(pc));
+      if (viewerPeerRef.current) peerList.push(viewerPeerRef.current);
 
-      if (localVideoRef.current && currentStream) {
-        localVideoRef.current.srcObject = currentStream;
-      }
-
-      // Replace outgoing video track on all active WebRTC peer connections
-      hostPeersRef.current.forEach(({ pc }) => {
-        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (videoSender) {
-          videoSender.replaceTrack(newVideoTrack).catch(() => {});
-        }
+      const res = await flipActiveCameraTrack({
+        currentFacing: cameraFacingMode,
+        currentStream,
+        videoElement: localVideoRef.current,
+        peerConnections: peerList,
+        trackEnabled: isCameraEnabled,
+        idealWidth: 1280,
+        idealHeight: 720,
       });
-      if (viewerPeerRef.current) {
-        const videoSender = viewerPeerRef.current.getSenders().find((s) => s.track?.kind === 'video');
-        if (videoSender) {
-          videoSender.replaceTrack(newVideoTrack).catch(() => {});
+
+      if (res.switched) {
+        setCameraFacingMode(res.facingMode);
+        if (isHost && res.stream) {
+          localStreamRef.current = res.stream;
+          setActiveBroadcastStream(res.stream);
+        } else if (!isHost && res.stream) {
+          coHostLocalStreamRef.current = res.stream;
         }
+      } else {
+        toast({
+          title: 'Camera switch unavailable',
+          description:
+            res.reason === 'no-other-camera'
+              ? 'Only one physical camera was detected on this device.'
+              : 'Could not switch between front and back cameras right now.',
+        });
       }
     } catch (err) {
       console.warn('Camera flip not supported on this device:', err);
+    } finally {
+      isFlippingCameraRef.current = false;
     }
   };
 
@@ -2130,34 +2127,59 @@ function LiveStreamViewInner({
 
       let stream: MediaStream | null = null;
       try {
-        const livePerm = await requestLonkindPermission(
-          streamMode === 'video' ? 'camera_microphone' : 'microphone',
-          { contextLabel: 'Go Live', bypassIfPreApproved: true }
-        );
-        if (!livePerm.allowed) {
-          if (!isCancelled) {
-            setConnectionError('Please allow Lonkind to use your camera and microphone when ready to go live.');
-            setIsConnecting(false);
+        if (streamMode === 'video' && videoSourceMode === 'game_screen') {
+          if (isMicEnabled) {
+            await requestLonkindPermission('microphone', {
+              contextLabel: 'Gaming Live Microphone',
+              bypassIfPreApproved: true,
+            }).catch(() => {});
           }
-          return;
-        }
-        if (streamMode === 'video') {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: cameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-              audio: true,
-            });
-          } catch (_) {
-            // Fallback to audio-only if camera is unavailable
+          const gameSession = await startGameLiveCaptureStream({
+            includeMic: isMicEnabled,
+            includeGameAudio,
+            onEnded: () => {
+              toast({
+                title: 'Game screen share paused',
+                description: 'Screen capture ended. You can switch to camera or end live.',
+              });
+            },
+          });
+          gameCaptureSessionRef.current = gameSession;
+          stream = gameSession.stream;
+        } else {
+          const livePerm = await requestLonkindPermission(
+            streamMode === 'video' ? 'camera_microphone' : 'microphone',
+            { contextLabel: 'Go Live', bypassIfPreApproved: true }
+          );
+          if (!livePerm.allowed) {
+            if (!isCancelled) {
+              setConnectionError('Please allow Lonkind to use your camera and microphone when ready to go live.');
+              setIsConnecting(false);
+            }
+            return;
+          }
+          if (streamMode === 'video') {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: cameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: true,
+              });
+            } catch (_) {
+              // Fallback to audio-only if camera is unavailable
+              stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+            }
+          } else {
             stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
           }
-        } else {
-          stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
         }
       } catch (err: any) {
-        console.warn('Could not access camera/microphone:', err);
+        console.warn('Could not access camera/microphone/game capture:', err);
         if (!isCancelled) {
-          setConnectionError('Please allow camera and microphone permissions in your browser to go live.');
+          setConnectionError(
+            videoSourceMode === 'game_screen'
+              ? err?.message || 'Screen recording permission was cancelled or unavailable.'
+              : 'Please allow camera and microphone permissions in your browser to go live.'
+          );
           setIsConnecting(false);
         }
         return;
@@ -2464,6 +2486,10 @@ function LiveStreamViewInner({
       clearClipBuffer();
       setActiveBroadcastStream(null);
 
+      if (gameCaptureSessionRef.current) {
+        gameCaptureSessionRef.current.stop().catch(() => {});
+        gameCaptureSessionRef.current = null;
+      }
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
@@ -2487,7 +2513,7 @@ function LiveStreamViewInner({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId, isHost, isCoHostAccepted, hasStartedLive, streamMode]);
+  }, [roomId, isHost, isCoHostAccepted, hasStartedLive, streamMode, videoSourceMode]);
 
   // Firestore real-time live chat & gift listener (filtered strictly to current live session)
   useEffect(() => {
@@ -2845,6 +2871,10 @@ function LiveStreamViewInner({
     // 1. IMMEDIATELY cut local camera/mic and close EVERY viewer WebRTC peer connection
     //    so video/audio NEVER keeps running on viewers' screens while host views the Post-Live Recap!
     try {
+      if (gameCaptureSessionRef.current) {
+        await gameCaptureSessionRef.current.stop().catch(() => {});
+        gameCaptureSessionRef.current = null;
+      }
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
@@ -3001,6 +3031,8 @@ function LiveStreamViewInner({
           setStreamTitle(config.streamTitle);
           setStreamCategory(config.streamCategory);
           setStreamMode(config.streamMode);
+          setVideoSourceMode(config.videoSourceMode || 'camera');
+          setIncludeGameAudio(config.includeGameAudio ?? true);
           setIsCameraEnabled(config.isCameraEnabled);
           setIsMicEnabled(config.isMicEnabled);
           setStreamVisibility(config.visibility);
@@ -3026,12 +3058,12 @@ function LiveStreamViewInner({
     activeFilter,
   });
 
-  return (
+  const liveStageElement = (
     <div
       className={
         isMiniPlayer
-          ? 'fixed bottom-4 right-4 z-[85] w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
-          : `fixed inset-0 z-[80] bg-black overflow-hidden flex flex-col select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${isScreenShaking ? 'animate-screen-shake' : ''}`
+          ? 'fixed bottom-4 right-4 z-[9992] w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
+          : `fixed inset-0 w-screen h-[100dvh] z-[9990] bg-black overflow-hidden flex flex-col select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`
       }
     >
       {/* Floating Mini-Player Compact Overlay Bar (#5 PiP Mode) */}
@@ -3113,8 +3145,12 @@ function LiveStreamViewInner({
               autoPlay
               playsInline
               muted
-              className={`w-full h-full object-cover ${
-                cameraFacingMode === 'user' && mirrorFrontCamera ? '-scale-x-100' : ''
+              className={`w-full h-full ${
+                videoSourceMode === 'game_screen' ? 'object-contain bg-black' : 'object-cover'
+              } ${
+                videoSourceMode === 'camera' && cameraFacingMode === 'user' && mirrorFrontCamera
+                  ? '-scale-x-100'
+                  : ''
               } ${!isCameraEnabled ? 'opacity-0' : 'opacity-100'} transition-opacity duration-300`}
             />
             {(!isCameraEnabled || isConnecting || connectionError) && (
@@ -3955,36 +3991,6 @@ function LiveStreamViewInner({
         }}
       />
 
-      {/* 🔴 Professional "Live Broadcast Ended" Overlay for Viewers (Instant Media Cut + Auto-Return) */}
-      {streamEndedByHost && !isHost && (
-        <div className="fixed inset-0 z-[75] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-black border border-white/15 p-6 shadow-2xl text-center space-y-4">
-            <Avatar className="h-20 w-20 mx-auto border-2 border-rose-500/70 shadow-lg">
-              <AvatarImage src={hostDisplayAvatar} alt={hostDisplayName} />
-              <AvatarFallback className="bg-rose-600 text-white text-2xl font-black">
-                {hostDisplayName?.charAt(0) || 'L'}
-              </AvatarFallback>
-            </Avatar>
-            <div className="space-y-1.5">
-              <Badge className="bg-rose-500/20 text-rose-300 border border-rose-400/40 text-[10px] font-black uppercase tracking-wider">
-                Live Ended
-              </Badge>
-              <h3 className="text-lg font-black text-white">Live Broadcast Ended</h3>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                <strong>{hostDisplayName}</strong> has ended this live broadcast. Thanks for watching!
-              </p>
-            </div>
-            <Button
-              type="button"
-              onClick={onLeave}
-              className="w-full h-11 rounded-xl bg-white text-slate-950 hover:bg-slate-200 font-black text-xs shadow-lg"
-            >
-              Back to Feed ({endedCountdown}s)
-            </Button>
-          </div>
-        </div>
-      )}
-
       {/* Dark-Mode Glassmorphic Combo Virtual Gifts Drawer */}
       <ComboGiftDrawer
         isOpen={isComboGiftDrawerOpen}
@@ -4430,7 +4436,7 @@ function LiveStreamViewInner({
                 <span className="hidden sm:inline">{isMicEnabled ? 'Mic' : 'Muted'}</span>
               </button>
 
-              {streamMode === 'video' && (
+              {streamMode === 'video' && videoSourceMode === 'camera' && (
                 <>
                   <button
                     type="button"
@@ -4457,6 +4463,18 @@ function LiveStreamViewInner({
                     <span className="hidden sm:inline">Flip</span>
                   </button>
                 </>
+              )}
+
+              {streamMode === 'video' && videoSourceMode === 'game_screen' && isHost && (
+                <button
+                  type="button"
+                  onClick={() => setVideoSourceMode('camera')}
+                  title="Switch from Game Screen back to Camera"
+                  className="h-9 px-3 rounded-full bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                >
+                  <Video className="h-4 w-4" />
+                  <span className="hidden sm:inline">Camera</span>
+                </button>
               )}
 
               {isHost && (
@@ -5662,4 +5680,8 @@ function LiveStreamViewInner({
 
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(liveStageElement, document.body)
+    : liveStageElement;
 }

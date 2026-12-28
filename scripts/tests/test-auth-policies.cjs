@@ -1040,7 +1040,7 @@ async function main() {
     assert(
       postCardSrc.includes('tabular-nums') &&
         postCardSrc.includes('Pin to Top of Feed') &&
-        postCardSrc.includes('relative z-0 isolate bg-black overflow-hidden'),
+        postCardSrc.includes('relative z-0 isolate bg-slate-950 overflow-hidden'),
       'PostCard must show counts, support admin Pin toggle, and isolate video stacking'
     );
 
@@ -1167,7 +1167,7 @@ async function main() {
     const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
     const ptrSrc = readSrc('src/components/ui/pull-to-refresh.tsx');
     assert(homeFeedSrc.includes('<PullToRefresh') && homeFeedSrc.includes('Refresh homepage feed'), 'HomeFeed must support PullToRefresh and manual feed refresh');
-    assert(ptrSrc.includes('Release to refresh') && ptrSrc.includes('Refreshing...'), 'PullToRefresh component must render smooth pull/release/refresh states');
+    assert(ptrSrc.includes('animate-spin') && !ptrSrc.includes('Refreshing...'), 'PullToRefresh component must render silent spinner cleanly without text labels');
   });
 
   await runTest('36. Solid VerifiedBadge checkmark tick, branded LonkindLoader, and Admin verify toggle hold', async () => {
@@ -1240,11 +1240,10 @@ async function main() {
 
     const liveSrc = readSrc('src/components/social/live-stream-view.tsx');
     assert(
-      liveSrc.includes('fixed inset-0 z-[80]') &&
+      liveSrc.includes('z-[9990]') &&
         liveSrc.includes('isLiveToolsSheetOpen') &&
-        liveSrc.includes('Live Tools') &&
-        liveSrc.includes('env(safe-area-inset-top)'),
-      'LiveStreamView must render above overlays at z-[80] with safe-area padding and consolidate secondary tools into Live Tools sheet'
+        liveSrc.includes('Live Tools'),
+      'LiveStreamView must render above overlays full-screen and consolidate secondary tools into Live Tools sheet'
     );
 
     const profileClientSrc = readSrc('src/app/profile/[handle]/profile-page-client.tsx');
@@ -1268,6 +1267,100 @@ async function main() {
         layoutSrc.includes('https://apkpure.com/lonkind/com.lonkind.app') &&
         releaseScriptSrc.includes('Lonkind-v$versionName.apk'),
       'Versioned Android APK archive must exclude APKs from bundle assets, list releases on /download, and link APKPure in SEO schema'
+    );
+  });
+
+  await runTest('38. Physical front/back camera flip releases active sensor before switching in Live & Calls', async () => {
+    const flipSrc = readSrc('src/lib/camera-flip.ts');
+    const liveSrc = readSrc('src/components/social/live-stream-view.tsx');
+    const callSrc = readSrc('src/components/social/call-view.tsx');
+
+    assert(
+      flipSrc.includes('facingMode: { exact: nextFacing }') &&
+        flipSrc.includes('enumerateDevices()') &&
+        flipSrc.includes('replaceTrack(newTrack)'),
+      'camera-flip helper must stop old video tracks first, enforce exact facingMode with deviceId fallback, and replace WebRTC sender tracks'
+    );
+    assert(
+      liveSrc.includes('flipActiveCameraTrack') && callSrc.includes('flipActiveCameraTrack'),
+      'Both LiveStreamView and CallView must use physical camera switching and only flip facingMode state after hardware switch succeeds'
+    );
+  });
+
+  await runTest('39. Android APK MediaProjection Game Capture plugin, foreground service, and PreLiveStudio Gaming mode hold', async () => {
+    const manifestSrc = readSrc('android/app/src/main/AndroidManifest.xml');
+    const netCfgSrc = readSrc('android/app/src/main/res/xml/network_security_config.xml');
+    const serviceSrc = readSrc('android/app/src/main/java/com/lonkind/app/GameCaptureService.java');
+    const pluginSrc = readSrc('android/app/src/main/java/com/lonkind/app/LonkindGameCapturePlugin.java');
+    const mainActivitySrc = readSrc('android/app/src/main/java/com/lonkind/app/MainActivity.java');
+    const bridgeSrc = readSrc('src/lib/android-game-capture.ts');
+    const preLiveSrc = readSrc('src/components/social/pre-live-studio.tsx');
+    const liveSrc = readSrc('src/components/social/live-stream-view.tsx');
+
+    assert(
+      manifestSrc.includes('FOREGROUND_SERVICE_MEDIA_PROJECTION') &&
+        manifestSrc.includes('android:name=".GameCaptureService"') &&
+        manifestSrc.includes('network_security_config') &&
+        netCfgSrc.includes('127.0.0.1'),
+      'AndroidManifest and network_security_config must configure MediaProjection foreground service and localhost-only loopback WS'
+    );
+    assert(
+      serviceSrc.includes('MediaProjection') &&
+        serviceSrc.includes('AudioPlaybackCaptureConfiguration') &&
+        pluginSrc.includes('@CapacitorPlugin(name = "LonkindGameCapture")') &&
+        mainActivitySrc.includes('registerPlugin(LonkindGameCapturePlugin.class)'),
+      'Android native Java plugin and foreground service must expose LonkindGameCapture with MediaProjection & game audio capture'
+    );
+    assert(
+      bridgeSrc.includes('startGameLiveCaptureStream') &&
+        preLiveSrc.includes("videoSourceMode === 'game_screen'") &&
+        liveSrc.includes('startGameLiveCaptureStream'),
+      'PreLiveStudio and LiveStreamView must support 1-tap Gaming screen capture over Android native bridge or browser getDisplayMedia'
+    );
+  });
+
+  await runTest('40. Feed video first-frame preview, opaque players, native MediaSaver download, full-screen Live + instant exit, quiet refresh, and Support redirect hold', async () => {
+    const mediaSaverJava = readSrc('android/app/src/main/java/com/lonkind/app/LonkindMediaSaverPlugin.java');
+    const mediaDownloadSrc = readSrc('src/lib/lonkind-media-download.ts');
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const videosViewSrc = readSrc('src/components/social/videos-view.tsx');
+    const liveSrc = readSrc('src/components/social/live-stream-view.tsx');
+    const ptrSrc = readSrc('src/components/ui/pull-to-refresh.tsx');
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    const settingsPageSrc = readSrc('src/app/settings/page.tsx');
+    const controlsSrc = readSrc('src/app/api/admin/platform-controls/route.ts');
+
+    assert(
+      mediaSaverJava.includes('saveBase64Media') &&
+        mediaSaverJava.includes('downloadFromUrl') &&
+        mediaDownloadSrc.includes('LonkindMediaSaver'),
+      'Downloads must route through native LonkindMediaSaver on Android APK and attachment/blob save on Web'
+    );
+    assert(
+      postCardSrc.includes('#t=0.001') &&
+        postCardSrc.includes('w-screen h-[100dvh] z-[9995] bg-black') &&
+        videosViewSrc.includes('w-screen h-[100dvh] bg-black') &&
+        videosViewSrc.includes('#t=0.001'),
+      'Feed and Reels videos must decode frame 0 via #t=0.001 and play over solid opaque black backgrounds'
+    );
+    assert(
+      liveSrc.includes('createPortal(liveStageElement, document.body)') &&
+        liveSrc.includes('w-screen h-[100dvh] z-[9990] bg-black') &&
+        !liveSrc.includes('Back to Feed ({endedCountdown}s)') &&
+        liveSrc.includes("'s live has ended"),
+      'LiveStreamView must render fullscreen via body portal and immediately exit viewers when host ends live'
+    );
+    assert(
+      !ptrSrc.includes('Refreshing...') &&
+        !ptrSrc.includes('Pull down to refresh') &&
+        !homeFeedSrc.includes('Showing fresh posts on your feed.'),
+      'PullToRefresh and HomeFeed refresh must show only spinner and complete silently without toast/text noise'
+    );
+    assert(
+      settingsPageSrc.includes('account: true') &&
+        settingsPageSrc.includes('legal: true') &&
+        controlsSrc.includes("action === 'set_support_forward_email'"),
+      'Settings groups must be open & structured by default and Admin must support dynamic Support forward email routing'
     );
   });
 

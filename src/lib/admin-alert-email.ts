@@ -8,11 +8,39 @@
 
 import { defangLinksForAdminEmail } from '@/lib/link-safety';
 
-const DEFAULT_ADMIN_ALERT_RECIPIENTS = [
-  'support@lonkind.com',
-  'amomaprosper2525@gmail.com',
-];
+const DEFAULT_MAIN_SUPPORT_EMAIL = 'amomaprosper2525@gmail.com';
+const DEFAULT_ADMIN_ALERT_RECIPIENTS = [DEFAULT_MAIN_SUPPORT_EMAIL];
 const DEFAULT_ADMIN_ALERT_EMAIL = DEFAULT_ADMIN_ALERT_RECIPIENTS.join(',');
+
+const EXPIRED_MAILBOXES = new Set(['support@lonkind.com']);
+
+let cachedForwardEmail: { value: string; expiresAt: number } | null = null;
+
+export async function getConfiguredSupportForwardEmail(): Promise<string> {
+  if (cachedForwardEmail && Date.now() < cachedForwardEmail.expiresAt) {
+    return cachedForwardEmail.value;
+  }
+  try {
+    const { adminDb } = await import('@/lib/firebase-admin');
+    const snap = await adminDb.collection('platform_settings').doc('support_routing').get();
+    const raw = snap.exists ? String(snap.data()?.forwardToEmail || '').trim().toLowerCase() : '';
+    if (raw && raw.includes('@') && !EXPIRED_MAILBOXES.has(raw)) {
+      cachedForwardEmail = { value: raw, expiresAt: Date.now() + 30_000 };
+      return raw;
+    }
+  } catch {
+    // Fallback to env or default active email
+  }
+  const envFallback = (process.env.SUPPORT_FORWARD_TO_EMAIL || DEFAULT_MAIN_SUPPORT_EMAIL)
+    .trim()
+    .toLowerCase();
+  cachedForwardEmail = { value: envFallback, expiresAt: Date.now() + 30_000 };
+  return envFallback;
+}
+
+export function clearSupportForwardEmailCache(): void {
+  cachedForwardEmail = null;
+}
 
 export type AdminAlertKind =
   | 'support_ticket'
@@ -46,19 +74,29 @@ export function getAdminAlertRecipients(): string[] {
   const parsed = raw
     .split(',')
     .map((entry) => entry.trim().toLowerCase())
-    .filter((entry) => entry.includes('@'));
+    .filter((entry) => entry.includes('@') && !EXPIRED_MAILBOXES.has(entry));
   return parsed.length > 0 ? Array.from(new Set(parsed)) : [...DEFAULT_ADMIN_ALERT_RECIPIENTS];
 }
 
 export function getAdminAlertRecipient(): string {
-  return getAdminAlertRecipients()[0] || 'support@lonkind.com';
+  return getAdminAlertRecipients()[0] || DEFAULT_MAIN_SUPPORT_EMAIL;
+}
+
+export async function resolveAdminAlertRecipients(): Promise<string[]> {
+  const base = getAdminAlertRecipients();
+  const forwardEmail = await getConfiguredSupportForwardEmail();
+  const merged = new Set<string>(base);
+  if (forwardEmail && forwardEmail.includes('@') && !EXPIRED_MAILBOXES.has(forwardEmail)) {
+    merged.add(forwardEmail);
+  }
+  return Array.from(merged);
 }
 
 export async function sendAdminAlertEmail(
   params: AdminAlertEmailParams
 ): Promise<{ ok: boolean; status: number; id?: string }> {
   const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  const recipients = getAdminAlertRecipients();
+  const recipients = await resolveAdminAlertRecipients();
   if (!apiKey || recipients.length === 0) {
     return { ok: false, status: 503 };
   }

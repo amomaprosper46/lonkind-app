@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, MoreVertical, Download, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, MoreVertical, Download, Play, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
 import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { computePollPercentages, type FeedPollData } from '@/lib/post-polls';
@@ -245,7 +245,9 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const videoElementRef = useRef<HTMLVideoElement>(null);
     const expandedVideoRef = useRef<HTMLVideoElement>(null);
     const [isVideoExpanded, setIsVideoExpanded] = useState(false);
+    const [isInlineVideoPlaying, setIsInlineVideoPlaying] = useState(false);
     const [isDownloadingMedia, setIsDownloadingMedia] = useState(false);
+    const videoPreviewSrc = videoUrl ? (videoUrl.includes('#') ? videoUrl : `${videoUrl}#t=0.001`) : undefined;
     const expandResumeTimeRef = useRef(0);
     const visibleStartMsRef = useRef<number | null>(null);
     const videoPlayStartMsRef = useRef<number | null>(null);
@@ -302,11 +304,16 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
 
     useEffect(() => {
         if (!isVideoExpanded) return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
         const handleEsc = (e: KeyboardEvent) => {
             if (e.key === 'Escape') closeExpandedVideo();
         };
         document.addEventListener('keydown', handleEsc);
-        return () => document.removeEventListener('keydown', handleEsc);
+        return () => {
+            document.body.style.overflow = prevOverflow;
+            document.removeEventListener('keydown', handleEsc);
+        };
     }, [isVideoExpanded]);
 
     const [isPromoteOpen, setIsPromoteOpen] = useState(false);
@@ -999,27 +1006,49 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                                 )}
                                             </>
                                         ) : videoUrl && (
-                                            <div className="relative z-0 isolate bg-black overflow-hidden group">
+                                            <div className="relative z-0 isolate bg-slate-950 overflow-hidden group min-h-[220px]">
                                                 <video
                                                     ref={videoElementRef}
-                                                    src={videoUrl}
+                                                    src={videoPreviewSrc}
                                                     controls
                                                     playsInline
                                                     preload="metadata"
-                                                    onPlay={handleVideoPlay}
-                                                    onPause={handleVideoPauseOrEnd}
-                                                    onEnded={handleVideoPauseOrEnd}
-                                                    className="w-full max-h-[460px] sm:max-h-[540px] object-contain bg-black block"
+                                                    onLoadedData={(e) => {
+                                                        const el = e.currentTarget;
+                                                        if (el.currentTime === 0 && Number.isFinite(el.duration) && el.duration > 0.1) {
+                                                            try {
+                                                                el.currentTime = 0.05;
+                                                            } catch {}
+                                                        }
+                                                    }}
+                                                    onPlay={() => {
+                                                        setIsInlineVideoPlaying(true);
+                                                        handleVideoPlay();
+                                                    }}
+                                                    onPause={() => {
+                                                        setIsInlineVideoPlaying(false);
+                                                        handleVideoPauseOrEnd();
+                                                    }}
+                                                    onEnded={() => {
+                                                        setIsInlineVideoPlaying(false);
+                                                        handleVideoPauseOrEnd();
+                                                    }}
+                                                    className="w-full max-h-[460px] sm:max-h-[540px] object-contain bg-slate-950 block"
                                                     data-ai-hint="social media post video"
                                                 />
-                                                {/* Click upper/center video area to immediately enlarge into theater viewer; bottom bar controls stay unobstructed */}
+                                                {/* Click video area to enlarge cleanly; show centered Play badge over rendered first frame when paused */}
                                                 <button
                                                     type="button"
                                                     onClick={openExpandedVideo}
                                                     aria-label="Enlarge video"
-                                                    title="Tap video to enlarge"
-                                                    className="absolute inset-x-0 top-0 bottom-12 z-[2] cursor-pointer bg-transparent focus:outline-none"
+                                                    title="Tap video to watch fullscreen"
+                                                    className="absolute inset-x-0 top-0 bottom-12 z-[2] cursor-pointer bg-transparent focus:outline-none flex items-center justify-center"
                                                 >
+                                                    {!isInlineVideoPlaying && (
+                                                        <span className="h-14 w-14 rounded-full bg-black/55 backdrop-blur-md border border-white/25 flex items-center justify-center shadow-xl group-hover:scale-105 transition-transform">
+                                                            <Play className="h-6 w-6 fill-white text-white ml-0.5" />
+                                                        </span>
+                                                    )}
                                                     <span className="pointer-events-none absolute top-3 right-12 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-md border border-white/20 px-2.5 py-1 text-[10px] font-bold text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow">
                                                         <Maximize2 className="h-3 w-3" />
                                                         <span>Expand</span>
@@ -1383,7 +1412,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         aria-modal="true"
                         aria-label={`${author.name}'s video`}
                         onClick={closeExpandedVideo}
-                        className="fixed inset-0 z-[9995] bg-black/95 flex flex-col items-center justify-between p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+                        className="fixed inset-0 w-screen h-[100dvh] z-[9995] bg-black flex flex-col items-center justify-between p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]"
                     >
                         {/* Top Header Bar */}
                         <div

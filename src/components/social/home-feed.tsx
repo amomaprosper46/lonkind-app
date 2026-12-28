@@ -350,7 +350,6 @@ export default function HomeFeed({
             setNewPostsAvailableCount(0);
             setRefreshNowMs(Date.now());
             setRefreshSeed((s) => s + 1);
-            toast({ title: 'Feed refreshed', description: 'Showing fresh posts on your feed.' });
         } catch (err) {
             console.warn('Feed refresh failed:', err);
         } finally {

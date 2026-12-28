@@ -13,7 +13,11 @@ import {
   rateLimitExceededResponse,
   writeSecurityAuditLog,
 } from '@/lib/security-shield';
-import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
+import {
+  clearSupportForwardEmailCache,
+  getConfiguredSupportForwardEmail,
+  sendAdminAlertEmail,
+} from '@/lib/admin-alert-email';
 import {
   DEFAULT_SUPPORT_AUTORESPONDER_CONFIG,
   getSupportAutoresponderConfig,
@@ -29,12 +33,13 @@ async function verifyLonkindAdmin(req: NextRequest): Promise<{ uid: string; emai
 
 export async function GET() {
   try {
-    const [eventsSnap, giftOverridesSnap, payoutControlsSnap, supportAutoresponder] =
+    const [eventsSnap, giftOverridesSnap, payoutControlsSnap, supportAutoresponder, forwardToEmail] =
       await Promise.all([
         adminDb.collection('platform_settings').doc('events').get(),
         adminDb.collection('platform_settings').doc('gift_overrides').get(),
         adminDb.collection('platform_settings').doc('payout_controls').get(),
         getSupportAutoresponderConfig(),
+        getConfiguredSupportForwardEmail(),
       ]);
 
     return NextResponse.json({
@@ -54,6 +59,7 @@ export async function GET() {
           }
         : { payoutsFrozen: false, freezeReason: '' },
       supportAutoresponder,
+      supportRouting: { forwardToEmail },
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Failed to load platform controls' }, { status: 500 });
@@ -515,6 +521,34 @@ export async function POST(req: NextRequest) {
           : enabled
           ? 'Support Auto-Responder ON: users receive instant confirmation replies.'
           : 'Support Auto-Responder disabled.',
+      });
+    }
+
+    if (action === 'set_support_forward_email') {
+      const nextEmail = String(body.forwardToEmail || '')
+        .trim()
+        .toLowerCase();
+      if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        return NextResponse.json(
+          { error: 'Please enter a valid active destination email address.' },
+          { status: 400 }
+        );
+      }
+
+      await adminDb.collection('platform_settings').doc('support_routing').set(
+        {
+          forwardToEmail: nextEmail,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: adminUser.uid,
+        },
+        { merge: true }
+      );
+      clearSupportForwardEmailCache();
+
+      return NextResponse.json({
+        success: true,
+        supportRouting: { forwardToEmail: nextEmail },
+        message: `All support tickets & replies now redirect directly to ${nextEmail}.`,
       });
     }
 

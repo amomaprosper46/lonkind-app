@@ -127,23 +127,16 @@ export function PullToRefresh({
           className="pointer-events-none flex justify-center overflow-hidden transition-all duration-150"
           style={{ height: `${isRefreshing ? 46 : Math.min(54, pullDistance * 0.72)}px` }}
         >
-          <div className="inline-flex items-center gap-2 self-center rounded-full border border-border/70 bg-card/95 px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-md backdrop-blur-md">
+          <div className="inline-flex h-9 w-9 items-center justify-center self-center rounded-full border border-border/70 bg-card/95 shadow-md backdrop-blur-md">
             <RefreshCw
               className={cn(
-                'h-3.5 w-3.5 text-indigo-400 transition-transform',
+                'h-4 w-4 text-indigo-400 transition-transform',
                 isRefreshing && 'animate-spin'
               )}
               style={
                 !isRefreshing ? { transform: `rotate(${Math.round(progress * 270)}deg)` } : undefined
               }
             />
-            <span>
-              {isRefreshing
-                ? 'Refreshing...'
-                : ready
-                ? 'Release to refresh'
-                : 'Pull down to refresh'}
-            </span>
           </div>
         </div>
       )}

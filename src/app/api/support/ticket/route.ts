@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[POST /api/support/ticket] Error:', err);
     return NextResponse.json(
-      { error: 'Unable to submit your support ticket right now. Please email support@lonkind.com.' },
+      { error: 'Unable to submit your support ticket right now. Please try again shortly in Lonkind Support.' },
       { status: 500 }
     );
   }

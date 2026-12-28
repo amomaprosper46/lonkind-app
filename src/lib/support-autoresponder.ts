@@ -1,5 +1,6 @@
 import { adminDb } from '@/lib/firebase-admin';
 import { checkRateLimit, sanitizePlainText } from '@/lib/security-shield';
+import { getConfiguredSupportForwardEmail } from '@/lib/admin-alert-email';
 import {
   DEFAULT_SUPPORT_AUTORESPONDER_CONFIG,
   isAutoReplyEligibleEmail,
@@ -89,10 +90,12 @@ export async function sendSupportAutoReplyEmail(params: {
   }
 
   const from = (
-    process.env.RESEND_SUPPORT_FROM_EMAIL ||
     process.env.RESEND_FROM_EMAIL ||
-    'Lonkind Support <support@lonkind.com>'
+    'Lonkind Support <noreply@lonkind.com>'
   ).trim();
+  const forwardReplyTo =
+    (process.env.RESEND_REPLY_TO_EMAIL || '').trim() ||
+    (await getConfiguredSupportForwardEmail());
 
   const html = `
 <!DOCTYPE html>
@@ -125,7 +128,7 @@ export async function sendSupportAutoReplyEmail(params: {
       body: JSON.stringify({
         from,
         to: [cleanTo],
-        reply_to: 'support@lonkind.com',
+        reply_to: forwardReplyTo,
         subject: reply.subject,
         html,
         text: reply.bodyText,

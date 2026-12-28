@@ -144,7 +144,7 @@ export default function RootLayout({
                   name: 'Lonkind',
                   operatingSystem: 'Android',
                   applicationCategory: 'SocialNetworkingApplication',
-                  softwareVersion: '1.3.1',
+                  softwareVersion: '1.3.3',
                   downloadUrl: `${SITE_URL}/download`,
                   url: `${SITE_URL}/download`,
                   identifier: 'com.lonkind.app',

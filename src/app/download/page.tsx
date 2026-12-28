@@ -19,11 +19,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PublicFooter } from '@/components/social/public-footer';
 
-const APK_VERSION = '1.3.1';
-const APK_VERSION_CODE = 6;
+const APK_VERSION = '1.3.3';
+const APK_VERSION_CODE = 8;
 const APKPURE_URL = 'https://apkpure.com/lonkind/com.lonkind.app';
 
 const RELEASE_NOTES: Record<string, string> = {
+  '1.3.3': 'Native MediaStore photo/video downloader, instant feed video frame previews, opaque full-screen video & Live playback, instant host-end exit, silent refresh, and support redirect routing.',
+  '1.3.2': 'Native Android Gaming Live (MediaProjection phone screen + game audio capture) and real physical front/back camera switching.',
   '1.3.1': 'Rotating HomeFeed refresh, in-app & phone Back navigation, clean Live Controls + Tools drawer, Reels safe-area lift, 3-dot media Download (Lonkind badge) & Share, DM tap fix, and self-likes.',
   '1.3.0': 'Verified tick badge, Lonkind loader, readable DMs with photo/video messaging, profile & search improvements, and Pull-to-Refresh.',
 };
@@ -119,7 +121,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Download Lonkind for Android — Official App',
     description:
-      'Get Lonkind v1.3.1 directly for Android. Watch live streams, go live, chat, send gifts, and connect globally.',
+      'Get Lonkind v1.3.3 directly for Android. Watch live streams, go live, chat, send gifts, and connect globally.',
     url: 'https://lonkind.com/download',
     siteName: 'Lonkind',
     images: [

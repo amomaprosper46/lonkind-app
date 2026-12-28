@@ -138,7 +138,13 @@ export default function SettingsHomePage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('all');
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
+    account: true,
+    money: true,
+    privacy: true,
+    experience: true,
+    legal: true,
+  });
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
 
   const toggleGroup = (id: string) =>

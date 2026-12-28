@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { requestLonkindPermission } from '@/lib/lonkind-permissions';
+import { flipActiveCameraTrack } from '@/lib/camera-flip';
 
 interface UserProfile {
   uid: string;
@@ -611,37 +612,44 @@ export default function CallView({
     });
   };
 
+  const isFlippingCamRef = useRef(false);
+
   const flipCam = async () => {
-    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(nextFacing);
+    if (isFlippingCamRef.current) return;
+    isFlippingCamRef.current = true;
     try {
       const camPerm = await requestLonkindPermission('camera', {
         contextLabel: 'Flip Camera',
         bypassIfPreApproved: true,
       });
       if (!camPerm.allowed) return;
-      const s = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
+
+      const res = await flipActiveCameraTrack({
+        currentFacing: facingMode,
+        currentStream: localStreamRef.current,
+        videoElement: localVideoRef.current,
+        peerConnections: peerRef.current ? [peerRef.current] : [],
+        trackEnabled: isCamOn,
+        idealWidth: 1280,
+        idealHeight: 720,
       });
-      const newTrack = s.getVideoTracks()[0];
-      if (!newTrack) return;
-      newTrack.enabled = isCamOn;
-      if (localStreamRef.current) {
-        localStreamRef.current.getVideoTracks().forEach((t) => {
-          t.stop();
-          localStreamRef.current?.removeTrack(t);
+
+      if (res.switched) {
+        setFacingMode(res.facingMode);
+        if (res.stream) localStreamRef.current = res.stream;
+      } else {
+        toast({
+          title: 'Camera switch unavailable',
+          description:
+            res.reason === 'no-other-camera'
+              ? 'Only one physical camera was detected on this device.'
+              : 'Could not switch cameras right now.',
         });
-        localStreamRef.current.addTrack(newTrack);
       }
-      if (localVideoRef.current && localStreamRef.current) {
-        localVideoRef.current.srcObject = localStreamRef.current;
-      }
-      const sender = peerRef.current?.getSenders().find((x) => x.track?.kind === 'video');
-      if (sender) {
-        sender.replaceTrack(newTrack).catch(() => {});
-      }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      isFlippingCamRef.current = false;
+    }
   };
 
   const callOverlay = (

@@ -17,6 +17,7 @@ import {
   Volume2,
   VolumeX,
   RefreshCw,
+  ArrowLeft,
 } from 'lucide-react';
 import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { db } from '@/lib/firebase';
@@ -54,6 +55,7 @@ interface VideosViewProps {
   savedPostIds: Set<string>;
   blockedUids?: Set<string>;
   mutedUids?: Set<string>;
+  onClose?: () => void;
 }
 
 const VideoPost = ({
@@ -177,7 +179,8 @@ const VideoPost = ({
       <div className="w-full h-full flex-shrink-0 relative flex items-center justify-center bg-black rounded-lg overflow-hidden">
         <video
           ref={videoRef}
-          src={videoPost.videoUrl}
+          src={videoPost.videoUrl?.includes('#') ? videoPost.videoUrl : `${videoPost.videoUrl}#t=0.001`}
+          preload="metadata"
           loop
           muted={isMuted}
           playsInline
@@ -338,6 +341,7 @@ export default function VideosView({
   savedPostIds,
   blockedUids,
   mutedUids,
+  onClose,
 }: VideosViewProps) {
   const [videos, setVideos] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -356,7 +360,6 @@ export default function VideosView({
         query(collection(db, 'posts'), where('videoUrl', '!=', null), orderBy('videoUrl'), orderBy('timestamp', 'desc'))
       );
       setVideos(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Post)));
-      toast({ title: 'Videos refreshed' });
     } catch {
       // Ignore transient error
     } finally {
@@ -416,26 +419,36 @@ export default function VideosView({
 
   if (isLoading) {
     return (
-      <main className="col-span-9 flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <main className="fixed inset-0 z-[9985] w-screen h-[100dvh] bg-black flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-white" />
       </main>
     );
   }
 
   return (
-    <main className="relative col-span-12 md:col-span-8 lg:col-span-6 h-[calc(100dvh-4.1rem-4.5rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-4.1rem)]">
+    <main className="fixed inset-0 z-[9985] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col">
+      <button
+        type="button"
+        onClick={() => {
+          if (onClose) onClose();
+          else if (typeof window !== 'undefined') window.history.back();
+        }}
+        aria-label="Back from videos"
+        className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 z-30 h-9 w-9 rounded-full bg-black/60 hover:bg-black/80 text-white border border-white/15 backdrop-blur-md flex items-center justify-center"
+      >
+        <ArrowLeft className="h-4 w-4" />
+      </button>
       <Button
         type="button"
         variant="secondary"
-        size="sm"
+        size="icon"
         disabled={isRefreshingVideos}
         onClick={() => void handleRefreshVideos()}
         title="Refresh short videos"
         aria-label="Refresh short videos"
-        className="absolute top-3 right-3 z-20 rounded-full h-8 px-3 text-xs font-semibold gap-1.5 bg-black/60 hover:bg-black/80 text-white border border-white/15 backdrop-blur-md"
+        className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 z-30 rounded-full h-9 w-9 bg-black/60 hover:bg-black/80 text-white border border-white/15 backdrop-blur-md"
       >
-        <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingVideos ? 'animate-spin' : ''}`} />
-        <span>Refresh</span>
+        <RefreshCw className={`h-4 w-4 ${isRefreshingVideos ? 'animate-spin' : ''}`} />
       </Button>
       {reportTarget && currentUser && (
         <UnifiedReportDialog

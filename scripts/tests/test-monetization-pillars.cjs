@@ -442,7 +442,7 @@ async function main() {
 
     assert.ok(cleanRoom.includes('endStream') && cleanRoom.includes("status: 'ended'") && cleanRoom.includes('isLive: false'), 'clean-room API must authoritatively mark live_streams & streams ended and clear host isLive');
     assert.ok(liveView.includes('hostHasEndedRef.current = true') && liveView.includes('hostPeersRef.current.clear()') && liveView.includes('endStream: true'), 'handleEndStream must immediately stop media, close viewer WebRTC peers, and notify clean-room');
-    assert.ok(liveView.includes('triggerViewerStreamEnded') && liveView.includes('pc.onconnectionstatechange') && liveView.includes('Live Broadcast Ended'), 'Viewers must cut media and show Live Broadcast Ended via Firestore, WebRTC disconnect, or stale heartbeat');
+    assert.ok(liveView.includes('triggerViewerStreamEnded') && liveView.includes('pc.onconnectionstatechange') && liveView.includes("'s live has ended") && liveView.includes('onLeave()'), 'Viewers must immediately cut media, notify cleanly, and exit on host stream end via Firestore, WebRTC disconnect, or stale heartbeat');
     assert.ok(dashboard.includes('2 * 60 * 1000'), 'Dashboard active live strip must hide stale/abandoned streams after 2 minutes');
   });
 
@@ -753,8 +753,10 @@ async function main() {
     const adminDash = read('src/components/social/admin-dashboard-view.tsx');
 
     assert.ok(
-      alertEmail.includes("'support@lonkind.com'") && alertEmail.includes("'amomaprosper2525@gmail.com'"),
-      'Admin alert dispatcher must route alerts to both support@lonkind.com and amomaprosper2525@gmail.com'
+      alertEmail.includes("'amomaprosper2525@gmail.com'") &&
+        alertEmail.includes('getConfiguredSupportForwardEmail') &&
+        alertEmail.includes('EXPIRED_MAILBOXES'),
+      'Admin alert dispatcher must route alerts directly to active forward email (amomaprosper2525@gmail.com / Firestore override) and bypass expired support@lonkind.com'
     );
     assert.ok(
       ticketApi.includes('sendSupportAutoReplyEmail') && ticketApi.includes('support_ticket_ip'),

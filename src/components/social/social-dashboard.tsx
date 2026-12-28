@@ -2373,6 +2373,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                     onDeletePost={handleDeletePost}
                                     blockedUids={blockedUidsSet}
                                     mutedUids={mutedUidsSet}
+                                    onClose={handleGoBack}
                                 />
                             </div>
                         )}

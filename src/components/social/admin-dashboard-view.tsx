@@ -51,6 +51,8 @@ export default function AdminDashboardView() {
     const [awayMessage, setAwayMessage] = useState(
         'Thank you for contacting Lonkind Support. Our founder/support desk is currently away, so replies may take a little longer than usual (typically within 24-48 hours). Account security, payouts, and automated protections remain active 24/7. Please never share your OTP codes, password, or bank PIN with anyone.'
     );
+    const [supportForwardEmail, setSupportForwardEmail] = useState('amomaprosper2525@gmail.com');
+    const [isSavingForwardEmail, setIsSavingForwardEmail] = useState(false);
     const [isSavingAutoReply, setIsSavingAutoReply] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingPayouts, setIsLoadingPayouts] = useState(false);
@@ -105,9 +107,43 @@ export default function AdminDashboardView() {
                         setAwayMessage(String(cData.supportAutoresponder.awayMessage));
                     }
                 }
+                if (cData?.supportRouting?.forwardToEmail) {
+                    setSupportForwardEmail(String(cData.supportRouting.forwardToEmail));
+                }
             })
             .catch(() => {});
     }, []);
+
+    const handleSaveSupportForwardEmail = async () => {
+        setIsSavingForwardEmail(true);
+        try {
+            const idToken = await auth.currentUser?.getIdToken();
+            const res = await fetch('/api/admin/platform-controls', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${idToken}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    action: 'set_support_forward_email',
+                    forwardToEmail: supportForwardEmail,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to update support redirect email.');
+            if (data?.supportRouting?.forwardToEmail) {
+                setSupportForwardEmail(String(data.supportRouting.forwardToEmail));
+            }
+            toast({
+                title: 'Support Redirect Saved',
+                description: data.message,
+            });
+        } catch (error: any) {
+            toast({ variant: 'destructive', title: 'Update Failed', description: error.message });
+        } finally {
+            setIsSavingForwardEmail(false);
+        }
+    };
 
     const handleSaveSupportAutoresponder = async (nextEnabled: boolean, nextAwayMode: boolean) => {
         setIsSavingAutoReply(true);
@@ -401,14 +437,14 @@ export default function AdminDashboardView() {
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <Clock className={`h-4 w-4 ${awayMode ? 'text-amber-400' : 'text-indigo-400'}`} />
                                             <span className="font-bold text-sm">
-                                                Support Auto-Reply &amp; Away Mode (support@lonkind.com)
+                                                Support Redirect &amp; Auto-Reply
                                             </span>
                                             <Badge variant={awayMode ? 'destructive' : 'secondary'}>
                                                 {awayMode ? 'AWAY MODE ON' : autoReplyEnabled ? 'STANDARD AUTO-REPLY ON' : 'PAUSED'}
                                             </Badge>
                                         </div>
                                         <p className="text-xs text-muted-foreground">
-                                            Automatically replies to support tickets &amp; contact messages, and sends alerts to both support@lonkind.com and amomaprosper2525@gmail.com.
+                                            Redirects all support tickets, reports, and user replies straight to your active inbox ({supportForwardEmail}).
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0">
@@ -452,6 +488,28 @@ export default function AdminDashboardView() {
                                             Save Away Message
                                         </Button>
                                     </div>
+                                </div>
+                                <div className="pt-2 border-t border-border/50 flex flex-col sm:flex-row sm:items-end gap-2">
+                                    <div className="flex-1 space-y-1">
+                                        <label className="text-xs font-semibold text-muted-foreground">
+                                            Forward Support Messages To (Main Active Email)
+                                        </label>
+                                        <input
+                                            type="email"
+                                            value={supportForwardEmail}
+                                            onChange={(e) => setSupportForwardEmail(e.target.value)}
+                                            placeholder="you@gmail.com"
+                                            className="w-full h-9 rounded-lg border border-border bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                        />
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        disabled={isSavingForwardEmail}
+                                        onClick={handleSaveSupportForwardEmail}
+                                    >
+                                        {isSavingForwardEmail ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                                        Save Redirect Email
+                                    </Button>
                                 </div>
                             </CardContent>
                         </Card>

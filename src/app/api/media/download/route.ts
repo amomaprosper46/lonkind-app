@@ -4,6 +4,7 @@ const ALLOWED_MEDIA_HOSTS = new Set([
   'firebasestorage.googleapis.com',
   'storage.googleapis.com',
   'images.unsplash.com',
+  'lh3.googleusercontent.com',
 ]);
 
 function isTrustedMediaUrl(raw: string): URL | null {
@@ -11,7 +12,11 @@ function isTrustedMediaUrl(raw: string): URL | null {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
-    if (ALLOWED_MEDIA_HOSTS.has(host) || host.endsWith('.firebasestorage.app')) {
+    if (
+      ALLOWED_MEDIA_HOSTS.has(host) ||
+      host.endsWith('.firebasestorage.app') ||
+      host.endsWith('.googleusercontent.com')
+    ) {
       return parsed;
     }
     return null;
