@@ -40,8 +40,14 @@ async function resolveCreatorProfileData(
           .get();
       }
 
-      if (!snap.empty) {
-        const userDoc = snap.docs[0]!;
+      let resolvedDoc: FirebaseFirestore.DocumentSnapshot | null = !snap.empty ? snap.docs[0]! : null;
+      if (!resolvedDoc) {
+        const uidSnap = await adminDb.collection('users').doc(cleanHandle).get().catch(() => null);
+        if (uidSnap?.exists) resolvedDoc = uidSnap;
+      }
+
+      if (resolvedDoc && resolvedDoc.exists) {
+        const userDoc = resolvedDoc;
         profile = sanitizePublicCreatorProfile(userDoc.id, userDoc.data() || {}, cleanHandle);
 
         if (includePosts && profile.followerPrivacy !== 'private') {

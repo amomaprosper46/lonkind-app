@@ -185,7 +185,13 @@ service firebase.storage {
 
     match /chat_images/{conversationId}/{fileName} {
       allow read: if isConversationParticipant(conversationId);
-      allow write: if isConversationParticipant(conversationId) && isImageUnder5MB(fileName);
+      allow write: if isConversationParticipant(conversationId) && (isImageUnder5MB(fileName) || isVideoUnder30MB(fileName));
+      allow delete: if isConversationParticipant(conversationId) || isAdmin();
+    }
+
+    match /chat_videos/{conversationId}/{fileName} {
+      allow read: if isConversationParticipant(conversationId);
+      allow write: if isConversationParticipant(conversationId) && isVideoUnder30MB(fileName);
       allow delete: if isConversationParticipant(conversationId) || isAdmin();
     }
 

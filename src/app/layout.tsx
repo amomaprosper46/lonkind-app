@@ -144,9 +144,11 @@ export default function RootLayout({
                   name: 'Lonkind',
                   operatingSystem: 'Android',
                   applicationCategory: 'SocialNetworkingApplication',
+                  softwareVersion: '1.3.1',
                   downloadUrl: `${SITE_URL}/download`,
                   url: `${SITE_URL}/download`,
                   identifier: 'com.lonkind.app',
+                  sameAs: ['https://apkpure.com/lonkind/com.lonkind.app'],
                   offers: {
                     '@type': 'Offer',
                     price: '0',

@@ -7,8 +7,9 @@ import { db, storage } from '@/lib/firebase';
 import CreatePostCard from './create-post-card';
 import PostCard from './post-card';
 import { FeedCardSkeleton, AdCardSkeleton, EmptyState } from '@/components/ui/skeletons';
-import { Loader2, Users, Radio, Eye } from 'lucide-react';
+import { Loader2, Users, Radio, Eye, RefreshCw } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import type { Post, ReactionType } from './post-card';
 import type { CurrentUser } from './social-dashboard';
 import { errorEmitter } from '@/lib/error-emitter';
@@ -61,6 +62,8 @@ interface HomeFeedProps {
     onGoLive?: () => void;
     onStartScheduledLive?: (event: ScheduledStreamDoc) => void;
     sharedActiveStreams?: any[];
+    externalRefreshKey?: number;
+    onRefreshExtra?: () => Promise<void> | void;
 }
 
 const getUserLocation = async (): Promise<GeolocationPosition> => {
@@ -97,7 +100,9 @@ export default function HomeFeed({
     onWatchLive,
     onGoLive,
     onStartScheduledLive,
-    sharedActiveStreams
+    sharedActiveStreams,
+    externalRefreshKey = 0,
+    onRefreshExtra,
 }: HomeFeedProps) {
     const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
     const [rawForYouPosts, setRawForYouPosts] = useState<Post[]>([]);
@@ -182,6 +187,8 @@ export default function HomeFeed({
     const [newPostMedia, setNewPostMedia] = useState<NewPostMedia | null>(null);
     const [newPostMusic, setNewPostMusic] = useState<{title: string, url: string} | null>(null);
     const [followingUids, setFollowingUids] = useState<string[] | null>(null);
+    const [refreshNowMs, setRefreshNowMs] = useState<number>(() => Date.now());
+    const [refreshSeed, setRefreshSeed] = useState<number>(0);
 
     const { settings: userSettings } = useUserSettings(currentUser?.uid);
     const audienceAccessOptions: ViewerAudienceOptions = React.useMemo(
@@ -242,12 +249,14 @@ export default function HomeFeed({
             return rankAndDiversifyForYouFeed(posts, {
                 maxNewsPosts: 2,
                 maxAutomatedPosts: Math.max(4, Math.ceil(posts.length / 5)),
+                nowMs: refreshNowMs,
                 userProfile: recProfile,
                 followingUids: followingUids || undefined,
                 audienceAccess: audienceAccessOptions,
+                refreshSeed,
             });
         },
-        [recProfile, followingUids, audienceAccessOptions]
+        [recProfile, followingUids, audienceAccessOptions, refreshNowMs, refreshSeed]
     );
 
     // Lazily fetch following UIDs ONLY when the user switches to the "Following" tab (unblocks initial For You paint & cuts idle reads)
@@ -279,8 +288,82 @@ export default function HomeFeed({
     const [hasMoreForYou, setHasMoreForYou] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [extraForYouPosts, setExtraForYouPosts] = useState<Post[]>([]);
+    const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
     const initialLoadRef = React.useRef(false);
     const forYouCountRef = React.useRef(0);
+    const prevExternalRefreshRef = React.useRef(externalRefreshKey);
+
+    const handleRefreshFeed = useCallback(async () => {
+        if (isRefreshingFeed) return;
+        setIsRefreshingFeed(true);
+        try {
+            const postsCollection = collection(db, 'posts');
+            const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+            const pinnedPromise = getDocs(
+                query(postsCollection, where('isPinned', '==', true), limit(5))
+            ).catch(() => null);
+
+            const feedPromise =
+                feedType === 'following' && followingUids && followingUids.length > 0
+                    ? getDocs(
+                          query(
+                              postsCollection,
+                              where('author.uid', 'in', followingUids.slice(0, 10)),
+                              limit(35)
+                          )
+                      ).catch(() => null)
+                    : getDocs(
+                          query(
+                              postsCollection,
+                              where('groupId', '==', null),
+                              orderBy('timestamp', 'desc'),
+                              where('timestamp', '>=', cutoff),
+                              limit(35)
+                          )
+                      ).catch(() => null);
+
+            const [pinnedSnap, feedSnap] = await Promise.all([
+                pinnedPromise,
+                feedPromise,
+                onRefreshExtra ? Promise.resolve(onRefreshExtra()).catch(() => {}) : Promise.resolve(),
+            ]);
+
+            if (pinnedSnap) {
+                setPinnedPosts(pinnedSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Post)));
+            }
+            if (feedSnap) {
+                const list = feedSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Post));
+                if (feedType === 'following') {
+                    list.sort((a, b) => {
+                        const tA = a.timestamp?.toMillis ? a.timestamp.toMillis() : (a.timestamp?.seconds ? a.timestamp.seconds * 1000 : 0);
+                        const tB = b.timestamp?.toMillis ? b.timestamp.toMillis() : (b.timestamp?.seconds ? b.timestamp.seconds * 1000 : 0);
+                        return tB - tA;
+                    });
+                    setFollowingPosts(list);
+                } else {
+                    setRawForYouPosts(list);
+                    setExtraForYouPosts([]);
+                    setLastForYouDoc(feedSnap.docs[feedSnap.docs.length - 1] || null);
+                    setHasMoreForYou(feedSnap.docs.length === 35);
+                }
+            }
+            setNewPostsAvailableCount(0);
+            setRefreshNowMs(Date.now());
+            setRefreshSeed((s) => s + 1);
+            toast({ title: 'Feed refreshed', description: 'Showing fresh posts on your feed.' });
+        } catch (err) {
+            console.warn('Feed refresh failed:', err);
+        } finally {
+            setIsRefreshingFeed(false);
+        }
+    }, [feedType, followingUids, isRefreshingFeed, onRefreshExtra]);
+
+    useEffect(() => {
+        if (externalRefreshKey > prevExternalRefreshRef.current) {
+            prevExternalRefreshRef.current = externalRefreshKey;
+            void handleRefreshFeed();
+        }
+    }, [externalRefreshKey, handleRefreshFeed]);
 
     const loadMoreForYouPosts = useCallback(async () => {
         if (!lastForYouDoc || isLoadingMore || !hasMoreForYou) return;
@@ -358,7 +441,7 @@ export default function HomeFeed({
 
         const safetyTimer = setTimeout(() => {
             setIsLoadingForYou(false);
-        }, 7000);
+        }, 4500);
 
         const postsCollection = collection(db, "posts");
         const forYouQuery = query(
@@ -673,7 +756,8 @@ export default function HomeFeed({
 
 
     return (
-        <main className="col-span-12 md:col-span-8 lg:col-span-6 relative">
+        <PullToRefresh onRefresh={handleRefreshFeed} disabled={Boolean(cleanTag)} className="col-span-12 md:col-span-8 lg:col-span-6 relative">
+        <main className="relative">
             {newPostsAvailableCount > 0 && (
                 <button
                     onClick={() => {
@@ -819,16 +903,31 @@ export default function HomeFeed({
                         )}
                     </div>
                 ) : (
-                    <Tabs value={feedType} onValueChange={(v) => setFeedType(v as any)} className="w-full mb-4">
-                        <TabsList className="grid w-full grid-cols-2 rounded-2xl p-1 h-11 bg-muted/70 border border-border/60">
-                            <TabsTrigger value="foryou" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
-                                ✨ For You
-                            </TabsTrigger>
-                            <TabsTrigger value="following" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
-                                Following
-                            </TabsTrigger>
-                        </TabsList>
-                    </Tabs>
+                    <div className="flex items-center gap-2 mb-4">
+                        <Tabs value={feedType} onValueChange={(v) => setFeedType(v as any)} className="flex-1">
+                            <TabsList className="grid w-full grid-cols-2 rounded-2xl p-1 h-11 bg-muted/70 border border-border/60">
+                                <TabsTrigger value="foryou" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
+                                    ✨ For You
+                                </TabsTrigger>
+                                <TabsTrigger value="following" className="rounded-xl font-extrabold text-xs sm:text-sm data-[state=active]:shadow-sm">
+                                    Following
+                                </TabsTrigger>
+                            </TabsList>
+                        </Tabs>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleRefreshFeed()}
+                            disabled={isRefreshingFeed}
+                            title="Refresh homepage feed"
+                            aria-label="Refresh homepage feed"
+                            className="h-11 px-3 rounded-2xl border-border/60 bg-muted/50 hover:bg-muted font-semibold text-xs gap-1.5 shrink-0"
+                        >
+                            <RefreshCw className={`h-4 w-4 ${isRefreshingFeed ? 'animate-spin text-indigo-400' : ''}`} />
+                            <span className="hidden sm:inline">Refresh</span>
+                        </Button>
+                    </div>
                 )}
 
                 {(isLoadingPosts || (cleanTag && isLoadingHashtag && activeDisplayPosts.length === 0)) ? (
@@ -942,5 +1041,6 @@ export default function HomeFeed({
                 )}
             </div>
         </main>
+        </PullToRefresh>
     );
 }

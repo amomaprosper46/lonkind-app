@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BadgeCheck, Sparkles, Search, Users, Radio, ArrowUpRight } from 'lucide-react';
+import { VerifiedBadge } from '@/components/ui/verified-badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -142,7 +143,7 @@ export default async function CreatorsDirectoryPage({ searchParams }: CreatorsPa
                         <div className="flex items-center gap-1.5">
                           <h2 className="font-bold text-base truncate">{creator.name}</h2>
                           {creator.isVerified && (
-                            <BadgeCheck className="h-4 w-4 text-sky-500 shrink-0" aria-label="Verified" />
+                            <VerifiedBadge size="sm" />
                           )}
                         </div>
                         <p className="text-xs font-medium text-muted-foreground truncate">@{creator.handle}</p>

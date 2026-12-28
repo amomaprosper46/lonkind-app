@@ -6,16 +6,18 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, MoreHorizontal, Reply, X, SmilePlus } from 'lucide-react';
+import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2, ChevronLeft, BadgeCheck, Star, Heart, Medal, Globe, Languages, Image as ImageIcon, Video, MoreHorizontal, Reply, X, SmilePlus } from 'lucide-react';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { compressImage } from '@/lib/image-compression';
+import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import { formatDistanceToNow } from 'date-fns';
 import { collection, query, where, onSnapshot, doc, addDoc, serverTimestamp, orderBy, limit, getDoc, updateDoc, deleteDoc, deleteField, arrayUnion, writeBatch } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
 // duplicate arrayUnion import removed
 import { CallButton } from '@/components/social/CallButton';
-import { initUserKeys, encryptMessage, decryptMessage, getPublicKey } from '@/lib/e2ee';
+import { initUserKeys, decryptMessage, getPublicKey } from '@/lib/e2ee';
 import { cn } from '@/lib/utils';
 import { sendClientPushNotification } from '@/lib/push-client';
 import Link from 'next/link';
@@ -25,6 +27,7 @@ import { useLongPress } from '@/hooks/useLongPress';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
 import { requestLonkindPermission } from '@/lib/lonkind-permissions';
 import { VoiceNotePlayer } from './voice-note-player';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 
 const DM_REACTION_EMOJIS = ['❤️', '😂', '👍', '🔥', '😮', '😢'] as const;
 
@@ -32,7 +35,7 @@ interface MessageReplyRef {
     id: string;
     senderId: string;
     senderName: string;
-    type: 'text' | 'audio' | 'image';
+    type: 'text' | 'audio' | 'image' | 'video';
     previewText: string;
 }
 
@@ -90,15 +93,11 @@ function ConversationListItem({
             <div className="ml-4 flex-1 overflow-hidden">
                 <div className="flex justify-between items-center select-none gap-2">
                     <div className="flex items-center gap-1 overflow-hidden">
-                        {displayHandle ? (
-                            <Link href={`/profile/${displayHandle}`} className={cn("truncate hover:underline", hasUnreadIncoming ? "font-extrabold text-foreground" : "font-semibold")} onClick={(e) => e.stopPropagation()}>
-                                {liveOther.name || 'Unknown'}
-                            </Link>
-                        ) : (
-                            <p className={cn("truncate", hasUnreadIncoming ? "font-extrabold text-foreground" : "font-semibold")}>{liveOther.name || 'Unknown'}</p>
-                        )}
-                        {(liveOther.isProfessional || otherUser.isProfessional || displayHandle === 'admin_lonkind') && (
-                            <BadgeCheck className="h-4 w-4 text-primary shrink-0" />
+                        <p className={cn("truncate", hasUnreadIncoming ? "font-extrabold text-foreground" : "font-semibold")}>
+                            {liveOther.name || 'Unknown'}
+                        </p>
+                        {(liveOther.isProfessional || otherUser.isProfessional || isVerifiedAccount({ handle: displayHandle })) && (
+                            <VerifiedBadge size="xs" />
                         )}
                     </div>
                     {convo.lastMessage?.timestamp?.toDate && (
@@ -187,8 +186,8 @@ function ActiveChatHeader({
                         ) : (
                             <h2 className="text-base sm:text-lg font-bold truncate">{liveOther.name || 'Unknown'}</h2>
                         )}
-                        {(liveOther.isProfessional || otherUser?.isProfessional || displayHandle === 'admin_lonkind') && (
-                            <BadgeCheck className="h-4 w-4 text-primary shrink-0" />
+                        {(liveOther.isProfessional || otherUser?.isProfessional || isVerifiedAccount({ handle: displayHandle })) && (
+                            <VerifiedBadge size="sm" />
                         )}
                     </div>
                     {isOtherTyping ? (
@@ -233,8 +232,9 @@ interface Message {
     text?: string;
     audioUrl?: string;
     imageUrl?: string;
+    videoUrl?: string;
     audioDurationSec?: number;
-    type: 'text' | 'audio' | 'image';
+    type: 'text' | 'audio' | 'image' | 'video';
     timestamp: any;
     read?: boolean;
     readAt?: any;
@@ -386,6 +386,17 @@ function MessageBubble({
 
         {msg.type === 'text' ? (
           <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+        ) : msg.type === 'video' && msg.videoUrl ? (
+          <div className="space-y-1.5">
+            <video
+              src={msg.videoUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="max-h-72 w-full rounded-lg bg-black object-contain border border-border/30"
+            />
+            {msg.text && <p className="text-sm pt-1">{msg.text}</p>}
+          </div>
         ) : msg.type === 'image' && msg.imageUrl ? (
           <div className="space-y-1.5">
             <a href={msg.imageUrl} target="_blank" rel="noopener noreferrer">
@@ -675,6 +686,48 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
         };
     }, [user, initialConversationId]);
 
+    // Sync active DM thread state with browser history & in-app back navigation
+    const activeConvoIdForNav = activeConversation?.id || null;
+    useEffect(() => {
+        if (typeof document !== 'undefined') {
+            document.body.dataset.dmThreadOpen = activeConvoIdForNav ? '1' : '0';
+        }
+        return () => {
+            if (typeof document !== 'undefined') {
+                document.body.dataset.dmThreadOpen = '0';
+            }
+        };
+    }, [activeConvoIdForNav]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        if (activeConvoIdForNav && window.history.state?.dmThreadId !== activeConvoIdForNav) {
+            window.history.pushState(
+                { ...(window.history.state || {}), lonkindView: 'messages', dmThreadId: activeConvoIdForNav },
+                '',
+                window.location.href
+            );
+        }
+    }, [activeConvoIdForNav]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const handleDmBackInbox = () => {
+            setSelectedConversation(null);
+        };
+        const handlePopState = (event: PopStateEvent) => {
+            if (!event.state?.dmThreadId) {
+                setSelectedConversation(null);
+            }
+        };
+        window.addEventListener('lonkind:dm-back-inbox', handleDmBackInbox);
+        window.addEventListener('popstate', handlePopState);
+        return () => {
+            window.removeEventListener('lonkind:dm-back-inbox', handleDmBackInbox);
+            window.removeEventListener('popstate', handlePopState);
+        };
+    }, []);
+
     // Decrypt incoming messages & immediately mark unread incoming messages as SEEN (read: true)
     const activeConvoId = activeConversation?.id || null;
     const activeParticipantUidsKey = activeConversation?.participantUids?.join(',') || '';
@@ -836,6 +889,8 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
         const previewText =
             msg.type === 'audio'
                 ? '🎙️ Voice Note'
+                : msg.type === 'video'
+                ? '🎬 Video'
                 : msg.type === 'image'
                 ? '📷 Photo'
                 : String(msg.text || '').slice(0, 100);
@@ -879,18 +934,38 @@ export default function MessagingView({ initialConversationId }: MessagingViewPr
     };
 
 const handleSendMessage = async () => {
-        if (!newMessage.trim() || !user || !selectedConversation) return;
-        
+        const cleanText = newMessage.trim();
+        if (!cleanText || !user || !selectedConversation) return;
+        const targetConvo = activeConversation || selectedConversation;
+
+        // Instant optimistic feedback so text shows up immediately as clean readable text
+        const tempId = `temp-${Date.now()}`;
+        if (!editingMessageId) {
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: tempId,
+                    senderId: user.uid,
+                    text: cleanText,
+                    type: 'text',
+                    read: false,
+                    ...(replyingTo ? { replyTo: replyingTo } : {}),
+                    timestamp: { toDate: () => new Date() },
+                },
+            ]);
+            setNewMessage('');
+        }
         setIsSending(true);
         
         try {
-            const encryptionRecipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
-            if (encryptionRecipientUid) {
+            const recipientUid = targetConvo.participantUids.find(id => id !== user.uid);
+            if (recipientUid) {
                 const [blockedByRecipient, blockedRecipient] = await Promise.all([
-                    getDoc(doc(db, 'blocks', `${encryptionRecipientUid}_${user.uid}`)).catch(() => null),
-                    getDoc(doc(db, 'blocks', `${user.uid}_${encryptionRecipientUid}`)).catch(() => null),
+                    getDoc(doc(db, 'blocks', `${recipientUid}_${user.uid}`)).catch(() => null),
+                    getDoc(doc(db, 'blocks', `${user.uid}_${recipientUid}`)).catch(() => null),
                 ]);
                 if (blockedByRecipient?.exists() || blockedRecipient?.exists()) {
+                    setMessages((prev) => prev.filter((m) => m.id !== tempId));
                     toast({
                         variant: 'destructive',
                         title: 'Messaging Unavailable',
@@ -900,31 +975,25 @@ const handleSendMessage = async () => {
                     return;
                 }
             }
-            let encryptedText = newMessage;
-            if (encryptionRecipientUid) {
-                const recipientPublicKeyHex = await getPublicKey(encryptionRecipientUid, db);
-                if (recipientPublicKeyHex) {
-                    encryptedText = await encryptMessage(newMessage, recipientPublicKeyHex);
-                }
-            }
             if (editingMessageId) {
-                await updateDoc(doc(db, 'conversations', selectedConversation.id, 'messages', editingMessageId), {
-                    text: encryptedText,
+                await updateDoc(doc(db, 'conversations', targetConvo.id, 'messages', editingMessageId), {
+                    text: cleanText,
                     editedAt: serverTimestamp(),
                 });
                 setEditingMessageId(null);
+                setNewMessage('');
             } else {
-                await addDoc(collection(db, 'conversations', selectedConversation.id, 'messages'), {
+                await addDoc(collection(db, 'conversations', targetConvo.id, 'messages'), {
                     senderId: user.uid,
-                    text: encryptedText,
+                    text: cleanText,
                     type: 'text',
                     read: false,
                     ...(replyingTo ? { replyTo: replyingTo } : {}),
                     timestamp: serverTimestamp(),
                 });
-                await updateDoc(doc(db, 'conversations', selectedConversation.id), {
+                await updateDoc(doc(db, 'conversations', targetConvo.id), {
                     lastMessage: {
-                        text: newMessage.trim().slice(0, 140),
+                        text: cleanText.slice(0, 140),
                         senderId: user.uid,
                         type: 'text',
                         read: false,
@@ -937,22 +1006,26 @@ const handleSendMessage = async () => {
             // Clear typing state immediately
             if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
             lastTypingWriteRef.current = 0;
-
-            setNewMessage('');
             setReplyingTo(null);
             
-            const recipientUid = selectedConversation.participantUids.find(id => id !== user.uid);
             if (recipientUid) {
                  sendClientPushNotification(
                      recipientUid,
                      `${user.displayName || 'Someone'} sent you a message`,
-                     newMessage.length > 50 ? newMessage.substring(0, 50) + '...' : newMessage,
-                     { url: `/?view=messages&conversationId=${selectedConversation.id}`, type: 'new_message', conversationId: selectedConversation.id }
+                     cleanText.length > 50 ? cleanText.substring(0, 50) + '...' : cleanText,
+                     { url: `/?view=messages&conversationId=${targetConvo.id}`, type: 'new_message', conversationId: targetConvo.id }
                  ).catch(console.error);
             }
             
-        } catch(e) {
+        } catch(e: any) {
             console.error("Error sending message: ", e);
+            setMessages((prev) => prev.filter((m) => m.id !== tempId));
+            setNewMessage(cleanText);
+            toast({
+                variant: 'destructive',
+                title: 'Message Failed',
+                description: safeErrorMessage(e, 'Could not send message. Please try again.'),
+            });
         } finally {
             setIsSending(false);
         }
@@ -1014,37 +1087,106 @@ const handleSendMessage = async () => {
         await handleSendAudioBlob(audioBlob, recordingSeconds);
     };
 
-    const handleSendImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file || !user || !selectedConversation) return;
+    const handleSendMediaFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const rawFile = e.target.files?.[0];
+        if (!rawFile || !user || !selectedConversation) return;
+        const targetConvo = activeConversation || selectedConversation;
+
+        const isVideo = Boolean(
+            rawFile.type?.startsWith('video/') ||
+            /\.(mp4|webm|mov)$/i.test(rawFile.name || '')
+        );
+        const isImage = Boolean(
+            rawFile.type?.startsWith('image/') ||
+            /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(rawFile.name || '')
+        );
+
+        if (!isImage && !isVideo) {
+            toast({
+                variant: 'destructive',
+                title: 'Unsupported File',
+                description: 'Please pick a photo (JPG, PNG, WebP, GIF) or video (MP4, WebM, MOV).',
+            });
+            if (imageInputRef.current) imageInputRef.current.value = '';
+            return;
+        }
+
+        if (isVideo && rawFile.size >= 30 * 1024 * 1024) {
+            toast({
+                variant: 'destructive',
+                title: 'Video Too Large',
+                description: 'Please choose a video smaller than 30 MB.',
+            });
+            if (imageInputRef.current) imageInputRef.current.value = '';
+            return;
+        }
+
         setIsSending(true);
         try {
-            const storageRef = ref(storage, `chat_images/${selectedConversation.id}/${Date.now()}_${file.name}`);
-            const snapshot = await uploadBytes(storageRef, file);
+            let fileToUpload: File = rawFile;
+            let contentType = rawFile.type || (isVideo ? 'video/mp4' : 'image/jpeg');
+
+            if (isImage) {
+                fileToUpload = await compressImage(rawFile, 1440, 0.85);
+                contentType = fileToUpload.type || 'image/jpeg';
+                if (fileToUpload.size >= 5 * 1024 * 1024) {
+                    throw new Error('Photo must be smaller than 5 MB.');
+                }
+            }
+
+            const extMatch = (rawFile.name || '').match(/\.([a-z0-9]+)$/i);
+            const fallbackExt = isVideo ? 'mp4' : 'jpg';
+            const cleanExt = extMatch?.[1]?.toLowerCase() || fallbackExt;
+            const safeBase = (rawFile.name || 'media')
+                .replace(/\.[^.]+$/, '')
+                .replace(/[^a-zA-Z0-9_-]/g, '_')
+                .slice(0, 40) || 'media';
+            const safeFileName = `${Date.now()}_${safeBase}.${cleanExt}`;
+            const folder = isVideo ? 'chat_videos' : 'chat_images';
+            const storageRef = ref(storage, `${folder}/${targetConvo.id}/${safeFileName}`);
+
+            const snapshot = await uploadBytes(storageRef, fileToUpload, { contentType });
             const downloadURL = await getDownloadURL(snapshot.ref);
 
-            await addDoc(collection(db, 'conversations', selectedConversation.id, 'messages'), {
+            const caption = newMessage.trim();
+            await addDoc(collection(db, 'conversations', targetConvo.id, 'messages'), {
                 senderId: user.uid,
-                imageUrl: downloadURL,
-                text: newMessage.trim() || undefined,
-                type: 'image',
+                ...(isVideo ? { videoUrl: downloadURL } : { imageUrl: downloadURL }),
+                ...(caption ? { text: caption } : {}),
+                type: isVideo ? 'video' : 'image',
                 read: false,
+                ...(replyingTo ? { replyTo: replyingTo } : {}),
                 timestamp: serverTimestamp(),
             });
-            await updateDoc(doc(db, 'conversations', selectedConversation.id), {
+            await updateDoc(doc(db, 'conversations', targetConvo.id), {
                 lastMessage: {
-                    text: newMessage.trim() || '📷 Sent a photo',
+                    text: caption || (isVideo ? '🎬 Sent a video' : '📷 Sent a photo'),
                     senderId: user.uid,
-                    type: 'image',
+                    type: isVideo ? 'video' : 'image',
                     read: false,
                     timestamp: serverTimestamp(),
                 },
             }).catch(() => {});
 
+            const recipientUid = targetConvo.participantUids.find((id) => id !== user.uid);
+            if (recipientUid) {
+                sendClientPushNotification(
+                    recipientUid,
+                    `${user.displayName || 'Someone'} sent you a ${isVideo ? 'video' : 'photo'}`,
+                    caption || (isVideo ? '🎬 Sent a video' : '📷 Sent a photo'),
+                    { url: `/?view=messages&conversationId=${targetConvo.id}`, type: 'new_message', conversationId: targetConvo.id }
+                ).catch(() => {});
+            }
+
             setNewMessage('');
-        } catch (err) {
-            console.error('Error sending image in chat:', err);
-            toast({ variant: 'destructive', title: 'Upload Failed', description: 'Could not send image.' });
+            setReplyingTo(null);
+        } catch (err: any) {
+            console.error('Error sending media in chat:', err);
+            toast({
+                variant: 'destructive',
+                title: 'Upload Failed',
+                description: safeErrorMessage(err, `Could not send ${isVideo ? 'video' : 'photo'}.`),
+            });
         } finally {
             setIsSending(false);
             if (imageInputRef.current) imageInputRef.current.value = '';
@@ -1159,6 +1301,7 @@ const handleSendMessage = async () => {
     const lastMessageText = (convo: Conversation) => {
         if (!convo.lastMessage) return "No messages yet";
         if (convo.lastMessage.type === 'audio') return "🎙️ Voice note";
+        if ((convo.lastMessage as any).type === 'video') return "🎬 Sent a video";
         if ((convo.lastMessage as any).type === 'image') return "📷 Sent a photo";
         return convo.lastMessage.text || "";
     }
@@ -1222,7 +1365,13 @@ const handleSendMessage = async () => {
                                 otherUser={getOtherParticipant(activeConversation)}
                                 conversationId={activeConversation.id}
                                 isOtherTyping={isParticipantTyping(activeConversation, getOtherParticipant(activeConversation)?.uid)}
-                                onBack={() => setSelectedConversation(null)}
+                                onBack={() => {
+                                    if (typeof window !== 'undefined' && window.history.state?.dmThreadId) {
+                                        window.history.back();
+                                    } else {
+                                        setSelectedConversation(null);
+                                    }
+                                }}
                             />
                             <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-3 sm:p-4">
                                 <div className="space-y-2">
@@ -1374,8 +1523,8 @@ const handleSendMessage = async () => {
                                         <input
                                             ref={imageInputRef}
                                             type="file"
-                                            accept="image/*"
-                                            onChange={handleSendImageFile}
+                                            accept="image/*,video/*"
+                                            onChange={handleSendMediaFile}
                                             className="hidden"
                                         />
                                         <Button
@@ -1383,7 +1532,8 @@ const handleSendMessage = async () => {
                                             variant="ghost"
                                             onClick={() => imageInputRef.current?.click()}
                                             disabled={isSending}
-                                            title="Send Photo"
+                                            title="Send Photo or Video"
+                                            aria-label="Send Photo or Video"
                                             className="rounded-full shrink-0 text-muted-foreground hover:text-indigo-400"
                                         >
                                             <ImageIcon className="h-5 w-5" />

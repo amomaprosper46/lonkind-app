@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { db } from '@/lib/firebase';
 import { collection, query, getDocs, doc, updateDoc, serverTimestamp, orderBy, limit, startAt, endAt } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
-import { Loader2, Search, Ban, UserX, UserCheck, Shield, CheckCircle2 } from 'lucide-react';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
+import { Loader2, Search, Ban, UserX, UserCheck, Shield } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 
@@ -74,7 +75,7 @@ export default function AdminUserManagement() {
     }
   };
 
-  const handleAction = async (userId: string, action: 'ban' | 'restrict' | 'unban' | 'verify') => {
+  const handleAction = async (userId: string, action: 'ban' | 'restrict' | 'unban' | 'verify' | 'unverify') => {
     setProcessingId(userId);
     try {
       const userRef = doc(db, 'users', userId);
@@ -91,7 +92,10 @@ export default function AdminUserManagement() {
         toast({ title: 'User Restricted (7 Days)' });
       } else if (action === 'verify') {
         await updateDoc(userRef, { isProfessional: true, updatedAt: serverTimestamp() });
-        toast({ title: 'User Verified', description: 'Verification badge granted.' });
+        toast({ title: 'Verified Badge Granted', description: 'Verification tick added to user account.' });
+      } else if (action === 'unverify') {
+        await updateDoc(userRef, { isProfessional: false, updatedAt: serverTimestamp() });
+        toast({ title: 'Verified Badge Removed' });
       }
       
       // Update local state
@@ -101,6 +105,7 @@ export default function AdminUserManagement() {
           if (action === 'unban') return { ...u, isBanned: false, isRestricted: false };
           if (action === 'restrict') return { ...u, isRestricted: true };
           if (action === 'verify') return { ...u, isProfessional: true };
+          if (action === 'unverify') return { ...u, isProfessional: false };
         }
         return u;
       }));
@@ -147,9 +152,9 @@ export default function AdminUserManagement() {
                 <AvatarFallback>{user.name?.charAt(0) || 'U'}</AvatarFallback>
               </Avatar>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <span className="font-bold text-foreground">{user.name}</span>
-                  {user.isProfessional && <CheckCircle2 className="h-4 w-4 text-primary" />}
+                  {isVerifiedAccount(user) && <VerifiedBadge size="sm" />}
                   {user.isBanned && <Badge variant="destructive" className="text-[10px]">BANNED</Badge>}
                   {user.isRestricted && <Badge className="bg-amber-500 hover:bg-amber-600 text-[10px]">RESTRICTED</Badge>}
                 </div>
@@ -159,9 +164,13 @@ export default function AdminUserManagement() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {!user.isProfessional && (
-                <Button size="sm" variant="outline" onClick={() => handleAction(user.uid, 'verify')} disabled={processingId === user.uid} className="h-8 text-xs">
-                  <Shield className="h-3.5 w-3.5 mr-1" /> Verify
+              {!user.isProfessional ? (
+                <Button size="sm" variant="outline" onClick={() => handleAction(user.uid, 'verify')} disabled={processingId === user.uid} className="h-8 text-xs text-sky-400 border-sky-500/30 hover:bg-sky-500/10">
+                  <VerifiedBadge size="xs" className="mr-1.5" /> Tick Verify
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => handleAction(user.uid, 'unverify')} disabled={processingId === user.uid} className="h-8 text-xs text-muted-foreground">
+                  <Shield className="h-3.5 w-3.5 mr-1" /> Remove Tick
                 </Button>
               )}
               {user.isBanned || user.isRestricted ? (

@@ -581,6 +581,7 @@ function LiveStreamViewInner({
   const [isMultiGuestDrawerOpen, setIsMultiGuestDrawerOpen] = useState(false);
   const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
   const [isStudioToolsOpen, setIsStudioToolsOpen] = useState(false);
+  const [isLiveToolsSheetOpen, setIsLiveToolsSheetOpen] = useState(false);
   const [isReportLiveOpen, setIsReportLiveOpen] = useState(false);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [ringLightLevel, setRingLightLevel] = useState<0 | 1 | 2 | 3>(0);
@@ -3029,8 +3030,8 @@ function LiveStreamViewInner({
     <div
       className={
         isMiniPlayer
-          ? 'fixed bottom-4 right-4 z-50 w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
-          : `fixed inset-0 z-50 bg-black overflow-hidden flex flex-col select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`
+          ? 'fixed bottom-4 right-4 z-[85] w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
+          : `fixed inset-0 z-[80] bg-black overflow-hidden flex flex-col select-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${isScreenShaking ? 'animate-screen-shake' : ''}`
       }
     >
       {/* Floating Mini-Player Compact Overlay Bar (#5 PiP Mode) */}
@@ -3272,7 +3273,7 @@ function LiveStreamViewInner({
 
       {/* Top Header Overlay - Hidden while in Compact Mini-Player */}
       {!isMiniPlayer && (
-      <div className="absolute top-3 left-2.5 right-2.5 sm:top-4 sm:left-4 sm:right-4 z-30 flex items-center justify-between pointer-events-auto gap-1 sm:gap-2">
+      <div className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-2.5 right-2.5 sm:top-4 sm:left-4 sm:right-4 z-30 flex items-center justify-between pointer-events-auto gap-1.5 sm:gap-2">
         {/* Left Side: Host Info & LIVE Badge */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 bg-slate-950/80 backdrop-blur-md border border-white/15 rounded-full px-2 py-1 sm:px-3 sm:py-1.5 shadow-xl shrink min-w-0">
           <Avatar className="h-7 w-7 sm:h-8 sm:w-8 border border-white/20 shrink-0">
@@ -3369,32 +3370,7 @@ function LiveStreamViewInner({
             <span className="hidden sm:inline">{viewerCount === 1 ? 'viewer' : 'viewers'}</span>
           </div>
 
-          {/* ✂️ One-Tap "Clip That" (Last 30s Rolling Buffer) Button */}
-          <button
-            type="button"
-            onClick={handleTapClipThat}
-            disabled={isCapturingClip || (!isClipBuffering && !isGuest)}
-            title={
-              isClipBuffering
-                ? `Clip the last ${Math.max(1, clipBufferedSeconds)}s of this broadcast`
-                : 'Buffering live video for 30s highlights...'
-            }
-            className="flex items-center gap-1 bg-fuchsia-600/90 hover:bg-fuchsia-500 disabled:opacity-50 backdrop-blur-md border border-fuchsia-400/40 text-white text-[10px] sm:text-xs font-extrabold px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
-          >
-            {isCapturingClip ? (
-              <Loader2 className="h-3 w-3 sm:h-3.5 sm:w-3.5 animate-spin shrink-0" />
-            ) : (
-              <Scissors className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-            )}
-            <span className="hidden sm:inline">Clip</span>
-            {isClipBuffering && clipBufferedSeconds > 0 && (
-              <span className="text-[9px] font-mono bg-black/35 px-1 rounded-full">
-                {clipBufferedSeconds}s
-              </span>
-            )}
-          </button>
-
-          {/* 📶 Real-Time Network Health Pill (#3) */}
+          {/* Real-Time Network Health Pill (desktop only to keep mobile top bar clean) */}
           <div
             title={networkHealth.detail}
             className={`hidden md:flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border backdrop-blur-md shrink-0 ${
@@ -3409,50 +3385,46 @@ function LiveStreamViewInner({
             <span>{networkHealth.label}</span>
           </div>
 
-          {/* ↙️ Mini-Player Minimize Button (#5 PiP Mode) */}
-          <button
-            type="button"
-            onClick={() => setIsMiniPlayer(true)}
-            title="Switch to Mini-Player"
-            className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
-          >
-            <Minimize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-          </button>
-
-          {/* 🔗 1-Tap Share Live Stream Link Button */}
-          <button
-            type="button"
-            onClick={handleShareLiveStream}
-            title="Share Live Stream Link"
-            className="flex items-center gap-1 bg-indigo-600/90 hover:bg-indigo-500 backdrop-blur-md border border-indigo-400/40 text-white text-[10px] sm:text-xs font-bold px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
-          >
-            <Share2 className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Share</span>
-          </button>
-
-          {!isHost && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Live stream options"
-                  title="Live stream options"
-                  className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="rounded-xl">
+          {/* Consolidated Stream Actions Menu (Clip, Share, Mini-Player, Report) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Live stream options"
+                title="Stream options"
+                className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48 rounded-xl z-[95]">
+              <DropdownMenuItem
+                disabled={isCapturingClip || (!isClipBuffering && !isGuest)}
+                onClick={handleTapClipThat}
+                className="cursor-pointer font-semibold"
+              >
+                <Scissors className="mr-2 h-4 w-4 text-fuchsia-400" />
+                {isCapturingClip ? 'Clipping...' : `Clip Last ${Math.max(1, clipBufferedSeconds || 30)}s`}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleShareLiveStream} className="cursor-pointer font-semibold">
+                <Share2 className="mr-2 h-4 w-4 text-indigo-400" />
+                Share Live Link
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setIsMiniPlayer(true)} className="cursor-pointer">
+                <Minimize2 className="mr-2 h-4 w-4" />
+                Mini-Player
+              </DropdownMenuItem>
+              {!isHost && (
                 <DropdownMenuItem
                   onClick={() => setIsReportLiveOpen(true)}
                   className="text-destructive cursor-pointer font-semibold"
                 >
                   <Flag className="mr-2 h-4 w-4" />
-                  Report
+                  Report Stream
                 </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
 
           {/* 🔴 Phone-Adjusted End Live / Leave Button */}
@@ -4439,22 +4411,23 @@ function LiveStreamViewInner({
         </div>
       </div>
 
-      {/* Native WebRTC Bottom Live Control Bar (Mic, Camera, Flip Camera, Gift, Like) */}
-      <div className="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-center gap-2 pointer-events-auto">
-        <div className="bg-slate-950/85 backdrop-blur-md border border-white/15 rounded-full px-3 py-1.5 shadow-2xl flex items-center gap-2">
+      {/* Clean Bottom Live Control Dock (Max 4-5 core controls; secondary tools live in Live Tools Sheet) */}
+      <div className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-30 flex items-center justify-center pointer-events-auto">
+        <div className="bg-slate-950/88 backdrop-blur-md border border-white/15 rounded-full px-2.5 py-1.5 shadow-2xl flex items-center justify-center gap-1.5 sm:gap-2 max-w-full">
           {(isHost || isCoHostAccepted) && (
             <>
               <button
                 type="button"
                 onClick={handleToggleLiveMic}
-                className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all ${
+                aria-label={isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
+                className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
                   isMicEnabled
                     ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40'
                     : 'bg-rose-600/30 text-rose-300 border border-rose-500/40'
                 }`}
               >
                 {isMicEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-                <span className="hidden xs:inline">{isMicEnabled ? 'Mic' : 'Muted'}</span>
+                <span className="hidden sm:inline">{isMicEnabled ? 'Mic' : 'Muted'}</span>
               </button>
 
               {streamMode === 'video' && (
@@ -4462,21 +4435,23 @@ function LiveStreamViewInner({
                   <button
                     type="button"
                     onClick={handleToggleLiveCamera}
-                    className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all ${
+                    aria-label={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+                    className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
                       isCameraEnabled
                         ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40'
                         : 'bg-rose-600/30 text-rose-300 border border-rose-500/40'
                     }`}
                   >
                     {isCameraEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-                    <span className="hidden xs:inline">{isCameraEnabled ? 'Cam' : 'Off'}</span>
+                    <span className="hidden sm:inline">{isCameraEnabled ? 'Cam' : 'Off'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleFlipCamera}
                     title="Flip Front/Back Camera"
-                    className="h-9 px-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
+                    aria-label="Flip camera"
+                    className="h-9 w-9 sm:w-auto sm:px-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 shrink-0"
                   >
                     <RefreshCw className="h-4 w-4" />
                     <span className="hidden sm:inline">Flip</span>
@@ -4485,83 +4460,25 @@ function LiveStreamViewInner({
               )}
 
               {isHost && (
-                <>
-                  {LIVE_MARKETPLACE_ENABLED && (
-                    <button
-                      type="button"
-                      onClick={() => setIsPinShopDrawerOpen(true)}
-                      title="Pin a Marketplace Item (Live Shopping)"
-                      className="h-9 px-3 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                    >
-                      <Store className="h-4 w-4 text-emerald-300" />
-                      <span className="hidden sm:inline">Shop</span>
-                    </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLiveToolsSheetOpen(true)}
+                  title="Open Live Tools (PK, Poll, Goal, Guests, Shop, Studio)"
+                  className="relative h-9 px-3 rounded-full bg-violet-600/35 hover:bg-violet-600/55 text-violet-100 border border-violet-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                >
+                  <Sliders className="h-4 w-4 text-violet-300" />
+                  <span>Tools</span>
+                  {(multiGuest.pendingRequests.length > 0 || pkBattleScore.active) && (
+                    <span className="px-1.5 py-0 rounded-full bg-rose-500 text-white text-[10px] font-black shadow animate-pulse">
+                      {multiGuest.pendingRequests.length > 0 ? multiGuest.pendingRequests.length : 'PK'}
+                    </span>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => setIsPkLauncherOpen(true)}
-                    title="Start or Manage 1v1 Live PK Battle"
-                    className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
-                      pkBattleScore.active
-                        ? 'bg-gradient-to-r from-fuchsia-600 to-rose-600 text-white border border-fuchsia-300/60 shadow-md animate-pulse'
-                        : 'bg-fuchsia-600/25 hover:bg-fuchsia-600/45 text-fuchsia-200 border border-fuchsia-400/40'
-                    }`}
-                  >
-                    <Swords className="h-4 w-4 text-fuchsia-300" />
-                    <span className="hidden sm:inline">{pkBattleScore.active ? 'PK Live' : 'PK'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsCreatePollModalOpen(true)}
-                    title="Create 30-Second Live Poll"
-                    className="h-9 px-3 rounded-full bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                  >
-                    <BarChart3 className="h-4 w-4 text-indigo-300" />
-                    <span className="hidden sm:inline">Poll</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsEditGoalModalOpen(true)}
-                    title="Set or Edit Live Stream Goal"
-                    className="h-9 px-3 rounded-full bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                  >
-                    <Target className="h-4 w-4 text-amber-300" />
-                    <span className="hidden sm:inline">Goal</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsMultiGuestDrawerOpen(true)}
-                    title="Manage Multi-Guest Co-Hosts"
-                    className="relative h-9 px-3 rounded-full bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                  >
-                    <Users className="h-4 w-4 text-emerald-300" />
-                    <span className="hidden sm:inline">Guests</span>
-                    {multiGuest.pendingRequests.length > 0 && (
-                      <span className="px-1.5 py-0 rounded-full bg-rose-500 text-white text-[10px] font-black shadow animate-pulse">
-                        {multiGuest.pendingRequests.length}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsStudioToolsOpen(true)}
-                    title="Studio Lighting, Filters, Audio Mode & Chat Rules"
-                    className="h-9 px-3 rounded-full bg-violet-600/30 hover:bg-violet-600/50 text-violet-200 border border-violet-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95"
-                  >
-                    <Sliders className="h-4 w-4 text-violet-300" />
-                    <span className="hidden sm:inline">Studio</span>
-                  </button>
-                </>
+                </button>
               )}
             </>
           )}
 
-          {/* Viewer "Join Video" or "Voice Seat (Audio-Only)" Co-Host Buttons */}
+          {/* Viewer "Join Stage" or "Voice Seat (Audio-Only)" Co-Host Buttons */}
           {!isHost && multiGuest.isStreamAllowingGuests && !multiGuest.isMeActiveOnStage && (
             <>
               <button
@@ -4577,16 +4494,14 @@ function LiveStreamViewInner({
                   }
                   multiGuest.handleViewerRequestJoin('video');
                 }}
-                className={`h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-all active:scale-95 ${
+                className={`h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-all active:scale-95 shrink-0 ${
                   multiGuest.myRequestStatus === 'PENDING'
                     ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
                     : 'bg-emerald-600/30 hover:bg-emerald-600/50 border-emerald-400/40 text-emerald-200'
                 }`}
               >
                 <UserPlus className="h-4 w-4" />
-                <span className="hidden sm:inline">
-                  {multiGuest.myRequestStatus === 'PENDING' ? 'Requested ✓' : 'Join Stage'}
-                </span>
+                <span>{multiGuest.myRequestStatus === 'PENDING' ? 'Requested' : 'Join'}</span>
               </button>
 
               {multiGuest.myRequestStatus !== 'PENDING' && (
@@ -4604,10 +4519,10 @@ function LiveStreamViewInner({
                     multiGuest.handleViewerRequestJoin('audio');
                   }}
                   title="Join Audio-Only Voice Seat (Low Data)"
-                  className="h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 border bg-indigo-600/30 hover:bg-indigo-600/50 border-indigo-400/40 text-indigo-200 transition-all active:scale-95"
+                  className="h-9 px-3 rounded-full text-xs font-bold flex items-center gap-1.5 border bg-indigo-600/30 hover:bg-indigo-600/50 border-indigo-400/40 text-indigo-200 transition-all active:scale-95 shrink-0"
                 >
                   <Mic className="h-4 w-4" />
-                  <span className="hidden md:inline">Voice Seat</span>
+                  <span className="hidden sm:inline">Voice Seat</span>
                 </button>
               )}
             </>
@@ -4647,9 +4562,121 @@ function LiveStreamViewInner({
       </>
       )}
 
+      {/* Host Live Tools Consolidated Bottom Sheet (PK, Poll, Goal, Guests, Shop, Studio) */}
+      {isHost && isLiveToolsSheetOpen && (
+        <div
+          onClick={() => setIsLiveToolsSheetOpen(false)}
+          className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-950 border border-white/15 rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-bottom-5 duration-200"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+              <div className="flex items-center gap-2">
+                <Sliders className="h-5 w-5 text-violet-400" />
+                <h3 className="font-bold text-white text-base">Live Tools</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLiveToolsSheetOpen(false)}
+                aria-label="Close Live Tools"
+                className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveToolsSheetOpen(false);
+                  setIsPkLauncherOpen(true);
+                }}
+                className={`flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border text-xs font-bold transition-all active:scale-95 ${
+                  pkBattleScore.active
+                    ? 'bg-gradient-to-br from-fuchsia-600/40 to-rose-600/40 border-fuchsia-400/60 text-white'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-fuchsia-200'
+                }`}
+              >
+                <Swords className="h-5 w-5 text-fuchsia-300" />
+                <span>{pkBattleScore.active ? 'PK Live' : 'PK Battle'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveToolsSheetOpen(false);
+                  setIsCreatePollModalOpen(true);
+                }}
+                className="flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border bg-white/5 hover:bg-white/10 border-white/10 text-indigo-200 text-xs font-bold transition-all active:scale-95"
+              >
+                <BarChart3 className="h-5 w-5 text-indigo-300" />
+                <span>Live Poll</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveToolsSheetOpen(false);
+                  setIsEditGoalModalOpen(true);
+                }}
+                className="flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border bg-white/5 hover:bg-white/10 border-white/10 text-amber-200 text-xs font-bold transition-all active:scale-95"
+              >
+                <Target className="h-5 w-5 text-amber-300" />
+                <span>Goal</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveToolsSheetOpen(false);
+                  setIsMultiGuestDrawerOpen(true);
+                }}
+                className="relative flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border bg-white/5 hover:bg-white/10 border-white/10 text-emerald-200 text-xs font-bold transition-all active:scale-95"
+              >
+                <Users className="h-5 w-5 text-emerald-300" />
+                <span>Guests</span>
+                {multiGuest.pendingRequests.length > 0 && (
+                  <span className="absolute top-2 right-2 px-1.5 py-0 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                    {multiGuest.pendingRequests.length}
+                  </span>
+                )}
+              </button>
+
+              {LIVE_MARKETPLACE_ENABLED && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLiveToolsSheetOpen(false);
+                    setIsPinShopDrawerOpen(true);
+                  }}
+                  className="flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border bg-white/5 hover:bg-white/10 border-white/10 text-emerald-200 text-xs font-bold transition-all active:scale-95"
+                >
+                  <Store className="h-5 w-5 text-emerald-300" />
+                  <span>Shop Pin</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveToolsSheetOpen(false);
+                  setIsStudioToolsOpen(true);
+                }}
+                className="flex flex-col items-center justify-center gap-2 p-3.5 rounded-2xl border bg-white/5 hover:bg-white/10 border-white/10 text-violet-200 text-xs font-bold transition-all active:scale-95"
+              >
+                <Sliders className="h-5 w-5 text-violet-300" />
+                <span>Studio</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Send Virtual Gift Modal / Bottom Drawer */}
       {isGiftModalOpen && (
-        <div className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full max-w-lg bg-slate-950 border border-white/15 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-in slide-in-from-bottom-5 duration-200 max-h-[85vh] flex flex-col">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4 shrink-0">

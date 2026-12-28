@@ -20,9 +20,11 @@ import {
   User,
   BadgeCheck,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, doc, deleteDoc, writeBatch, increment } from 'firebase/firestore';
+import { collection, onSnapshot, doc, deleteDoc, writeBatch, increment, getDocs } from 'firebase/firestore';
+import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import Link from 'next/link';
 import { toast } from '@/hooks/use-toast';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -35,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useLiveUserProfile } from '@/hooks/use-live-user-profile';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 
 function PendingRequestCard({
   req,
@@ -145,7 +148,7 @@ function FriendListItem({
             <span className="text-sm sm:text-base font-bold text-foreground group-hover:text-indigo-400 transition-colors truncate">
               {liveFriend.name}
             </span>
-            {isVerified && <BadgeCheck className="h-4 w-4 text-indigo-400 shrink-0" />}
+            {(isVerified || isVerifiedAccount(liveFriend)) && <VerifiedBadge size="sm" />}
           </div>
           <span className="text-xs text-muted-foreground truncate">@{liveFriend.handle}</span>
           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400/90 font-medium mt-1">
@@ -284,7 +287,25 @@ export default function FriendsView({
       s.handle?.toLowerCase().includes(normalizedQuery)
   );
 
+  const [isRefreshingFriends, setIsRefreshingFriends] = useState(false);
+
+  const handleRefreshFriends = async () => {
+    if (!currentUser?.uid || isRefreshingFriends) return;
+    setIsRefreshingFriends(true);
+    try {
+      const snap = await getDocs(collection(db, 'users', currentUser.uid, 'friends'));
+      const list = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+      setMyFriends(list);
+      toast({ title: 'Connections refreshed' });
+    } catch {
+      // Ignore transient error
+    } finally {
+      setIsRefreshingFriends(false);
+    }
+  };
+
   return (
+    <PullToRefresh onRefresh={handleRefreshFriends} className="max-w-5xl mx-auto">
     <div className="space-y-5 max-w-5xl mx-auto">
       {/* Compact Modern Header & Search Bar */}
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-slate-900/95 via-indigo-950/50 to-slate-900/95 p-5 sm:p-6 shadow-xl space-y-4">
@@ -301,7 +322,7 @@ export default function FriendsView({
             </p>
           </div>
 
-          <div className="flex items-center gap-4 bg-secondary/40 px-5 py-3 rounded-2xl border border-border/60 self-start sm:self-center shrink-0">
+          <div className="flex items-center gap-3 bg-secondary/40 px-4 py-3 rounded-2xl border border-border/60 self-start sm:self-center shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('my-friends')}
@@ -323,6 +344,19 @@ export default function FriendsView({
                 Requests
               </div>
             </button>
+            <div className="h-8 w-[1px] bg-border" />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={isRefreshingFriends}
+              onClick={() => void handleRefreshFriends()}
+              title="Refresh friends & requests"
+              aria-label="Refresh friends"
+              className="h-8 w-8 rounded-xl text-muted-foreground hover:text-foreground"
+            >
+              <RefreshCw className={`h-4 w-4 ${isRefreshingFriends ? 'animate-spin text-indigo-400' : ''}`} />
+            </Button>
           </div>
         </div>
 
@@ -589,5 +623,6 @@ export default function FriendsView({
         </TabsContent>
       </Tabs>
     </div>
+    </PullToRefresh>
   );
 }

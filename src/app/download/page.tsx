@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
+  ExternalLink,
   Radio,
   ShieldCheck,
   Smartphone,
@@ -18,13 +19,41 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PublicFooter } from '@/components/social/public-footer';
 
-const APK_VERSION = '1.2.1';
-const APK_VERSION_CODE = 4;
+const APK_VERSION = '1.3.1';
+const APK_VERSION_CODE = 6;
+const APKPURE_URL = 'https://apkpure.com/lonkind/com.lonkind.app';
+
+const RELEASE_NOTES: Record<string, string> = {
+  '1.3.1': 'Rotating HomeFeed refresh, in-app & phone Back navigation, clean Live Controls + Tools drawer, Reels safe-area lift, 3-dot media Download (Lonkind badge) & Share, DM tap fix, and self-likes.',
+  '1.3.0': 'Verified tick badge, Lonkind loader, readable DMs with photo/video messaging, profile & search improvements, and Pull-to-Refresh.',
+};
+
+interface ReleaseArchiveEntry {
+  version: string;
+  filename: string;
+  href: string;
+  sizeMb: string;
+  sha256: string;
+  notes: string;
+  isLatest: boolean;
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+  const maxLen = Math.max(pa.length, pb.length);
+  for (let i = 0; i < maxLen; i++) {
+    const diff = (pb[i] || 0) - (pa[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
 
 function getAndroidBuildInfo() {
-  let sizeMb = '3.55 MB';
+  let sizeMb = '3.94 MB';
   let apkSha256 = 'Verified on download';
   let certSha256 = 'Verified via assetlinks.json';
+  const releases: ReleaseArchiveEntry[] = [];
 
   try {
     const apkPath = path.join(process.cwd(), 'public', 'downloads', 'lonkind.apk');
@@ -32,6 +61,37 @@ function getAndroidBuildInfo() {
       const buf = fs.readFileSync(apkPath);
       sizeMb = `${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB`;
       apkSha256 = crypto.createHash('sha256').update(buf).digest('hex').toUpperCase();
+    }
+  } catch {}
+
+  try {
+    const releasesDir = path.join(process.cwd(), 'public', 'downloads', 'releases');
+    if (fs.existsSync(releasesDir)) {
+      const files = fs
+        .readdirSync(releasesDir)
+        .filter((f) => /^Lonkind-v[\d.]+\.apk$/i.test(f));
+
+      const parsed = files
+        .map((filename) => {
+          const match = filename.match(/^Lonkind-v([\d.]+)\.apk$/i);
+          const version = match ? match[1] : '0.0.0';
+          const fullPath = path.join(releasesDir, filename);
+          const buf = fs.readFileSync(fullPath);
+          return {
+            version,
+            filename,
+            href: `/downloads/releases/${filename}`,
+            sizeMb: `${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB`,
+            sha256: crypto.createHash('sha256').update(buf).digest('hex').toUpperCase(),
+            notes:
+              RELEASE_NOTES[version] ||
+              'Official signed Lonkind Android APK build.',
+            isLatest: version === APK_VERSION,
+          };
+        })
+        .sort((a, b) => compareSemverDesc(a.version, b.version));
+
+      releases.push(...parsed);
     }
   } catch {}
 
@@ -46,7 +106,7 @@ function getAndroidBuildInfo() {
     }
   } catch {}
 
-  return { sizeMb, apkSha256, certSha256 };
+  return { sizeMb, apkSha256, certSha256, releases };
 }
 
 export const metadata: Metadata = {
@@ -59,7 +119,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Download Lonkind for Android — Official App',
     description:
-      'Get Lonkind v1.1.0 directly for Android. Watch live streams, go live, chat, send gifts, and connect globally.',
+      'Get Lonkind v1.3.1 directly for Android. Watch live streams, go live, chat, send gifts, and connect globally.',
     url: 'https://lonkind.com/download',
     siteName: 'Lonkind',
     images: [
@@ -75,11 +135,39 @@ export const metadata: Metadata = {
 };
 
 export default function DownloadPage() {
-  const { sizeMb: APK_SIZE_LABEL, apkSha256: APK_SHA256, certSha256: SIGNING_CERT_SHA256 } =
-    getAndroidBuildInfo();
+  const {
+    sizeMb: APK_SIZE_LABEL,
+    apkSha256: APK_SHA256,
+    certSha256: SIGNING_CERT_SHA256,
+    releases: APK_RELEASES,
+  } = getAndroidBuildInfo();
+
+  const softwareAppSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'Lonkind',
+    operatingSystem: 'Android',
+    applicationCategory: 'SocialNetworkingApplication',
+    softwareVersion: APK_VERSION,
+    fileSize: APK_SIZE_LABEL,
+    downloadUrl: 'https://lonkind.com/downloads/lonkind.apk',
+    installUrl: APKPURE_URL,
+    url: 'https://lonkind.com/download',
+    identifier: 'com.lonkind.app',
+    sameAs: [APKPURE_URL],
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'USD',
+    },
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareAppSchema) }}
+      />
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur-md">
         <div className="container max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
@@ -136,6 +224,12 @@ export default function DownloadPage() {
               <a href="/downloads/lonkind.apk" download={`Lonkind-v${APK_VERSION}.apk`}>
                 <Download className="h-4 w-4" />
                 Download Android APK (v{APK_VERSION} • {APK_SIZE_LABEL})
+              </a>
+            </Button>
+            <Button asChild variant="secondary" size="lg" className="font-semibold rounded-xl gap-2">
+              <a href={APKPURE_URL} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="h-4 w-4" />
+                Get It on APKPure
               </a>
             </Button>
             <Button asChild variant="outline" size="lg" className="font-semibold rounded-xl gap-2">
@@ -233,6 +327,59 @@ export default function DownloadPage() {
             </p>
           </CardContent>
         </Card>
+
+        {APK_RELEASES.length > 0 && (
+          <Card className="border-border/70">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Download className="h-4 w-4 text-primary" />
+                All Releases (Current &amp; Older Versions)
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {APK_RELEASES.map((rel) => (
+                <div
+                  key={rel.version}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-3.5"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-foreground">
+                        Lonkind v{rel.version}
+                      </span>
+                      <Badge
+                        variant={rel.isLatest ? 'default' : 'secondary'}
+                        className="text-[10px] font-bold"
+                      >
+                        {rel.isLatest ? 'Latest' : 'Previous'}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {rel.sizeMb}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {rel.notes}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground/80 font-mono truncate">
+                      SHA-256: {rel.sha256}
+                    </p>
+                  </div>
+                  <Button
+                    asChild
+                    size="sm"
+                    variant={rel.isLatest ? 'default' : 'outline'}
+                    className="rounded-lg font-semibold shrink-0 gap-1.5"
+                  >
+                    <a href={rel.href} download={rel.filename}>
+                      <Download className="h-3.5 w-3.5" />
+                      Download v{rel.version}
+                    </a>
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
       </main>
 
       <PublicFooter />

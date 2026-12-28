@@ -12,12 +12,15 @@ import {
   Share2,
   Bookmark,
   MoreVertical,
+  Download,
   Flag,
   Volume2,
   VolumeX,
+  RefreshCw,
 } from 'lucide-react';
+import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { db } from '@/lib/firebase';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
 import type { Post, ReactionType } from './post-card';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
@@ -216,7 +219,7 @@ const VideoPost = ({
             {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
         </div>
-        <div className="absolute bottom-10 left-4 text-white text-shadow-lg max-w-[76%] z-10">
+        <div className="absolute bottom-24 sm:bottom-14 pb-[env(safe-area-inset-bottom)] left-4 text-white text-shadow-lg max-w-[74%] z-10">
           <Link href={`/profile/${videoPost.author.handle}`} className="flex items-center gap-3 group">
             <Avatar className="h-10 w-10 border-2 border-white">
               <AvatarImage src={videoPost.author.avatarUrl} alt={videoPost.author.name} data-ai-hint="user avatar" />
@@ -231,7 +234,7 @@ const VideoPost = ({
           </div>
         </div>
 
-        <div className="absolute top-1/2 -translate-y-1/2 right-4 flex flex-col gap-4 z-10">
+        <div className="absolute bottom-24 sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 pb-[env(safe-area-inset-bottom)] right-3 sm:right-4 flex flex-col gap-3.5 sm:gap-4 z-10">
           <Button
             variant="ghost"
             size="icon"
@@ -280,6 +283,28 @@ const VideoPost = ({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="rounded-xl">
+              {videoPost.videoUrl && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    try {
+                      toast({ title: 'Preparing Lonkind download', description: 'Adding Lonkind badge...' });
+                      const res = await downloadLonkindMediaWithWatermark({
+                        url: videoPost.videoUrl!,
+                        mediaType: 'video',
+                        authorHandle: videoPost.author?.handle,
+                        postId: videoPost.id,
+                      });
+                      toast({ title: 'Video saved', description: `${res.filename}` });
+                    } catch (err: any) {
+                      toast({ variant: 'destructive', title: 'Download failed', description: err?.message || 'Try again.' });
+                    }
+                  }}
+                  className="cursor-pointer font-semibold"
+                >
+                  <Download className="mr-2 h-4 w-4 text-primary" />
+                  Download Video
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onClick={() => onOpenReport(videoPost)}
                 className="text-destructive cursor-pointer font-semibold"
@@ -321,6 +346,23 @@ export default function VideosView({
   const [current, setCurrent] = React.useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [reportTarget, setReportTarget] = useState<Post | null>(null);
+  const [isRefreshingVideos, setIsRefreshingVideos] = useState(false);
+
+  const handleRefreshVideos = async () => {
+    if (isRefreshingVideos) return;
+    setIsRefreshingVideos(true);
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'posts'), where('videoUrl', '!=', null), orderBy('videoUrl'), orderBy('timestamp', 'desc'))
+      );
+      setVideos(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Post)));
+      toast({ title: 'Videos refreshed' });
+    } catch {
+      // Ignore transient error
+    } finally {
+      setIsRefreshingVideos(false);
+    }
+  };
 
   useEffect(() => {
     if (!api) return;
@@ -381,7 +423,20 @@ export default function VideosView({
   }
 
   return (
-    <main className="col-span-12 md:col-span-8 lg:col-span-6 h-[calc(100vh-4.1rem-4rem)]">
+    <main className="relative col-span-12 md:col-span-8 lg:col-span-6 h-[calc(100dvh-4.1rem-4.5rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-4.1rem)]">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        disabled={isRefreshingVideos}
+        onClick={() => void handleRefreshVideos()}
+        title="Refresh short videos"
+        aria-label="Refresh short videos"
+        className="absolute top-3 right-3 z-20 rounded-full h-8 px-3 text-xs font-semibold gap-1.5 bg-black/60 hover:bg-black/80 text-white border border-white/15 backdrop-blur-md"
+      >
+        <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingVideos ? 'animate-spin' : ''}`} />
+        <span>Refresh</span>
+      </Button>
       {reportTarget && currentUser && (
         <UnifiedReportDialog
           isOpen={!!reportTarget}

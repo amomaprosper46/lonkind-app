@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords, Volume2, VolumeX } from 'lucide-react';
+import { MessageSquare, Search, Bell, Home, User, Sparkles, Loader2, Lightbulb, Heart, UserPlus, Cog, Video, LogOut, Bookmark, Users, Wand2, Mic, BrainCircuit, DollarSign, BadgeCheck, Compass, FileText, Radio, MapPin, Wallet, UserCheck, Trophy, ShieldAlert, ArrowLeft, Menu, Check, Store, Swords, Volume2, VolumeX, RefreshCw } from 'lucide-react';
+import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import type { Post, ReactionType } from './post-card';
 import { Input } from '@/components/ui/input';
 import { db, storage, auth } from '@/lib/firebase';
@@ -67,13 +68,10 @@ import { useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { compressImage } from '@/lib/image-compression';
 import SkeletonCard from './skeleton-card';
+import { LonkindLoader } from '@/components/ui/lonkind-loader';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 
-const LoadingComponent = () => (
-    <div className="w-full space-y-4">
-        <SkeletonCard />
-        <SkeletonCard />
-    </div>
-);
+const LoadingComponent = () => <LonkindLoader variant="inline" label="Loading view..." />;
 
 const MobileNavItem = ({
     icon: Icon,
@@ -387,10 +385,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   const [mountedCoreTabs, setMountedCoreTabs] = useState<Record<string, boolean>>({ home: true });
   const [initialConversationId, setInitialConversationId] = useState<string | undefined>(undefined);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const viewHistoryRef = React.useRef<Array<{ view: View; groupId: string | null }>>([]);
   const [selectedLiveHostUid, setSelectedLiveHostUid] = useState<string | null>(null);
   const [selectedScheduledStream, setSelectedScheduledStream] = useState<ScheduledStreamDoc | null>(null);
   const [activeLiveStreams, setActiveLiveStreams] = useState<any[]>([]);
   const [isAccountSecurityOpen, setIsAccountSecurityOpen] = useState(false);
+  const [homeRefreshKey, setHomeRefreshKey] = useState(0);
+  const [isRefreshingNotifs, setIsRefreshingNotifs] = useState(false);
 
   // Warm core navigation chunks during browser idle time right after Home Feed paints
   useEffect(() => {
@@ -609,7 +610,9 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => {
     if (typeof window === 'undefined' || !user?.uid) return null;
     try {
-      const raw = window.sessionStorage.getItem(`lonkind_user_shell_v1_${user.uid}`);
+      const raw =
+        window.sessionStorage.getItem(`lonkind_user_shell_v1_${user.uid}`) ||
+        window.localStorage.getItem(`lonkind_user_shell_v1_${user.uid}`);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.uid === user.uid) return parsed as CurrentUser;
@@ -637,24 +640,23 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 setCurrentUser(userData);
                 try {
                     if (typeof window !== 'undefined') {
-                        window.sessionStorage.setItem(
-                            `lonkind_user_shell_v1_${user.uid}`,
-                            JSON.stringify({
-                                uid: userData.uid || user.uid,
-                                name: userData.name || user.displayName || 'User',
-                                handle: userData.handle || 'user',
-                                avatarUrl: userData.avatarUrl || '',
-                                email: userData.email || user.email || '',
-                                coins: userData.coins || 0,
-                                diamonds: userData.diamonds || 0,
-                                isProfessional: userData.isProfessional || false,
-                                hasCompletedTour: userData.hasCompletedTour ?? true,
-                                role: (userData as any).role,
-                                isAdmin: (userData as any).isAdmin,
-                                onboardingPersonalizationDone: (userData as any).onboardingPersonalizationDone,
-                                interests: (userData as any).interests,
-                            })
-                        );
+                        const shellPayload = JSON.stringify({
+                            uid: userData.uid || user.uid,
+                            name: userData.name || user.displayName || 'User',
+                            handle: userData.handle || 'user',
+                            avatarUrl: userData.avatarUrl || '',
+                            email: userData.email || user.email || '',
+                            coins: userData.coins || 0,
+                            diamonds: userData.diamonds || 0,
+                            isProfessional: userData.isProfessional || false,
+                            hasCompletedTour: userData.hasCompletedTour ?? true,
+                            role: (userData as any).role,
+                            isAdmin: (userData as any).isAdmin,
+                            onboardingPersonalizationDone: (userData as any).onboardingPersonalizationDone,
+                            interests: (userData as any).interests,
+                        });
+                        window.sessionStorage.setItem(`lonkind_user_shell_v1_${user.uid}`, shellPayload);
+                        window.localStorage.setItem(`lonkind_user_shell_v1_${user.uid}`, shellPayload);
                     }
                 } catch {
                     // Ignore storage quota errors
@@ -926,7 +928,8 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     }, [currentUser?.uid]);
     
     useEffect(() => {
-        if (searchQuery.trim() === '') {
+        const rawSearch = searchQuery.trim();
+        if (rawSearch === '') {
             setUserSearchResults([]);
             setPostSearchResults([]);
             return;
@@ -935,37 +938,56 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         const performSearch = async () => {
             setIsSearchLoading(true);
             const usersRef = collection(db, 'users');
-            
-            const handleQuery = query( usersRef, where('handle', '>=', searchQuery.toLowerCase()), where('handle', '<=', searchQuery.toLowerCase() + '\uf8ff'), limit(3));
-            const nameQuery = query( usersRef, where('name', '>=', searchQuery), where('name', '<=', searchQuery + '\uf8ff'), limit(3) );
+            const cleanSearch = rawSearch.replace(/^@/, '').trim();
+            const lowerSearch = cleanSearch.toLowerCase();
+            const titleCaseWords = lowerSearch
+                .split(/\s+/)
+                .filter(Boolean)
+                .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(' ');
+
+            const handleQuery = query(usersRef, where('handle', '>=', lowerSearch), where('handle', '<=', lowerSearch + '\uf8ff'), limit(5));
+            const nameQuery = query(usersRef, where('name', '>=', cleanSearch), where('name', '<=', cleanSearch + '\uf8ff'), limit(5));
+            const titleNameQuery =
+                titleCaseWords && titleCaseWords !== cleanSearch
+                    ? query(usersRef, where('name', '>=', titleCaseWords), where('name', '<=', titleCaseWords + '\uf8ff'), limit(5))
+                    : null;
 
             try {
-                const [handleSnapshot, nameSnapshot, postRes] = await Promise.all([
-                    getDocs(handleQuery), 
-                    getDocs(nameQuery),
+                const [handleSnapshot, nameSnapshot, titleNameSnapshot, peopleApiRes, postRes] = await Promise.all([
+                    getDocs(handleQuery).catch(() => null),
+                    getDocs(nameQuery).catch(() => null),
+                    titleNameQuery ? getDocs(titleNameQuery).catch(() => null) : Promise.resolve(null),
+                    fetch('/api/explore/search', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ query: rawSearch, scope: 'people', limit: 8 }),
+                    })
+                        .then((r) => (r.ok ? r.json() : null))
+                        .catch(() => null),
                     postAuthedJson<SearchPostsOutput>('/api/posts/search', {
                         mode: 'keyword',
-                        searchText: searchQuery,
-                    })
+                        searchText: rawSearch,
+                    }).catch(() => ({ ok: false, data: { posts: [] } })),
                 ]);
                 const postResults = postRes.data || { posts: [] };
-                
-                const usersMap = new Map<string, SearchResultUser>();
-                
-                handleSnapshot.docs.forEach(doc => {
-                    if (!usersMap.has(doc.id)) {
-                        usersMap.set(doc.id, { uid: doc.id, ...doc.data() } as SearchResultUser);
-                    }
-                });
-                
-                nameSnapshot.docs.forEach(doc => {
-                    if (!usersMap.has(doc.id)) {
-                         usersMap.set(doc.id, { uid: doc.id, ...doc.data() } as SearchResultUser);
-                    }
-                });
 
-                setUserSearchResults(Array.from(usersMap.values()));
-                setPostSearchResults(postResults.posts);
+                const usersMap = new Map<string, SearchResultUser>();
+                const collectUser = (id: string, data: any) => {
+                    if (!id || usersMap.has(id)) return;
+                    if (data?.isGroup || data?.type === 'group' || data?.accountType === 'group' || data?.isBanned) return;
+                    usersMap.set(id, { uid: id, ...data } as SearchResultUser);
+                };
+
+                handleSnapshot?.docs.forEach((d) => collectUser(d.id, d.data()));
+                nameSnapshot?.docs.forEach((d) => collectUser(d.id, d.data()));
+                titleNameSnapshot?.docs.forEach((d) => collectUser(d.id, d.data()));
+                if (Array.isArray(peopleApiRes?.users)) {
+                    peopleApiRes.users.forEach((u: any) => collectUser(u.uid, u));
+                }
+
+                setUserSearchResults(Array.from(usersMap.values()).slice(0, 8));
+                setPostSearchResults(postResults.posts || []);
 
             } catch (error) {
                 console.error("Error searching:", error);
@@ -976,7 +998,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
         const debounceTimer = setTimeout(() => {
             performSearch();
-        }, 300);
+        }, 250);
 
         return () => clearTimeout(debounceTimer);
     }, [searchQuery]);
@@ -984,14 +1006,6 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
 
     const handleReact = async (postId: string, reaction: ReactionType, authorUid: string) => {
         if (!currentUser) return;
-        
-        if (authorUid === currentUser.uid) {
-            toast({
-                title: "Can't react to your own post",
-                description: "You can only react to other people's posts.",
-            });
-            return;
-        }
 
         const postRef = doc(db, 'posts', postId);
         const reactionRef = doc(collection(postRef, 'reactions'), currentUser.uid);
@@ -1437,7 +1451,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         setSelectedPostForComments(post);
     };
 
-    const changeView = (view: View, groupId: string | null = null) => {
+    const applyViewState = useCallback((view: View, groupId: string | null = null) => {
         if (view !== 'personal-ai') {
             stopLonkindAiSpeech();
         }
@@ -1455,6 +1469,52 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 setMountedCoreTabs((prev) => (prev[view] ? prev : { ...prev, [view]: true }));
             }
         });
+    }, []);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        if (!window.history.state?.lonkindView) {
+            const url = new URL(window.location.href);
+            const initialUrlView = (url.searchParams.get('view') as View) || 'home';
+            const initialGroup = url.searchParams.get('groupId') || null;
+            window.history.replaceState(
+                { lonkindView: initialUrlView, lonkindGroupId: initialGroup },
+                '',
+                window.location.href
+            );
+        }
+        const handlePopState = (event: PopStateEvent) => {
+            const url = new URL(window.location.href);
+            const nextView =
+                (event.state?.lonkindView as View | undefined) ||
+                ((url.searchParams.get('view') as View | null) || 'home');
+            const nextGroupId =
+                (event.state?.lonkindGroupId as string | null | undefined) ??
+                (url.searchParams.get('groupId') || null);
+            if (viewHistoryRef.current.length > 0) {
+                viewHistoryRef.current.pop();
+            }
+            applyViewState(nextView, nextGroupId);
+        };
+        window.addEventListener('popstate', handlePopState);
+        return () => window.removeEventListener('popstate', handlePopState);
+    }, [applyViewState]);
+
+    const changeView = (view: View, groupId: string | null = null) => {
+        if (view === 'home' && currentView === 'home' && !groupId) {
+            if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            setHomeRefreshKey((k) => k + 1);
+            return;
+        }
+        if (view !== currentView || groupId !== activeGroupId) {
+            viewHistoryRef.current.push({ view: currentView, groupId: activeGroupId });
+            if (viewHistoryRef.current.length > 30) {
+                viewHistoryRef.current.shift();
+            }
+        }
+        applyViewState(view, groupId);
         if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
             url.searchParams.set('view', view);
@@ -1469,8 +1529,44 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             if (view !== 'live') {
                 url.searchParams.delete('live');
             }
-            window.history.pushState({}, '', url);
+            window.history.pushState(
+                { lonkindView: view, lonkindGroupId: groupId },
+                '',
+                url
+            );
         }
+    };
+
+    const handleGoBack = () => {
+        if (
+            currentView === 'messages' &&
+            typeof document !== 'undefined' &&
+            document.body.dataset.dmThreadOpen === '1'
+        ) {
+            if (typeof window !== 'undefined' && window.history.state?.dmThreadId) {
+                window.history.back();
+            } else if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('lonkind:dm-back-inbox'));
+            }
+            return;
+        }
+        if (
+            typeof window !== 'undefined' &&
+            window.history.state?.lonkindView === currentView &&
+            viewHistoryRef.current.length > 0 &&
+            window.history.length > 1
+        ) {
+            window.history.back();
+            return;
+        }
+        while (viewHistoryRef.current.length > 0) {
+            const prev = viewHistoryRef.current.pop()!;
+            if (prev.view !== currentView || prev.groupId !== activeGroupId) {
+                applyViewState(prev.view, prev.groupId);
+                return;
+            }
+        }
+        applyViewState('home', null);
     };
     
     const handleReportPost = async (postToReport: Post) => {
@@ -1578,12 +1674,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
     };
 
     if (!currentUser) {
-        return (
-            <div className="min-h-screen bg-background p-4 max-w-2xl mx-auto pt-20 space-y-4">
-                <FeedCardSkeleton />
-                <FeedCardSkeleton withMedia={false} />
-            </div>
-        );
+        return <LonkindLoader variant="fullscreen" label="Preparing your feed..." />;
     }
 
     const isSuperAdminViewer =
@@ -1597,7 +1688,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
         !(currentUser as any)?.onboardingPersonalizationDone &&
         (!Array.isArray((currentUser as any)?.interests) || (currentUser as any).interests.length === 0);
 
-    const isMobileFullscreenFeature = !['home', 'explore', 'groups'].includes(currentView);
+    const isMobileFullscreenFeature = !['home', 'explore', 'groups', 'live'].includes(currentView);
     const isMessagesView = currentView === 'messages';
 
     // Main Layout Skeleton Return
@@ -1636,7 +1727,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
             {/* Mobile Fullscreen Header (Only shows when in a feature like Messages, Profile, Settings) */}
             {isMobileFullscreenFeature && (
                 <div className="md:hidden sticky top-0 z-[70] isolate w-full bg-background border-b border-border/60 flex items-center h-14 px-4 shadow-sm">
-                    <Button variant="ghost" size="icon" onClick={() => changeView('home')} className="mr-3 -ml-2 h-9 w-9 text-slate-400 hover:text-foreground">
+                    <Button variant="ghost" size="icon" onClick={handleGoBack} className="mr-3 -ml-2 h-9 w-9 text-slate-400 hover:text-foreground">
                         <ArrowLeft className="h-5 w-5" />
                     </Button>
                     <span className="font-semibold text-base tracking-tight capitalize text-foreground">
@@ -1717,7 +1808,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                         )}
                                         {userSearchResults.length > 0 && (
                                             <div className="mb-3">
-                                                <div className="text-xs font-semibold text-slate-400 px-2 py-1 uppercase tracking-wider">Profiles</div>
+                                                <div className="text-xs font-semibold text-slate-400 px-2 py-1 uppercase tracking-wider">Accounts &amp; Profiles</div>
                                                 {userSearchResults.map(u => (
                                                     <div key={u.uid} onClick={() => { setIsSearchFocused(false); setSearchQuery(''); window.location.href = `/profile/${u.handle}`; }} className="flex items-center gap-3 p-2 hover:bg-slate-800/60 rounded-lg cursor-pointer transition-colors">
                                                         <Avatar className="h-8 w-8 border border-slate-700">
@@ -1725,7 +1816,10 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                             <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{u.name ? u.name.charAt(0) : 'U'}</AvatarFallback>
                                                         </Avatar>
                                                         <div className="flex flex-col min-w-0">
-                                                            <span className="text-sm font-medium text-slate-200 truncate">{u.name}</span>
+                                                            <div className="flex items-center gap-1 min-w-0">
+                                                                <span className="text-sm font-medium text-slate-200 truncate">{u.name}</span>
+                                                                {isVerifiedAccount(u as any) && <VerifiedBadge size="xs" />}
+                                                            </div>
                                                             <span className="text-xs text-slate-500 truncate">@{u.handle}</span>
                                                         </div>
                                                     </div>
@@ -1814,29 +1908,60 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                         <span className="font-semibold text-sm">Notifications</span>
                                         {unreadNotifications > 0 && <span className="text-xs text-indigo-400 font-medium">{unreadNotifications} new</span>}
                                     </div>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        title={notifSoundMuted ? 'Unmute notification sound' : 'Mute notification sound'}
-                                        onClick={() => {
-                                            const nextMuted = !notifSoundMuted;
-                                            setNotificationSoundMuted(nextMuted);
-                                            setNotifSoundMuted(nextMuted);
-                                            if (!nextMuted) {
-                                                void playNotificationSound({ force: true });
-                                            }
-                                            toast({
-                                                title: nextMuted ? 'Notification Sound Muted' : 'Notification Sound On',
-                                                description: nextMuted
-                                                    ? 'In-app alerts will arrive silently.'
-                                                    : 'Lonkind chime will play for new notifications.',
-                                            });
-                                        }}
-                                        className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
-                                    >
-                                        {notifSoundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5 text-indigo-400" />}
-                                    </Button>
+                                    <div className="flex items-center gap-1">
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            disabled={isRefreshingNotifs}
+                                            title="Refresh notifications"
+                                            aria-label="Refresh notifications"
+                                            onClick={async () => {
+                                                if (!currentUser?.uid) return;
+                                                setIsRefreshingNotifs(true);
+                                                try {
+                                                    const snap = await getDocs(
+                                                        query(
+                                                            collection(db, 'users', currentUser.uid, 'notifications'),
+                                                            orderBy('timestamp', 'desc'),
+                                                            limit(20)
+                                                        )
+                                                    );
+                                                    const notifs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Notification));
+                                                    setNotifications(notifs);
+                                                    setUnreadNotifications(notifs.filter((n) => !n.read).length);
+                                                } finally {
+                                                    setIsRefreshingNotifs(false);
+                                                }
+                                            }}
+                                            className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                        >
+                                            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingNotifs ? 'animate-spin text-indigo-400' : ''}`} />
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            title={notifSoundMuted ? 'Unmute notification sound' : 'Mute notification sound'}
+                                            onClick={() => {
+                                                const nextMuted = !notifSoundMuted;
+                                                setNotificationSoundMuted(nextMuted);
+                                                setNotifSoundMuted(nextMuted);
+                                                if (!nextMuted) {
+                                                    void playNotificationSound({ force: true });
+                                                }
+                                                toast({
+                                                    title: nextMuted ? 'Notification Sound Muted' : 'Notification Sound On',
+                                                    description: nextMuted
+                                                        ? 'In-app alerts will arrive silently.'
+                                                        : 'Lonkind chime will play for new notifications.',
+                                                });
+                                            }}
+                                            className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                        >
+                                            {notifSoundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5 text-indigo-400" />}
+                                        </Button>
+                                    </div>
                                 </div>
                                 {pushPermission === 'default' && currentUser?.uid && (
                                     <div className="mx-1 mb-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between gap-2">
@@ -2129,6 +2254,22 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 <HomeFeed 
                                     currentUser={currentUser} 
                                     sharedActiveStreams={activeLiveStreams}
+                                    externalRefreshKey={homeRefreshKey}
+                                    onRefreshExtra={async () => {
+                                        if (!currentUser?.uid) return;
+                                        const [streamsSnap, reqSnap] = await Promise.all([
+                                            getDocs(query(collection(db, 'live_streams'), where('status', '==', 'active'), limit(20))).catch(() => null),
+                                            getDocs(collection(db, 'users', currentUser.uid, 'friendRequests')).catch(() => null),
+                                        ]);
+                                        if (streamsSnap) {
+                                            setActiveLiveStreams(
+                                                streamsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s: any) => !s.status || s.status === 'active')
+                                            );
+                                        }
+                                        if (reqSnap) {
+                                            setFriendRequests(reqSnap.docs.map((d) => ({ uid: d.id, ...d.data() })));
+                                        }
+                                    }}
                                     userReactions={userReactions}
                                     savedPostIds={savedPostIds}
                                     onReact={handleReact}
@@ -2284,6 +2425,22 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                         {/* Core Tab 5: Profile (Kept alive once visited for 0ms return) */}
                         {mountedCoreTabs.profile && currentUser && (
                             <div className={currentView === 'profile' ? 'lonkind-view-enter' : 'hidden'} aria-hidden={currentView !== 'profile'}>
+                                <PullToRefresh
+                                    onRefresh={async () => {
+                                        if (!user?.uid) return;
+                                        const [userSnap, postsSnap] = await Promise.all([
+                                            getDoc(doc(db, 'users', user.uid)).catch(() => null),
+                                            getDocs(query(collection(db, 'posts'), where('author.uid', '==', user.uid), limit(40))).catch(() => null),
+                                        ]);
+                                        if (userSnap?.exists()) setCurrentUser(userSnap.data() as CurrentUser);
+                                        if (postsSnap) {
+                                            const list = postsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Post));
+                                            list.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+                                            setMyPosts(list);
+                                        }
+                                        toast({ title: 'Profile refreshed' });
+                                    }}
+                                >
                                 <ProfileView
                                     user={currentUser as any}
                                     posts={myPosts}
@@ -2314,6 +2471,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                         changeView('live');
                                     }}
                                 />
+                                </PullToRefresh>
                             </div>
                         )}
                         {currentView === 'settings' && (

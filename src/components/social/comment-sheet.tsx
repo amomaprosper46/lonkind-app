@@ -7,6 +7,7 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, Send, BadgeCheck, Languages, Coins, MoreHorizontal, Flag, Mic, Square, Trash2, Reply, X } from 'lucide-react';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 import { db, storage } from '@/lib/firebase';
 import { collection, query, orderBy, onSnapshot, Timestamp, doc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -124,8 +125,8 @@ function CommentItemRow({
                             <Link href={`/profile/${resolvedAuthor.handle}`} className="font-semibold text-sm hover:underline">
                                 {resolvedAuthor.name}
                             </Link>
-                            {(resolvedAuthor.isProfessional || resolvedAuthor.handle === 'admin_lonkind') && (
-                                <BadgeCheck className="h-4 w-4 text-primary" />
+                            {isVerifiedAccount(resolvedAuthor) && (
+                                <VerifiedBadge size="xs" />
                             )}
                         </div>
                         <div className="flex items-center gap-1.5">

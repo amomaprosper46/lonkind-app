@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { FeedCardSkeleton, ShimmerBlock } from '@/components/ui/skeletons';
+import { LonkindLoader } from '@/components/ui/lonkind-loader';
 
 const SocialDashboard = dynamic(() => import('./social-dashboard'), {
   loading: () => <AppShellBootSkeleton />,
@@ -49,51 +50,9 @@ import { validateRealFullName } from '@/lib/real-name-validation';
 const VERIFIED_SESSION_UID_KEY = 'lonkind_verified_session_uid_v1';
 
 /**
- * Native-app-style boot shell skeleton matching the real top bar, sidebar, feed, and mobile bottom nav.
- * Eliminates harsh blank-screen spinners and layout shift during auth/profile hydration.
+ * Branded orbital L loader for cold app startup & auth/profile hydration.
  */
-const AppShellBootSkeleton = () => (
-  <div className="min-h-screen bg-background text-foreground flex flex-col">
-    <header className="sticky top-0 z-40 h-14 sm:h-16 border-b border-border/60 bg-background/90 backdrop-blur-xl px-4 flex items-center justify-between gap-4">
-      <div className="flex items-center gap-2.5">
-        <Image
-          src="/logo.png"
-          alt="Lonkind"
-          width={32}
-          height={32}
-          priority
-          className="h-8 w-8 rounded-xl object-cover border border-cyan-400/30"
-        />
-        <span className="text-lg font-black tracking-tight">Lonkind</span>
-      </div>
-      <ShimmerBlock className="hidden sm:block h-9 w-64 rounded-full" />
-      <div className="flex items-center gap-2.5">
-        <ShimmerBlock className="h-8 w-8 rounded-full" />
-        <ShimmerBlock className="h-8 w-8 rounded-full" />
-      </div>
-    </header>
-    <div className="container max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-12 gap-6 flex-1">
-      <aside className="hidden md:flex md:col-span-3 flex-col gap-2.5">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <ShimmerBlock key={i} className="h-10 w-full rounded-xl" />
-        ))}
-      </aside>
-      <main className="col-span-12 md:col-span-6 space-y-4">
-        <FeedCardSkeleton withMedia={true} />
-        <FeedCardSkeleton withMedia={false} />
-      </main>
-      <aside className="hidden lg:flex lg:col-span-3 flex-col gap-3">
-        <ShimmerBlock className="h-44 w-full rounded-2xl" />
-        <ShimmerBlock className="h-32 w-full rounded-2xl" />
-      </aside>
-    </div>
-    <nav className="md:hidden fixed bottom-0 inset-x-0 h-16 border-t border-border/60 bg-background/95 backdrop-blur-xl px-4 flex items-center justify-around">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <ShimmerBlock key={i} className="h-7 w-7 rounded-xl" />
-      ))}
-    </nav>
-  </div>
-);
+const AppShellBootSkeleton = () => <LonkindLoader variant="fullscreen" label="Loading Lonkind..." />;
 
 declare global {
   interface Window {
@@ -362,12 +321,20 @@ function SocialHomePageInner() {
 
         try {
           const userDocRef = doc(db, 'users', user.uid);
-          // Run reload (only if needed) and Firestore lookup in parallel — never sequentially!
+          // Run reload (only if needed) and Firestore lookup in parallel with a 4.5s mobile timeout guard
+          const docTimeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
           const [, initialDoc] = await Promise.all([
             user.email && !user.emailVerified ? user.reload().catch(() => {}) : Promise.resolve(),
-            getDoc(userDocRef),
+            Promise.race([getDoc(userDocRef), docTimeoutPromise]),
           ]);
           if (cancelled) return;
+
+          if (!initialDoc) {
+            // Network timed out on slow mobile data — let warm dashboard render immediately while live snapshot syncs
+            setCheckedUid(user.uid);
+            setIsCheckingProfile(false);
+            return;
+          }
 
           const latestEmailVerified = Boolean(auth.currentUser?.emailVerified ?? user.emailVerified);
           let userDoc = initialDoc;

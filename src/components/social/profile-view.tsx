@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardTitle, CardDescription } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 import {
   Share2,
   MoreHorizontal,
@@ -137,7 +138,7 @@ function ProfileFriendCard({ friend, onCloseModal }: { friend: any; onCloseModal
             <span className="font-bold text-sm text-foreground group-hover:text-indigo-400 transition-colors truncate">
               {liveFriend.name}
             </span>
-            {isVerified && <BadgeCheck className="h-3.5 w-3.5 text-indigo-400 shrink-0" />}
+            {(isVerified || isVerifiedAccount(liveFriend)) && <VerifiedBadge size="xs" />}
           </div>
           <span className="text-xs text-muted-foreground truncate">@{liveFriend.handle}</span>
         </div>
@@ -569,13 +570,7 @@ const ProfileView = ({
               <div className="space-y-1 pb-1">
                 <div className="flex items-center justify-center md:justify-start gap-2 flex-wrap">
                   <CardTitle className="text-2xl sm:text-3xl font-extrabold tracking-tight">{user.name}</CardTitle>
-                  {(user.isProfessional ||
-                    user.handle?.toLowerCase() === 'lonkind' ||
-                    user.handle === 'admin_lonkind') && (
-                    <span title="Verified">
-                      <BadgeCheck className="h-6 w-6 text-indigo-400 shrink-0" />
-                    </span>
-                  )}
+                  {isVerifiedAccount(user) && <VerifiedBadge size="lg" />}
                   {user.badges?.includes('Top Creator') && (
                     <span title="Top Creator">
                       <Star className="h-5 w-5 fill-yellow-500 text-yellow-500" />

@@ -293,10 +293,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const onReactPost = useCallback(
     async (postId: string, reaction: ReactionType, authorUid: string) => {
       if (!currentUser?.uid) return;
-      if (authorUid === currentUser.uid) {
-        toast({ title: "Can't react to your own post" });
-        return;
-      }
       const postRef = doc(db, 'posts', postId);
       const reactionRef = doc(collection(postRef, 'reactions'), currentUser.uid);
       try {

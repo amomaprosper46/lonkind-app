@@ -5,7 +5,9 @@ import { createPortal } from 'react-dom';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, MoreVertical, Download, Heart, Smile, Frown, Loader2, Bookmark, BadgeCheck, Languages, Image, Film, Wand2, Trash2, Coins, AlertTriangle, VolumeX, Music, Lock, Newspaper, ExternalLink, Video, ChevronDown, ChevronUp, Sparkles, EyeOff, TrendingUp, Flame, Scissors, Megaphone, BarChart3, CheckCircle2, Copy, Pin, Maximize2, X } from 'lucide-react';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
+import { downloadLonkindMediaWithWatermark } from '@/lib/lonkind-media-download';
 import { computePollPercentages, type FeedPollData } from '@/lib/post-polls';
 import { PromoteDialog } from './promote-dialog';
 import { cn } from '@/lib/utils';
@@ -243,9 +245,38 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
     const videoElementRef = useRef<HTMLVideoElement>(null);
     const expandedVideoRef = useRef<HTMLVideoElement>(null);
     const [isVideoExpanded, setIsVideoExpanded] = useState(false);
+    const [isDownloadingMedia, setIsDownloadingMedia] = useState(false);
     const expandResumeTimeRef = useRef(0);
     const visibleStartMsRef = useRef<number | null>(null);
     const videoPlayStartMsRef = useRef<number | null>(null);
+
+    const handleDownloadMedia = async (mediaType: 'image' | 'video', targetUrl: string) => {
+        if (!targetUrl || isDownloadingMedia) return;
+        setIsDownloadingMedia(true);
+        try {
+            const result = await downloadLonkindMediaWithWatermark({
+                url: targetUrl,
+                mediaType,
+                authorHandle: author.handle,
+                postId: post.id,
+                onStatus: (message) => {
+                    toast({ title: 'Preparing Lonkind download', description: message });
+                },
+            });
+            toast({
+                title: result.watermarked ? 'Saved with Lonkind badge' : 'Download started',
+                description: `${result.filename} saved cleanly.`,
+            });
+        } catch (err: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Download failed',
+                description: err?.message || 'Could not download this media file right now.',
+            });
+        } finally {
+            setIsDownloadingMedia(false);
+        }
+    };
 
     const openExpandedVideo = () => {
         if (!videoUrl) return;
@@ -725,7 +756,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                     🔴 LIVE NOW
                                 </button>
                             )}
-                            {(author.isProfessional || author.handle === 'admin_lonkind') && <BadgeCheck className="h-5 w-5 text-primary" />}
+                            {isVerifiedAccount(author) && <VerifiedBadge size="md" />}
                             {(author as any).badges?.includes('Top Creator') && <span title="Top Creator" className="inline-flex items-center rounded-full bg-yellow-500/15 px-2 py-0.5 text-[10px] font-bold text-yellow-600 dark:text-yellow-400 border border-yellow-500/30">👑 Top Creator</span>}
                             {(author as any).badges?.includes('Whale') && <span title="Whale" className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 border border-amber-500/30">🐋 Whale</span>}
                             {(author as any).badges?.includes('Top Supporter') && <span title="Top Supporter" className="inline-flex items-center rounded-full bg-pink-500/15 px-2 py-0.5 text-[10px] font-bold text-pink-600 dark:text-pink-400 border border-pink-500/30">💖 Top Supporter</span>}
@@ -756,6 +787,15 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={handleShare} className="cursor-pointer">
+                                <Share2 className="mr-2 h-4 w-4" />
+                                Share Post
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={handleCopyPostLink} className="cursor-pointer">
+                                <Copy className="mr-2 h-4 w-4" />
+                                Copy Post Link
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
                             {isSuperAdmin && (
                                 <DropdownMenuItem onClick={handleTogglePin} className="cursor-pointer">
                                     <Pin className="mr-2 h-4 w-4 text-amber-500" />
@@ -893,52 +933,107 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                         <p className="mt-6 text-muted-foreground font-semibold">{activeAiTask}</p>
                                         <p className="text-sm text-muted-foreground">This can take up to a minute. Please be patient.</p>
                                     </div>
-                                ) : imageUrl ? (
+                                ) : (
                                     <>
-                                        <img src={imageUrl} alt="Post content" loading="lazy" decoding="async" className="w-full h-auto max-h-[680px] object-contain bg-black/5" data-ai-hint="social media post image" />
-                                        {showImageTranslation && translatedImageText && (
-                                            <div 
-                                                className="absolute inset-0 bg-black/70 p-4 text-white text-center flex items-center justify-center cursor-pointer" 
-                                                onClick={() => setShowImageTranslation(false)}
-                                            >
-                                                <p className="text-lg font-semibold whitespace-pre-wrap">{translatedImageText}</p>
+                                        {/* Three-dot Media Action Menu (Download with Lonkind label + Share) */}
+                                        <div
+                                            className="absolute top-3 right-3 z-[4]"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger asChild>
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        aria-label={imageUrl ? 'Photo options' : 'Video options'}
+                                                        className="h-8 w-8 rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md shadow"
+                                                    >
+                                                        {isDownloadingMedia ? (
+                                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                                        ) : (
+                                                            <MoreVertical className="h-4 w-4" />
+                                                        )}
+                                                    </Button>
+                                                </DropdownMenuTrigger>
+                                                <DropdownMenuContent align="end" className="w-52 rounded-xl z-[80]">
+                                                    <DropdownMenuItem
+                                                        disabled={isDownloadingMedia}
+                                                        onClick={() => handleDownloadMedia(imageUrl ? 'image' : 'video', (imageUrl || videoUrl)!)}
+                                                        className="cursor-pointer font-semibold"
+                                                    >
+                                                        <Download className="mr-2 h-4 w-4 text-primary" />
+                                                        {isDownloadingMedia
+                                                            ? 'Saving...'
+                                                            : imageUrl
+                                                            ? 'Download Photo'
+                                                            : 'Download Video'}
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuSeparator />
+                                                    <DropdownMenuItem onClick={handleShareWhatsApp} className="cursor-pointer font-semibold text-emerald-500">
+                                                        <MessageCircle className="mr-2 h-4 w-4" />
+                                                        Share on WhatsApp
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem onClick={handleCopyPostLink} className="cursor-pointer">
+                                                        <Copy className="mr-2 h-4 w-4" />
+                                                        Copy Post Link
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem onClick={handleShare} className="cursor-pointer">
+                                                        <Share2 className="mr-2 h-4 w-4" />
+                                                        More Share Options
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
+                                        </div>
+
+                                        {imageUrl ? (
+                                            <>
+                                                <img src={imageUrl} alt="Post content" loading="lazy" decoding="async" className="w-full h-auto max-h-[680px] object-contain bg-black/5" data-ai-hint="social media post image" />
+                                                {showImageTranslation && translatedImageText && (
+                                                    <div 
+                                                        className="absolute inset-0 bg-black/70 p-4 text-white text-center flex items-center justify-center cursor-pointer" 
+                                                        onClick={() => setShowImageTranslation(false)}
+                                                    >
+                                                        <p className="text-lg font-semibold whitespace-pre-wrap">{translatedImageText}</p>
+                                                    </div>
+                                                )}
+                                            </>
+                                        ) : videoUrl && (
+                                            <div className="relative z-0 isolate bg-black overflow-hidden group">
+                                                <video
+                                                    ref={videoElementRef}
+                                                    src={videoUrl}
+                                                    controls
+                                                    playsInline
+                                                    preload="metadata"
+                                                    onPlay={handleVideoPlay}
+                                                    onPause={handleVideoPauseOrEnd}
+                                                    onEnded={handleVideoPauseOrEnd}
+                                                    className="w-full max-h-[460px] sm:max-h-[540px] object-contain bg-black block"
+                                                    data-ai-hint="social media post video"
+                                                />
+                                                {/* Click upper/center video area to immediately enlarge into theater viewer; bottom bar controls stay unobstructed */}
+                                                <button
+                                                    type="button"
+                                                    onClick={openExpandedVideo}
+                                                    aria-label="Enlarge video"
+                                                    title="Tap video to enlarge"
+                                                    className="absolute inset-x-0 top-0 bottom-12 z-[2] cursor-pointer bg-transparent focus:outline-none"
+                                                >
+                                                    <span className="pointer-events-none absolute top-3 right-12 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-md border border-white/20 px-2.5 py-1 text-[10px] font-bold text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow">
+                                                        <Maximize2 className="h-3 w-3" />
+                                                        <span>Expand</span>
+                                                    </span>
+                                                </button>
+                                                {post.isLiveClip && (
+                                                    <div className="pointer-events-none absolute top-3 left-3 z-[3] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 backdrop-blur-md border border-white/20 text-[10px] font-black uppercase tracking-wider text-white shadow-lg">
+                                                        <Scissors className="h-3 w-3" />
+                                                        <span>LIVE CLIP{post.clipDurationSec ? ` • ${post.clipDurationSec}s` : ''}</span>
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </>
-                                ) : videoUrl && (
-                                    <div className="relative z-0 isolate bg-black overflow-hidden group">
-                                        <video
-                                            ref={videoElementRef}
-                                            src={videoUrl}
-                                            controls
-                                            playsInline
-                                            preload="metadata"
-                                            onPlay={handleVideoPlay}
-                                            onPause={handleVideoPauseOrEnd}
-                                            onEnded={handleVideoPauseOrEnd}
-                                            className="w-full max-h-[460px] sm:max-h-[540px] object-contain bg-black block"
-                                            data-ai-hint="social media post video"
-                                        />
-                                        {/* Click upper/center video area to immediately enlarge into theater viewer; bottom bar controls stay unobstructed */}
-                                        <button
-                                            type="button"
-                                            onClick={openExpandedVideo}
-                                            aria-label="Enlarge video"
-                                            title="Tap video to enlarge"
-                                            className="absolute inset-x-0 top-0 bottom-12 z-[2] cursor-pointer bg-transparent focus:outline-none"
-                                        >
-                                            <span className="pointer-events-none absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-md border border-white/20 px-2.5 py-1 text-[10px] font-bold text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shadow">
-                                                <Maximize2 className="h-3 w-3" />
-                                                <span>Expand</span>
-                                            </span>
-                                        </button>
-                                        {post.isLiveClip && (
-                                            <div className="pointer-events-none absolute top-3 left-3 z-[3] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 backdrop-blur-md border border-white/20 text-[10px] font-black uppercase tracking-wider text-white shadow-lg">
-                                                <Scissors className="h-3 w-3" />
-                                                <span>LIVE CLIP{post.clipDurationSec ? ` • ${post.clipDurationSec}s` : ''}</span>
-                                            </div>
-                                        )}
-                                    </div>
                                 )}
                             </div>
                         )}
@@ -1257,35 +1352,6 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         <Bookmark className={cn("h-4 w-4 sm:h-5 sm:w-5", isSaved && "fill-current")} />
                         <span className="text-xs font-medium hidden md:inline">{isSaved ? 'Saved' : 'Save'}</span>
                     </Button>
-
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-muted-foreground hover:text-primary active:scale-95 transition-transform"
-                                title="Share Post"
-                            >
-                                <Share2 className="h-4 w-4 sm:h-5 sm:w-5" />
-                                <span className="text-xs font-semibold tabular-nums">{sharesCount}</span>
-                                <span className="text-xs font-medium hidden sm:inline">Share</span>
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="rounded-xl">
-                            <DropdownMenuItem onClick={handleShareWhatsApp} className="cursor-pointer font-semibold text-emerald-500">
-                                <MessageCircle className="mr-2 h-4 w-4" />
-                                Share on WhatsApp
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={handleCopyPostLink} className="cursor-pointer">
-                                <Copy className="mr-2 h-4 w-4" />
-                                Copy Post Link
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={handleShare} className="cursor-pointer">
-                                <Share2 className="mr-2 h-4 w-4" />
-                                More Share Options
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
                 </div>
             </CardFooter>
 
@@ -1317,7 +1383,7 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                         aria-modal="true"
                         aria-label={`${author.name}'s video`}
                         onClick={closeExpandedVideo}
-                        className="fixed inset-0 z-[9995] bg-black/95 flex flex-col items-center justify-between p-3 sm:p-6"
+                        className="fixed inset-0 z-[9995] bg-black/95 flex flex-col items-center justify-between p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]"
                     >
                         {/* Top Header Bar */}
                         <div
@@ -1413,6 +1479,17 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                 >
                                     <MessageCircle className="h-4 w-4" />
                                     <span className="tabular-nums text-xs font-bold">{Math.max(0, Number(comments || 0))}</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={isDownloadingMedia}
+                                    onClick={() => videoUrl && handleDownloadMedia('video', videoUrl)}
+                                    className="rounded-full bg-white/10 hover:bg-white/20 text-white gap-1.5 px-4"
+                                >
+                                    {isDownloadingMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                                    <span className="text-xs font-bold">Download</span>
                                 </Button>
                                 <Button
                                     type="button"

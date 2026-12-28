@@ -1144,6 +1144,133 @@ async function main() {
     assert(!fnFlowsSrc.includes('BLOCK_LOW_AND_ABOVE') && fnFlowsSrc.includes('BLOCK_MEDIUM_AND_ABOVE'), 'Lonki AI Cloud Function flows must use BLOCK_MEDIUM_AND_ABOVE to prevent false connection errors');
   });
 
+  await runTest('35. Readable DM messages, DM photo+video uploads, profile/search lookups, and PullToRefresh hold', async () => {
+    const e2eeSrc = readSrc('src/lib/e2ee.ts');
+    assert(!e2eeSrc.includes('return ciphertextHex;') && e2eeSrc.includes('Encrypted message'), 'decryptMessage must never leak raw hex ciphertext digits on missing device keys');
+
+    const dmSrc = readSrc('src/components/social/messaging-view.tsx');
+    const storageRulesSrc = readSrc('storage.rules');
+    assert(
+      dmSrc.includes('accept="image/*,video/*"') &&
+        dmSrc.includes('compressImage') &&
+        dmSrc.includes("'chat_videos'") &&
+        dmSrc.includes("type: isVideo ? 'video' : 'image'"),
+      'MessagingView must support compressed photos and up-to-30MB videos cleanly'
+    );
+    assert(storageRulesSrc.includes('match /chat_videos/{conversationId}/{fileName}') && storageRulesSrc.includes('isVideoUnder30MB(fileName)'), 'Storage rules must permit DM video uploads for conversation participants');
+
+    const profileClientSrc = readSrc('src/app/profile/[handle]/profile-page-client.tsx');
+    const exploreSearchSrc = readSrc('src/app/api/explore/search/route.ts');
+    assert(profileClientSrc.includes('decodeURIComponent(handle') && profileClientSrc.includes("replace(/^@/, '')"), 'ProfilePageClient must normalize @handles and preserve SSR resolved accounts');
+    assert(exploreSearchSrc.includes('titleCaseWords') && exploreSearchSrc.includes('fullName'), 'Account search backend must match lowercase, Title Case, and fullName queries');
+
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    const ptrSrc = readSrc('src/components/ui/pull-to-refresh.tsx');
+    assert(homeFeedSrc.includes('<PullToRefresh') && homeFeedSrc.includes('Refresh homepage feed'), 'HomeFeed must support PullToRefresh and manual feed refresh');
+    assert(ptrSrc.includes('Release to refresh') && ptrSrc.includes('Refreshing...'), 'PullToRefresh component must render smooth pull/release/refresh states');
+  });
+
+  await runTest('36. Solid VerifiedBadge checkmark tick, branded LonkindLoader, and Admin verify toggle hold', async () => {
+    const badgeSrc = readSrc('src/components/ui/verified-badge.tsx');
+    const loaderSrc = readSrc('src/components/ui/lonkind-loader.tsx');
+    const profileSrc = readSrc('src/components/social/profile-view.tsx');
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const homePageSrc = readSrc('src/components/social/social-home-page.tsx');
+    const adminUsersSrc = readSrc('src/components/social/admin-user-management.tsx');
+
+    assert(badgeSrc.includes('M8.6 13.1L10.95 15.45L15.9 9.95') && badgeSrc.includes('isVerifiedAccount'), 'VerifiedBadge must render filled checkmark tick seal and support official handles');
+    assert(profileSrc.includes('<VerifiedBadge') && postCardSrc.includes('<VerifiedBadge'), 'ProfileView and PostCard must display crisp VerifiedBadge ticks');
+    assert(loaderSrc.includes('Loading Lonkind...') && homePageSrc.includes('<LonkindLoader'), 'SocialHomePage must render branded LonkindLoader on cold boot');
+    assert(adminUsersSrc.includes("'verify'") && adminUsersSrc.includes("'unverify'") && adminUsersSrc.includes('Tick Verify'), 'AdminUserManagement must support toggling verified tick badges cleanly');
+  });
+
+  await runTest('37. Rotating HomeFeed refresh, DM inbox tap fix, Back navigation stack, Reels clearance, Media 3-dot Download+Share, Live Tools sheet, and Self-Likes hold', async () => {
+    const feedRankingSrc = readSrc('src/lib/feed-ranking.ts');
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    assert(
+      feedRankingSrc.includes('refreshSeed?: number') &&
+        feedRankingSrc.includes('computeRefreshRotationDelta') &&
+        homeFeedSrc.includes('setRefreshSeed((s) => s + 1)'),
+      'HomeFeed refresh must pass incrementing refreshSeed into rankAndDiversifyForYouFeed so feed posts rotate cleanly'
+    );
+
+    const dmSrc = readSrc('src/components/social/messaging-view.tsx');
+    const convoListSection = dmSrc.slice(
+      dmSrc.indexOf('function ConversationListItem'),
+      dmSrc.indexOf('function ActiveChatHeader')
+    );
+    assert(
+      convoListSection.length > 0 &&
+        !convoListSection.includes('<Link href={`/profile/') &&
+        dmSrc.includes('lonkind:dm-back-inbox') &&
+        dmSrc.includes("document.body.dataset.dmThreadOpen"),
+      'ConversationListItem must open DM thread instead of hijacking name tap to profile and support inbox Back transitions'
+    );
+
+    const dashboardSrc = readSrc('src/components/social/social-dashboard.tsx');
+    assert(
+      dashboardSrc.includes('viewHistoryRef') &&
+        dashboardSrc.includes('popstate') &&
+        dashboardSrc.includes('handleGoBack') &&
+        dashboardSrc.includes("!['home', 'explore', 'groups', 'live'].includes(currentView)"),
+      'SocialDashboard must track in-app/hardware Back stack via popstate and exclude live from isMobileFullscreenFeature header bar'
+    );
+
+    const videosViewSrc = readSrc('src/components/social/videos-view.tsx');
+    assert(
+      videosViewSrc.includes('bottom-24 sm:bottom-auto') &&
+        videosViewSrc.includes('env(safe-area-inset-bottom)') &&
+        videosViewSrc.includes('Download Video'),
+      'VideosView must raise Likes/Comment/Share controls above phone navigation bars and include watermarked Download'
+    );
+
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const mediaRouteSrc = readSrc('src/app/api/media/download/route.ts');
+    const mediaHelperSrc = readSrc('src/lib/lonkind-media-download.ts');
+    assert(
+      postCardSrc.includes('downloadLonkindMediaWithWatermark') &&
+        postCardSrc.includes('Photo options') &&
+        postCardSrc.includes('Video options') &&
+        postCardSrc.includes('Download Photo') &&
+        postCardSrc.includes('Download Video') &&
+        mediaRouteSrc.includes("parsed.protocol !== 'https:'") &&
+        mediaHelperSrc.includes("const text = 'Lonkind'"),
+      'Feed photo/video media must expose a 3-dot Download (with Lonkind watermark) + Share menu backed by /api/media/download'
+    );
+
+    const liveSrc = readSrc('src/components/social/live-stream-view.tsx');
+    assert(
+      liveSrc.includes('fixed inset-0 z-[80]') &&
+        liveSrc.includes('isLiveToolsSheetOpen') &&
+        liveSrc.includes('Live Tools') &&
+        liveSrc.includes('env(safe-area-inset-top)'),
+      'LiveStreamView must render above overlays at z-[80] with safe-area padding and consolidate secondary tools into Live Tools sheet'
+    );
+
+    const profileClientSrc = readSrc('src/app/profile/[handle]/profile-page-client.tsx');
+    const settingsCtxSrc = readSrc('src/app/settings/settings-context.tsx');
+    assert(
+      !dashboardSrc.includes("Can't react to your own post") &&
+        !profileClientSrc.includes("Can't react to your own post") &&
+        !settingsCtxSrc.includes("Can't react to your own post"),
+      'Users must be allowed to like and react to their own posts cleanly across feed, profile, and settings contexts'
+    );
+
+    const gradleSrc = readSrc('android/app/build.gradle');
+    const downloadPageSrc = readSrc('src/app/download/page.tsx');
+    const layoutSrc = readSrc('src/app/layout.tsx');
+    const releaseScriptSrc = readSrc('scripts/build-android-release.ps1');
+    assert(
+      gradleSrc.includes('!*apk') &&
+        gradleSrc.includes('!downloads') &&
+        downloadPageSrc.includes('All Releases (Current &amp; Older Versions)') &&
+        downloadPageSrc.includes('https://apkpure.com/lonkind/com.lonkind.app') &&
+        layoutSrc.includes('https://apkpure.com/lonkind/com.lonkind.app') &&
+        releaseScriptSrc.includes('Lonkind-v$versionName.apk'),
+      'Versioned Android APK archive must exclude APKs from bundle assets, list releases on /download, and link APKPure in SEO schema'
+    );
+  });
+
   const failed = results.filter((r) => !r.passed).length;
   console.log(`AUTH POLICIES SUITE: ${results.length - failed}/${results.length} passed.`);
   if (failed > 0) process.exit(1);

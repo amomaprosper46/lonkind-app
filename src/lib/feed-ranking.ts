@@ -48,6 +48,8 @@ export interface FeedDiversityOptions {
   followingUids?: string[];
   /** Optional audience safety filter (separates 18+ mature posts from minor/Safe Mode feeds). */
   audienceAccess?: ViewerAudienceOptions;
+  /** Incrementing seed from pull-to-refresh / refresh tap to rotate surfaced posts cleanly. */
+  refreshSeed?: number;
 }
 
 export function isNewsBotPost(post: FeedRankablePost | null | undefined): boolean {
@@ -334,9 +336,22 @@ export function rankAndDiversifyForYouFeed<T extends FeedRankablePost>(
   }
   const uniquePosts = nonFillerPosts.length > 0 ? nonFillerPosts : fallbackPosts;
 
-  // Deterministic score sort
+  const refreshSeed = Math.max(0, Math.floor(options.refreshSeed || 0));
+  const computeRefreshRotationDelta = (post: T): number => {
+    if (refreshSeed <= 0 || post.isPinned) return 0;
+    const id = String(post.id || '');
+    let hash = (refreshSeed * 2654435761) >>> 0;
+    for (let i = 0; i < id.length; i++) {
+      hash = Math.imul(hash ^ id.charCodeAt(i), 16777619) >>> 0;
+    }
+    return ((hash % 1000) / 1000) * 40 - 20;
+  };
+
+  // Deterministic score sort (rotated deterministically when user refreshes)
   const scored = [...uniquePosts].sort((a, b) => {
-    const diff = scoreSocialFeedPost(b, nowMs, ctx) - scoreSocialFeedPost(a, nowMs, ctx);
+    const scoreA = scoreSocialFeedPost(a, nowMs, ctx) + computeRefreshRotationDelta(a);
+    const scoreB = scoreSocialFeedPost(b, nowMs, ctx) + computeRefreshRotationDelta(b);
+    const diff = scoreB - scoreA;
     if (Math.abs(diff) > 0.0001) return diff;
     return getTimestampMs(b.timestamp, nowMs) - getTimestampMs(a.timestamp, nowMs);
   });

@@ -92,12 +92,12 @@ export async function decryptMessage(
 
   try {
     await sodium.ready;
-    if (!senderPublicKeyHex) return text.replace(/^e2e:/, '');
+    if (!senderPublicKeyHex) return '🔒 Encrypted message (unavailable on this device)';
     const ciphertextHex = text.replace(/^e2e:/, '');
     
     const senderPk = sodium.from_hex(senderPublicKeyHex);
     const privateKey = await getPrivateKey();
-    if (!privateKey) return ciphertextHex;
+    if (!privateKey) return '🔒 Encrypted message (unavailable on this device)';
 
     const sharedSecret = sodium.crypto_scalarmult(privateKey, senderPk);
     const nonceSize = sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
@@ -112,7 +112,7 @@ export async function decryptMessage(
     );
     return sodium.to_string(plaintext);
   } catch (err) {
-    // If decryption fails, return text cleanly without crashing
-    return text.replace(/^e2e:/, '');
+    // Never expose raw hex ciphertext digits on failed legacy decryption
+    return '🔒 Message encrypted on an earlier device session';
   }
 }

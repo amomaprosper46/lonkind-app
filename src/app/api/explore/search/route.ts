@@ -47,26 +47,46 @@ export async function POST(request: Request) {
     const searchUsersPromise = async () => {
       if (scope !== 'all' && scope !== 'people') return [];
       const usersRef = adminDb.collection('users');
-      const titleCaseQuery =
-        cleanQuery.charAt(0).toUpperCase() + cleanQuery.slice(1);
+      const titleCaseWords = cleanQuery
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+      const rawClean = rawQuery.replace(/^@/, '').trim();
 
-      const [handleSnap, nameLowerSnap, nameTitleSnap] = await Promise.all([
+      const [handleSnap, nameRawSnap, nameLowerSnap, nameTitleSnap, fullNameSnap] = await Promise.all([
         usersRef
           .where('handle', '>=', cleanQuery)
           .where('handle', '<=', cleanQuery + '\uf8ff')
-          .limit(12)
+          .limit(15)
           .get()
           .catch(() => null),
         usersRef
-          .where('name', '>=', rawQuery)
-          .where('name', '<=', rawQuery + '\uf8ff')
+          .where('name', '>=', rawClean)
+          .where('name', '<=', rawClean + '\uf8ff')
           .limit(12)
           .get()
           .catch(() => null),
-        titleCaseQuery !== rawQuery
+        rawClean !== cleanQuery
           ? usersRef
-              .where('name', '>=', titleCaseQuery)
-              .where('name', '<=', titleCaseQuery + '\uf8ff')
+              .where('name', '>=', cleanQuery)
+              .where('name', '<=', cleanQuery + '\uf8ff')
+              .limit(12)
+              .get()
+              .catch(() => null)
+          : Promise.resolve(null),
+        titleCaseWords && titleCaseWords !== rawClean
+          ? usersRef
+              .where('name', '>=', titleCaseWords)
+              .where('name', '<=', titleCaseWords + '\uf8ff')
+              .limit(15)
+              .get()
+              .catch(() => null)
+          : Promise.resolve(null),
+        titleCaseWords
+          ? usersRef
+              .where('fullName', '>=', titleCaseWords)
+              .where('fullName', '<=', titleCaseWords + '\uf8ff')
               .limit(12)
               .get()
               .catch(() => null)
@@ -77,11 +97,11 @@ export async function POST(request: Request) {
       const collectUser = (docSnap: FirebaseFirestore.QueryDocumentSnapshot) => {
         if (blockedUids.has(docSnap.id) || usersMap.has(docSnap.id)) return;
         const d = docSnap.data();
-        if (d.isGroup || d.type === 'group' || d.accountType === 'group') return;
+        if (d.isGroup || d.type === 'group' || d.accountType === 'group' || d.isBanned) return;
         usersMap.set(docSnap.id, {
           uid: docSnap.id,
-          name: d.name || 'User',
-          handle: d.handle || 'user',
+          name: d.name || d.fullName || 'User',
+          handle: d.handle || docSnap.id,
           avatarUrl: d.avatarUrl || '',
           bio: d.bio || '',
           isProfessional: Boolean(d.isProfessional),
@@ -90,8 +110,10 @@ export async function POST(request: Request) {
       };
 
       handleSnap?.docs.forEach(collectUser);
+      nameRawSnap?.docs.forEach(collectUser);
       nameLowerSnap?.docs.forEach(collectUser);
       nameTitleSnap?.docs.forEach(collectUser);
+      fullNameSnap?.docs.forEach(collectUser);
 
       return Array.from(usersMap.values());
     };

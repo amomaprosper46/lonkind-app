@@ -325,6 +325,23 @@
   }
 }
 
+/* Crisp branded inline spinner for legacy loader placeholders */
+.loader {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 3px solid rgba(99, 102, 241, 0.2);
+  border-top-color: #6366f1;
+  border-right-color: #06b6d4;
+  animation: lonkindSpin 0.75s linear infinite;
+}
+
+@keyframes lonkindSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* 📱 Native-App Touch & Scroll Ergonomics (Zero 300ms Tap Delay & Clean Overscroll) */
 @layer base {
   * {

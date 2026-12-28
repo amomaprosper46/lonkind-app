@@ -43,6 +43,7 @@ import { db, auth } from '@/lib/firebase';
 import type { Post, ReactionType } from './post-card';
 import PostCard from './post-card';
 import SkeletonCard from './skeleton-card';
+import { VerifiedBadge, isVerifiedAccount } from '@/components/ui/verified-badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1125,8 +1126,8 @@ export default function ExploreView({
                                   <span className="font-bold text-sm truncate hover:underline">
                                     {person.name}
                                   </span>
-                                  {person.isProfessional && (
-                                    <BadgeCheck className="h-4 w-4 text-primary shrink-0" />
+                                  {isVerifiedAccount(person) && (
+                                    <VerifiedBadge size="sm" />
                                   )}
                                 </div>
                                 <p className="text-xs text-muted-foreground truncate">
@@ -1365,8 +1366,8 @@ export default function ExploreView({
                           <span className="text-xs font-bold text-foreground truncate group-hover:underline">
                             {creator.name}
                           </span>
-                          {creator.isProfessional && (
-                            <BadgeCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+                          {isVerifiedAccount(creator) && (
+                            <VerifiedBadge size="xs" />
                           )}
                         </div>
                         <span className="text-[11px] text-muted-foreground truncate max-w-full">

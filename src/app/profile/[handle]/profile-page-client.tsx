@@ -141,53 +141,81 @@ function UserProfilePageInner({
     
         let profileUnsubscribe: (() => void) | null = null;
         let postsUnsubscribe: (() => void) | null = null;
+        let cancelled = false;
     
+        const attachPostsForUid = (targetUid: string) => {
+            if (postsUnsubscribe) postsUnsubscribe();
+            const postsCollection = collection(db, "posts");
+            const q = query(postsCollection, where("author.uid", "==", targetUid));
+            postsUnsubscribe = onSnapshot(q, (postSnapshot) => {
+                if (cancelled) return;
+                const postList = postSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
+                postList.sort((a, b) => {
+                    const timeA = a.timestamp?.toMillis ? a.timestamp.toMillis() : (a.timestamp?.seconds ? a.timestamp.seconds * 1000 : 0);
+                    const timeB = b.timestamp?.toMillis ? b.timestamp.toMillis() : (b.timestamp?.seconds ? b.timestamp.seconds * 1000 : 0);
+                    return timeB - timeA;
+                });
+                setPosts(postList);
+                setIsLoading(false);
+            }, (error) => {
+                console.error("Error fetching posts in real-time:", error);
+                toast({ variant: 'destructive', title: 'Error', description: 'Could not load posts.' });
+                setIsLoading(false);
+            });
+        };
+
         const setupListeners = async () => {
-            setIsLoading(true);
+            if (!initialPublicProfile?.found) {
+                setIsLoading(true);
+            }
             try {
+                const decodedHandle = decodeURIComponent(handle || '').trim().replace(/^@/, '');
+                const lowerHandle = decodedHandle.toLowerCase();
                 const usersRef = collection(db, 'users');
-                const userQuery = query(usersRef, where('handle', '==', handle.toLowerCase()));
-    
-                profileUnsubscribe = onSnapshot(userQuery, (userSnapshot) => {
-                    if (userSnapshot.empty) {
-                        setProfileUser(null);
+
+                // Resolve exact account even if stored with mixed case, URL @ prefix, or UID link
+                let resolvedUid: string | null = initialPublicProfile?.found ? initialPublicProfile.uid : null;
+                if (!resolvedUid) {
+                    const snapLower = await getDocs(query(usersRef, where('handle', '==', lowerHandle)));
+                    if (!snapLower.empty) {
+                        resolvedUid = snapLower.docs[0].id;
+                    } else if (decodedHandle !== lowerHandle) {
+                        const snapExact = await getDocs(query(usersRef, where('handle', '==', decodedHandle)));
+                        if (!snapExact.empty) resolvedUid = snapExact.docs[0].id;
+                    }
+                    if (!resolvedUid && decodedHandle) {
+                        const byUidSnap = await getDoc(doc(db, 'users', decodedHandle)).catch(() => null);
+                        if (byUidSnap?.exists()) resolvedUid = byUidSnap.id;
+                    }
+                }
+
+                if (cancelled) return;
+
+                if (!resolvedUid) {
+                    setProfileUser(null);
+                    setIsLoading(false);
+                    return;
+                }
+
+                attachPostsForUid(resolvedUid);
+                profileUnsubscribe = onSnapshot(doc(db, 'users', resolvedUid), (userSnap) => {
+                    if (cancelled) return;
+                    if (!userSnap.exists()) {
+                        if (!initialPublicProfile?.found) {
+                            setProfileUser(null);
+                        }
                         setIsLoading(false);
                         return;
                     }
-    
-                    const userDoc = userSnapshot.docs[0];
-                    const userData = { uid: userDoc.id, ...userDoc.data() } as UserProfile;
+
+                    const userData = { uid: userSnap.id, ...userSnap.data() } as UserProfile;
                     setProfileUser(userData);
 
-                    // ── Automatic Verification System ──────────────────────────
-                    // Silently grant verified badge when followers reach 800k+.
-                    // This runs in the background — never shown or explained to users.
+                    // Silently grant verified badge when followers reach 800k+
                     const followersCount = (userData as any).followersCount || 0;
                     if (followersCount >= 800000 && !userData.isProfessional) {
-                        updateDoc(doc(db, 'users', userDoc.id), { isProfessional: true })
-                            .catch(() => {}); // Silent — no error shown to user
+                        updateDoc(doc(db, 'users', userSnap.id), { isProfessional: true }).catch(() => {});
                     }
-    
-                    // Kill previous posts listener if profile changes
-                    if (postsUnsubscribe) postsUnsubscribe();
-    
-                    const postsCollection = collection(db, "posts");
-                    const q = query(postsCollection, where("author.uid", "==", userData.uid));
-                    
-                    postsUnsubscribe = onSnapshot(q, (postSnapshot) => {
-                        const postList = postSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
-                        postList.sort((a, b) => {
-                            const timeA = a.timestamp?.toMillis ? a.timestamp.toMillis() : (a.timestamp?.seconds ? a.timestamp.seconds * 1000 : 0);
-                            const timeB = b.timestamp?.toMillis ? b.timestamp.toMillis() : (b.timestamp?.seconds ? b.timestamp.seconds * 1000 : 0);
-                            return timeB - timeA;
-                        });
-                        setPosts(postList);
-                        setIsLoading(false);
-                    }, (error) => {
-                        console.error("Error fetching posts in real-time:", error);
-                        toast({ variant: 'destructive', title: 'Error', description: 'Could not load posts.' });
-                        setIsLoading(false);
-                    });
                 }, (error) => {
                     console.error("Error fetching profile in real-time:", error);
                     setIsLoading(false);
@@ -199,9 +227,10 @@ function UserProfilePageInner({
             }
         };
     
-        setupListeners();
+        void setupListeners();
     
         return () => {
+            cancelled = true;
             if (profileUnsubscribe) profileUnsubscribe();
             if (postsUnsubscribe) postsUnsubscribe();
         };
@@ -275,14 +304,6 @@ function UserProfilePageInner({
 
     const handleReact = async (postId: string, reaction: ReactionType, authorUid: string) => {
         if (!loggedInUser || !currentUser) return;
-        
-         if (authorUid === loggedInUser.uid) {
-            toast({
-                title: "Can't react to your own post",
-                description: "You can only react to other people's posts.",
-            });
-            return;
-        }
 
         const postRef = doc(db, 'posts', postId);
         const reactionRef = doc(collection(postRef, 'reactions'), loggedInUser.uid);
