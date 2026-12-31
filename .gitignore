@@ -11,6 +11,8 @@ node_modules/
 # next.js
 /.next/
 /out/
+/out-next/
+/.capacitor-stage/
 
 # production
 /build

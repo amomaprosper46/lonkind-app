@@ -9,11 +9,12 @@
 import { defangLinksForAdminEmail } from '@/lib/link-safety';
 
 const DEFAULT_MAIN_SUPPORT_EMAIL = 'amomaprosper2525@gmail.com';
-const DEFAULT_ADMIN_ALERT_RECIPIENTS = [DEFAULT_MAIN_SUPPORT_EMAIL];
+const OFFICIAL_SUPPORT_MAILBOX = 'support@lonkind.com';
+const DEFAULT_ADMIN_ALERT_RECIPIENTS = [OFFICIAL_SUPPORT_MAILBOX, DEFAULT_MAIN_SUPPORT_EMAIL];
 const DEFAULT_ADMIN_ALERT_EMAIL = DEFAULT_ADMIN_ALERT_RECIPIENTS.join(',');
 
-const EXPIRED_MAILBOXES = new Set(['support@lonkind.com']);
-const OFFICIAL_SUPPORT_MAILBOX = 'support@lonkind.com';
+// Track temporarily suspended/expired mailboxes only when unreachable
+const EXPIRED_MAILBOXES = new Set<string>();
 
 let cachedSupportRouting: {
   forwardToEmail: string;
@@ -25,11 +26,11 @@ export async function getSupportRoutingConfig(): Promise<{
   forwardToEmail: string;
   alsoDeliverToSupport: boolean;
 }> {
-  const envRenewed = process.env.SUPPORT_MAILBOX_RENEWED === 'true';
+  const envRenewed = process.env.SUPPORT_MAILBOX_RENEWED !== 'false';
   if (cachedSupportRouting && Date.now() < cachedSupportRouting.expiresAt) {
     return {
       forwardToEmail: cachedSupportRouting.forwardToEmail,
-      alsoDeliverToSupport: cachedSupportRouting.alsoDeliverToSupport || envRenewed,
+      alsoDeliverToSupport: cachedSupportRouting.alsoDeliverToSupport,
     };
   }
   const envFallback = (process.env.SUPPORT_FORWARD_TO_EMAIL || DEFAULT_MAIN_SUPPORT_EMAIL)
@@ -40,7 +41,10 @@ export async function getSupportRoutingConfig(): Promise<{
     const snap = await adminDb.collection('platform_settings').doc('support_routing').get();
     const data = snap.exists ? snap.data() || {} : {};
     const raw = String(data?.forwardToEmail || '').trim().toLowerCase();
-    const alsoDeliverToSupport = Boolean(data?.alsoDeliverToSupport || data?.supportEmailRenewed || envRenewed);
+    const alsoDeliverToSupport =
+      typeof data?.alsoDeliverToSupport === 'boolean'
+        ? Boolean(data.alsoDeliverToSupport || data?.supportEmailRenewed)
+        : envRenewed;
     const resolvedForward =
       raw && raw.includes('@') && (alsoDeliverToSupport || !EXPIRED_MAILBOXES.has(raw))
         ? raw
@@ -119,7 +123,13 @@ export function getAdminAlertRecipient(): string {
 export async function resolveAdminAlertRecipients(): Promise<string[]> {
   const base = getAdminAlertRecipients();
   const routing = await getSupportRoutingConfig();
-  const merged = new Set<string>(base);
+  const merged = new Set<string>();
+  if (routing.alsoDeliverToSupport) {
+    merged.add(OFFICIAL_SUPPORT_MAILBOX);
+  }
+  for (const addr of base) {
+    merged.add(addr);
+  }
   if (
     routing.forwardToEmail &&
     routing.forwardToEmail.includes('@') &&
@@ -127,8 +137,8 @@ export async function resolveAdminAlertRecipients(): Promise<string[]> {
   ) {
     merged.add(routing.forwardToEmail);
   }
-  if (routing.alsoDeliverToSupport) {
-    merged.add(OFFICIAL_SUPPORT_MAILBOX);
+  if (!routing.alsoDeliverToSupport) {
+    merged.delete(OFFICIAL_SUPPORT_MAILBOX);
   }
   return Array.from(merged);
 }

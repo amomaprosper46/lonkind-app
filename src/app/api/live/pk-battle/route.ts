@@ -8,11 +8,8 @@ import {
   sanitizePlainText,
 } from '@/lib/security-shield';
 import {
-  computePkPoints,
   determinePkWinner,
-  isPkDoublePointsActive,
   type PkBattleState,
-  type PkSide,
 } from '@/lib/pk-battle';
 
 export const dynamic = 'force-dynamic';
@@ -28,14 +25,62 @@ async function authenticateUid(req: NextRequest): Promise<string | null> {
   }
 }
 
+function getOpponentStreamRef(host2Uid: string | undefined, host1StreamId: string) {
+  const cleanOpp = String(host2Uid || '').replace(/^live_/, '').trim();
+  if (!cleanOpp || cleanOpp === 'open_challenger') return null;
+  const oppStreamId = `live_${cleanOpp}`;
+  if (oppStreamId === host1StreamId) return null;
+  return adminDb.collection('streams').doc(oppStreamId);
+}
+
+/**
+ * GET /api/live/pk-battle
+ * Returns currently active live hosts eligible for a 1v1 Live PK Battle challenge.
+ */
+export async function GET(req: NextRequest) {
+  const uid = await authenticateUid(req);
+  if (!uid) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  try {
+    const snap = await adminDb
+      .collection('streams')
+      .where('status', '==', 'active')
+      .limit(20)
+      .get();
+
+    const liveHosts: Array<{ uid: string; name: string; avatarUrl: string; title: string }> = [];
+    for (const docSnap of snap.docs) {
+      const d = docSnap.data() || {};
+      const hostUid = String(d.hostUid || docSnap.id.replace(/^live_/, '')).trim();
+      if (!hostUid || hostUid === uid) continue;
+      liveHosts.push({
+        uid: hostUid,
+        name: String(d.hostName || 'Live Creator'),
+        avatarUrl: String(d.hostAvatar || ''),
+        title: String(d.title || 'Live Stream'),
+      });
+      if (liveHosts.length >= 12) break;
+    }
+
+    return NextResponse.json({ success: true, liveHosts });
+  } catch (err) {
+    console.error('[GET /api/live/pk-battle] Error:', err);
+    return NextResponse.json({ error: 'Could not load active live hosts.' }, { status: 500 });
+  }
+}
+
 /**
  * POST /api/live/pk-battle
  * Real-time Firestore-synced 1v1 Live PK Battle controller.
  * Actions:
- *  - `start` (host only): Starts a synced 3m/5m PK battle on `streams/{streamId}.pkBattle`
+ *  - `start` (host only): Starts a synced 3m/5m PK battle across both hosts' stream docs
  *  - `boost_2x` (host only): Activates the 2X Final-Minute Booster early
  *  - `end` (host only): Finalizes scores, records `winnerSide`, and marks inactive
- *  - `add_points` (authenticated gifter): Adds gift points (with 2X booster) to `host1` or `host2`
+ *  - `set_penalty` (host only): Syncs the losing dare selected from the Penalty Spin Wheel
+ * Note: `add_points` from client requests is permanently blocked; PK points are awarded
+ *       atomically inside verified gift transactions (`/api/gift-coins` & `/api/streams/send-gift`).
  */
 export async function POST(req: NextRequest) {
   const uid = await authenticateUid(req);
@@ -57,6 +102,13 @@ export async function POST(req: NextRequest) {
   const rawStreamId = String(body?.streamId || '').trim();
   if (!rawStreamId) {
     return NextResponse.json({ error: 'Missing streamId.' }, { status: 400 });
+  }
+
+  if (action === 'add_points') {
+    return NextResponse.json(
+      { error: 'PK battle points are awarded automatically by verified gift transactions.' },
+      { status: 403 }
+    );
   }
 
   const cleanHostUid = rawStreamId.replace(/^live_/, '');
@@ -93,31 +145,54 @@ export async function POST(req: NextRequest) {
         endsAtMs: nowMs + durationSec * 1000,
         boosterForced: false,
         winnerSide: null,
+        penaltyText: null,
       };
 
-      await streamRef.set(
-        {
-          hostUid: cleanHostUid,
-          pkBattle,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      const oppRef = getOpponentStreamRef(host2Uid, streamDocId);
+      const writes: Promise<unknown>[] = [
+        streamRef.set(
+          {
+            hostUid: cleanHostUid,
+            pkBattle,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        ),
+      ];
+      if (oppRef) {
+        const oppSnap = await oppRef.get().catch(() => null);
+        if (oppSnap?.exists && oppSnap.data()?.status === 'active') {
+          writes.push(
+            oppRef.set(
+              {
+                pkBattle,
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            )
+          );
+        }
+      }
+      await Promise.all(writes);
 
       return NextResponse.json({ success: true, pkBattle });
     }
 
     if (action === 'boost_2x') {
-      if (uid !== cleanHostUid) {
-        return NextResponse.json({ error: 'Only the live host can activate 2X Booster.' }, { status: 403 });
-      }
-
       const updated = await adminDb.runTransaction(async (tx) => {
         const snap = await tx.get(streamRef);
         const cur = snap.data()?.pkBattle as PkBattleState | undefined;
         if (!cur || !cur.active) return null;
+        if (uid !== cur.host1Uid && uid !== cur.host2Uid) {
+          throw new Error('PK_HOST_ONLY');
+        }
         const next: PkBattleState = { ...cur, boosterForced: true };
+        const oppRef = getOpponentStreamRef(cur.host2Uid, streamDocId);
+        const oppSnap = oppRef ? await tx.get(oppRef) : null;
         tx.set(streamRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        if (oppRef && oppSnap?.exists && oppSnap.data()?.status === 'active') {
+          tx.set(oppRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
         return next;
       });
 
@@ -127,66 +202,61 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, pkBattle: updated });
     }
 
-    if (action === 'end') {
-      if (uid !== cleanHostUid) {
-        return NextResponse.json({ error: 'Only the live host can end a PK Battle.' }, { status: 403 });
+    if (action === 'set_penalty') {
+      const penaltyText = sanitizePlainText(body?.penaltyText, 160);
+      if (!penaltyText) {
+        return NextResponse.json({ error: 'Missing penaltyText.' }, { status: 400 });
       }
+      const updated = await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(streamRef);
+        const cur = snap.data()?.pkBattle as PkBattleState | undefined;
+        if (!cur) return null;
+        if (uid !== cur.host1Uid && uid !== cur.host2Uid) {
+          throw new Error('PK_HOST_ONLY');
+        }
+        const next: PkBattleState = { ...cur, penaltyText };
+        const oppRef = getOpponentStreamRef(cur.host2Uid, streamDocId);
+        const oppSnap = oppRef ? await tx.get(oppRef) : null;
+        tx.set(streamRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        if (oppRef && oppSnap?.exists && oppSnap.data()?.status === 'active') {
+          tx.set(oppRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
+        return next;
+      });
+      return NextResponse.json({ success: true, pkBattle: updated });
+    }
 
+    if (action === 'end') {
       const finalized = await adminDb.runTransaction(async (tx) => {
         const snap = await tx.get(streamRef);
         const cur = snap.data()?.pkBattle as PkBattleState | undefined;
         if (!cur) return null;
+        if (uid !== cleanHostUid && uid !== cur.host1Uid && uid !== cur.host2Uid) {
+          throw new Error('PK_HOST_ONLY');
+        }
         const winnerSide = determinePkWinner(cur.host1Score, cur.host2Score);
         const next: PkBattleState = {
           ...cur,
           active: false,
           winnerSide,
         };
+        const oppRef = getOpponentStreamRef(cur.host2Uid, streamDocId);
+        const oppSnap = oppRef ? await tx.get(oppRef) : null;
         tx.set(streamRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        if (oppRef && oppSnap?.exists && oppSnap.data()?.status === 'active') {
+          tx.set(oppRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
         return next;
       });
 
       return NextResponse.json({ success: true, pkBattle: finalized });
     }
 
-    if (action === 'add_points') {
-      const side: PkSide = body?.side === 'host2' ? 'host2' : 'host1';
-      const coins = Math.max(0, Math.min(5_000_000, Math.floor(Number(body?.coins) || 0)));
-      if (coins <= 0) {
-        return NextResponse.json({ error: 'Invalid coin amount.' }, { status: 400 });
-      }
-
-      const result = await adminDb.runTransaction(async (tx) => {
-        const snap = await tx.get(streamRef);
-        const cur = snap.data()?.pkBattle as PkBattleState | undefined;
-        if (!cur || !cur.active) return null;
-        const nowMs = Date.now();
-        if (nowMs >= cur.endsAtMs) {
-          const winnerSide = determinePkWinner(cur.host1Score, cur.host2Score);
-          const ended: PkBattleState = { ...cur, active: false, winnerSide };
-          tx.set(streamRef, { pkBattle: ended, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-          return { pkBattle: ended, pointsAdded: 0 };
-        }
-
-        const doubleActive = isPkDoublePointsActive(cur, nowMs);
-        const pointsAdded = computePkPoints(coins, doubleActive);
-        const next: PkBattleState = {
-          ...cur,
-          host1Score: side === 'host1' ? cur.host1Score + pointsAdded : cur.host1Score,
-          host2Score: side === 'host2' ? cur.host2Score + pointsAdded : cur.host2Score,
-        };
-        tx.set(streamRef, { pkBattle: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-        return { pkBattle: next, pointsAdded };
-      });
-
-      if (!result) {
-        return NextResponse.json({ success: true, pkBattle: null, pointsAdded: 0 });
-      }
-      return NextResponse.json({ success: true, ...result });
-    }
-
     return NextResponse.json({ error: 'Unsupported PK battle action.' }, { status: 400 });
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.message === 'PK_HOST_ONLY') {
+      return NextResponse.json({ error: 'Only battle hosts can manage this PK round.' }, { status: 403 });
+    }
     console.error('[POST /api/live/pk-battle] Error:', err);
     return NextResponse.json({ error: 'Unable to update PK Battle.' }, { status: 500 });
   }

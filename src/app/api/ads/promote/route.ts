@@ -10,6 +10,8 @@ import {
   MIN_CUSTOM_AD_BUDGET_USD,
   PROMO_PACKAGES,
   sanitizeAdInterestCategories,
+  sanitizeArconVettingCode,
+  type AdTargetRegion,
   type PromoPackageId,
 } from '@/lib/ads-schema';
 import { executeAutomatedAdReview } from '@/lib/automated-ad-review';
@@ -161,6 +163,20 @@ export async function POST(req: NextRequest) {
     const targetType = 'post' as const;
     const title = sanitizePlainText(body.title, 120);
     const description = sanitizePlainText(body.description, 280);
+    const targetRegion: AdTargetRegion =
+      String(body.targetRegion || '').toLowerCase() === 'nigeria' ? 'nigeria' : 'global';
+    const arconVettingNumber = sanitizeArconVettingCode(body.arconVettingNumber);
+    const arconComplianceConfirmed =
+      targetRegion === 'nigeria' ? Boolean(body.arconComplianceConfirmed) : true;
+    if (targetRegion === 'nigeria' && !arconComplianceConfirmed) {
+      return NextResponse.json(
+        {
+          error:
+            'Please confirm Nigeria ARCON / Advertising Standards Panel (ASP) compliance and Sponsored disclosure before launching.',
+        },
+        { status: 400 }
+      );
+    }
     const mediaUrl = String(body.mediaUrl || '').trim();
     const thumbnailUrl = String(body.thumbnailUrl || mediaUrl).trim();
     const mediaType = body.mediaType === 'video' ? 'video' : 'image';
@@ -237,6 +253,9 @@ export async function POST(req: NextRequest) {
         currencyPaid: 'USD',
         targetAudience: '18+',
         interestCategories,
+        targetRegion,
+        arconVettingNumber,
+        arconComplianceConfirmed,
         publisherUid: uid,
         publisherName: userData.name || 'Lonkind Creator',
         publisherHandle: userData.handle || userData.username || 'creator',

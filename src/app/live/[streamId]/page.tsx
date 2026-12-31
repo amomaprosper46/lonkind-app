@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { adminDb } from '@/lib/firebase-admin';
 import LiveStreamPageClient from './live-stream-page-client';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
@@ -191,7 +192,7 @@ export default async function LiveStreamSharePage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <LiveStreamPageClient hostUid={meta.hostUid} />
     </>

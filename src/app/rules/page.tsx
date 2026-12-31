@@ -83,8 +83,8 @@ export default function RulesPage() {
             </div>
 
             <div className="space-y-4">
-                <h3 className="text-2xl font-bold flex items-center"><CheckCircle className="text-green-500 mr-3 h-6 w-6" /> Follow the Law</h3>
-                <p>Respect all applicable local and international laws. Do not use Lonkind for any illegal activities, including buying or selling regulated goods.</p>
+                <h3 className="text-2xl font-bold flex items-center"><CheckCircle className="text-green-500 mr-3 h-6 w-6" /> Follow the Law &amp; Disclose Paid Promotions</h3>
+                <p>Respect all applicable local and international laws. Creators sharing paid brand deals must toggle Lonkind&apos;s <strong>Paid Partnership / Sponsored</strong> label, and paid ads targeting Nigeria must hold valid <strong>ARCON / Advertising Standards Panel (ASP)</strong> vetting approval where required. Do not use Lonkind for illegal activities or regulated goods.</p>
             </div>
           </CardContent>
         </Card>

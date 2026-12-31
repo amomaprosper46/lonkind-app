@@ -52,7 +52,7 @@ export default function AdminDashboardView() {
         'Thank you for contacting Lonkind Support. Our founder/support desk is currently away, so replies may take a little longer than usual (typically within 24-48 hours). Account security, payouts, and automated protections remain active 24/7. Please never share your OTP codes, password, or bank PIN with anyone.'
     );
     const [supportForwardEmail, setSupportForwardEmail] = useState('amomaprosper2525@gmail.com');
-    const [alsoDeliverToSupport, setAlsoDeliverToSupport] = useState(false);
+    const [alsoDeliverToSupport, setAlsoDeliverToSupport] = useState(true);
     const [isSavingForwardEmail, setIsSavingForwardEmail] = useState(false);
     const [isSavingAutoReply, setIsSavingAutoReply] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
@@ -82,7 +82,11 @@ export default function AdminDashboardView() {
     const handleRunNewsReporter = async () => {
         setIsRunningNews(true);
         try {
-            const res = await fetch('/api/news-reporter', { method: 'POST' });
+            const idToken = await auth.currentUser?.getIdToken();
+            const res = await fetch('/api/news-reporter', {
+                method: 'POST',
+                headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+            });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to trigger news reporter');
             toast({ title: '📰 News Broadcast Published!', description: 'Lonkind News Bot has published a new report to the global feed.' });
@@ -110,7 +114,7 @@ export default function AdminDashboardView() {
                 }
                 if (cData?.supportRouting?.forwardToEmail) {
                     setSupportForwardEmail(String(cData.supportRouting.forwardToEmail));
-                    setAlsoDeliverToSupport(Boolean(cData.supportRouting.alsoDeliverToSupport));
+                    setAlsoDeliverToSupport(cData.supportRouting.alsoDeliverToSupport !== false);
                 }
             })
             .catch(() => {});
@@ -524,7 +528,7 @@ export default function AdminDashboardView() {
                                             className="rounded border-border"
                                         />
                                         <span>
-                                            Also deliver to <strong className="text-foreground">support@lonkind.com</strong> (enable when mailbox is renewed)
+                                            Also deliver Support &amp; Admin 2FA codes to <strong className="text-foreground">support@lonkind.com</strong> (mailbox active)
                                         </span>
                                     </label>
                                 </div>

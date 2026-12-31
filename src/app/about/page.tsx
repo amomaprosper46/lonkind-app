@@ -120,11 +120,12 @@ export default function AboutPage() {
               <div className="h-10 w-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center mb-2">
                 <Coins className="h-5 w-5" />
               </div>
-              <CardTitle className="text-base font-bold">Fair Creator Monetization</CardTitle>
+              <CardTitle className="text-base font-bold">Nigeria-Ready &amp; Global Creator Payouts</CardTitle>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground leading-relaxed">
-              Viewers support creators through interactive virtual gifts and tips, with secure
-              server-verified wallets and multi-currency payouts via regulated payment partners.
+              Earn from Live Gifts (75%–80%), Creator VIP Subscriptions (80%), and Marketplace sales
+              (90%), with automated Naira (₦ NGN) bank payouts in Nigeria via Paystack &amp; Flutterwave
+              plus global multi-currency settlement.
             </CardContent>
           </Card>
 

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Loader2, Copy, Check, Share2, Sparkles, Palette, RefreshCw } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { auth } from '@/lib/firebase';
 
 interface AvatarResult {
   avatarDescription: string;
@@ -52,9 +53,13 @@ export default function AvatarGenerator({ user }: AvatarGeneratorProps) {
     setIsLoading(true);
     setResult(null);
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       const res = await fetch('/api/ai/avatar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           name: user.name,
           handle: user.handle,

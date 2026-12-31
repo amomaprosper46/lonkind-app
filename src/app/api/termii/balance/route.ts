@@ -1,7 +1,15 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getTermiiBalance } from '@/lib/termii';
+import { verifySuperAdminRequest } from '@/lib/admin-auth';
 
-export async function GET() {
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const adminCheck = await verifySuperAdminRequest(req);
+  if (!adminCheck.authorized) {
+    return NextResponse.json({ error: adminCheck.error }, { status: adminCheck.status });
+  }
+
   try {
     const result = await getTermiiBalance();
     if (!result.success) {

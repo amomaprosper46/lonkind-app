@@ -10,6 +10,7 @@ import { Search, Send, MessageSquare, Loader2, Copy, Check, Mic, Square, Trash2,
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import CreateGroupDialog from './create-group-dialog';
+import { parseSharedGroupId } from '@/lib/group-utils';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
@@ -294,9 +295,13 @@ function MessageBubble({
 
     setIsTranslating(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       const res = await fetch('/api/ai/voice-translator', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({ text: textToTranslate, targetLanguage: lang }),
       });
       const data = await res.json();
@@ -742,21 +747,24 @@ export default function MessagingView({ initialConversationId, currentUser, onOp
     useEffect(() => {
         if (!isGroupsModalOpen || !user) return;
         setIsLoadingGroups(true);
-        const groupsQ = query(collection(db, 'groups'), orderBy('memberCount', 'desc'), limit(40));
+        // Only load groups the current user is a member of (private groups require a shared link/invite)
+        const groupsQ = query(collection(db, 'groups'), where('members', 'array-contains', user.uid));
         const unsub = onSnapshot(
             groupsQ,
             (snap) => {
                 setAvailableGroups(
-                    snap.docs.map((d) => {
-                        const data = d.data() || {};
-                        return {
-                            id: d.id,
-                            name: String(data.name || 'Group'),
-                            description: String(data.description || ''),
-                            memberCount: Number(data.memberCount || 0),
-                            members: Array.isArray(data.members) ? data.members : [],
-                        };
-                    })
+                    snap.docs
+                        .map((d) => {
+                            const data = d.data() || {};
+                            return {
+                                id: d.id,
+                                name: String(data.name || 'Group'),
+                                description: String(data.description || ''),
+                                memberCount: Number(data.memberCount || 0),
+                                members: Array.isArray(data.members) ? data.members : [],
+                            };
+                        })
+                        .sort((a, b) => b.memberCount - a.memberCount)
                 );
                 setIsLoadingGroups(false);
             },
@@ -1690,12 +1698,41 @@ const handleSendMessage = async () => {
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                             <Input
-                                placeholder="Search existing groups..."
+                                placeholder="Search your groups or paste a shared group link..."
                                 value={groupSearchQuery}
                                 onChange={(e) => setGroupSearchQuery(e.target.value)}
                                 className="pl-9"
                             />
                         </div>
+
+                        {(() => {
+                            const sharedId = parseSharedGroupId(groupSearchQuery);
+                            if (!sharedId) return null;
+                            return (
+                                <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary/5 p-3">
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-bold text-primary">Shared Group Link Detected</p>
+                                        <p className="text-[11px] text-muted-foreground truncate">ID: {sharedId}</p>
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        onClick={() => {
+                                            setIsGroupsModalOpen(false);
+                                            setGroupSearchQuery('');
+                                            if (onOpenGroup) {
+                                                onOpenGroup(sharedId);
+                                            } else if (typeof window !== 'undefined') {
+                                                window.location.href = `/?view=group-details&groupId=${encodeURIComponent(sharedId)}`;
+                                            }
+                                        }}
+                                        className="rounded-lg shrink-0 text-xs font-semibold"
+                                    >
+                                        Open Group
+                                    </Button>
+                                </div>
+                            );
+                        })()}
 
                         <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
                             {isLoadingGroups ? (

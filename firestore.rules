@@ -619,24 +619,282 @@ service cloud.firestore {
              (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
              (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 2000)) &&
              (!('members' in data) || (data.members is list && data.members.size() <= 10000)) &&
-             (!('memberCount' in data) || (data.memberCount is number && data.memberCount >= 0));
+             (!('memberCount' in data) || (data.memberCount is number && data.memberCount >= 0)) &&
+             (!('admins' in data) || (data.admins is list && data.admins.size() <= 200)) &&
+             (!('moderators' in data) || (data.moderators is list && data.moderators.size() <= 500)) &&
+             (!('invitedUids' in data) || (data.invitedUids is list && data.invitedUids.size() <= 1000)) &&
+             (!('isPrivate' in data) || data.isPrivate is bool) &&
+             (!('messagingBoxCreated' in data) || data.messagingBoxCreated is bool) &&
+             (!('messagingBoxCreatedBy' in data) || (data.messagingBoxCreatedBy is string && data.messagingBoxCreatedBy.size() <= 128)) &&
+             (!('writePermission' in data) || (data.writePermission is string && data.writePermission in ['everyone', 'admins_only'])) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+             (!('activeCall' in data) || data.activeCall == null || (
+               data.activeCall is map &&
+               data.activeCall.keys().hasOnly(['roomId', 'callType', 'hostUid', 'hostName', 'hostAvatar', 'startedAt']) &&
+               data.activeCall.roomId is string && data.activeCall.roomId.size() >= 1 && data.activeCall.roomId.size() <= 200 &&
+               data.activeCall.callType in ['audio', 'video'] &&
+               data.activeCall.hostUid is string && data.activeCall.hostUid.size() >= 1 && data.activeCall.hostUid.size() <= 128 &&
+               (!('hostName' in data.activeCall) || (data.activeCall.hostName is string && data.activeCall.hostName.size() <= 100)) &&
+               (!('hostAvatar' in data.activeCall) || (data.activeCall.hostAvatar is string && data.activeCall.hostAvatar.size() <= 2000))
+             ));
+    }
+
+    function groupExists(groupId) {
+      return exists(/databases/$(database)/documents/groups/$(groupId));
+    }
+
+    function getGroupData(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId)).data;
+    }
+
+    function isGroupCreatorData(groupData) {
+      return isSignedIn() && groupData.createdBy == request.auth.uid;
+    }
+
+    function isGroupAdminData(groupData) {
+      return isSignedIn() && (
+        groupData.createdBy == request.auth.uid ||
+        (groupData.get('admins', []) is list && request.auth.uid in groupData.get('admins', []))
+      );
+    }
+
+    function isGroupModeratorData(groupData) {
+      return isSignedIn() && (
+        isGroupAdminData(groupData) ||
+        (groupData.get('moderators', []) is list && request.auth.uid in groupData.get('moderators', []))
+      );
+    }
+
+    function isGroupMemberData(groupData) {
+      return isSignedIn() &&
+        groupData.get('members', []) is list &&
+        request.auth.uid in groupData.get('members', []);
+    }
+
+    function canGroupCreatorUpdate() {
+      let nextMembers = request.resource.data.get('members', []);
+      let allowedKeys = [
+        'name', 'description', 'coverUrl', 'updatedAt',
+        'admins', 'moderators', 'writePermission',
+        'messagingBoxCreated', 'messagingBoxCreatedBy', 'messagingBoxCreatedAt',
+        'isPrivate', 'invitedUids', 'activeCall',
+        'memberCount', 'members', 'category'
+      ];
+      return isGroupCreatorData(resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedKeys) &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        (!('createdAt' in resource.data) || request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)) &&
+        nextMembers is list &&
+        resource.data.createdBy in nextMembers;
+    }
+
+    function canAppointedGroupAdminUpdate() {
+      let prevAdmins = resource.data.get('admins', []);
+      let nextAdmins = request.resource.data.get('admins', []);
+      let prevMembers = resource.data.get('members', []);
+      let nextMembers = request.resource.data.get('members', []);
+      let allowedKeys = [
+        'members', 'memberCount', 'admins', 'moderators', 'invitedUids',
+        'name', 'description', 'writePermission', 'messagingBoxCreated',
+        'messagingBoxCreatedBy', 'messagingBoxCreatedAt', 'activeCall',
+        'isPrivate', 'updatedAt'
+      ];
+      return isSignedIn() &&
+        prevAdmins is list &&
+        request.auth.uid in prevAdmins &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedKeys) &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        (!('createdAt' in resource.data) || request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)) &&
+        nextMembers is list &&
+        resource.data.createdBy in nextMembers &&
+        nextAdmins is list &&
+        (
+          nextAdmins == prevAdmins ||
+          (
+            !(request.auth.uid in nextMembers) &&
+            prevMembers is list &&
+            request.auth.uid in prevMembers &&
+            nextAdmins.size() <= prevAdmins.size() &&
+            nextAdmins.toSet() == prevAdmins.toSet().difference([request.auth.uid].toSet())
+          )
+        ) &&
+        (
+          !(prevMembers is list) ||
+          nextMembers.toSet().hasAll(nextAdmins.toSet().intersection(prevMembers.toSet()))
+        );
+    }
+
+    function canSelfJoinOrLeaveGroup() {
+      let prevMembers = resource.data.get('members', []);
+      let nextMembers = request.resource.data.get('members', []);
+      let prevAdmins = resource.data.get('admins', []);
+      let nextAdmins = request.resource.data.get('admins', []);
+      let prevMods = resource.data.get('moderators', []);
+      let nextMods = request.resource.data.get('moderators', []);
+      let prevCount = resource.data.get('memberCount', 0);
+      let nextCount = request.resource.data.get('memberCount', 0);
+      let isJoining = !(request.auth.uid in prevMembers) &&
+        request.auth.uid in nextMembers &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberCount']) &&
+        nextMembers.size() == prevMembers.size() + 1 &&
+        nextMembers.toSet() == prevMembers.toSet().union([request.auth.uid].toSet()) &&
+        nextCount == prevCount + 1;
+      let isLeaving = request.auth.uid != resource.data.createdBy &&
+        request.auth.uid in prevMembers &&
+        !(request.auth.uid in nextMembers) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberCount', 'admins', 'moderators']) &&
+        nextMembers.size() < prevMembers.size() &&
+        nextMembers.toSet() == prevMembers.toSet().difference([request.auth.uid].toSet()) &&
+        nextAdmins is list &&
+        nextAdmins.size() <= prevAdmins.size() &&
+        nextAdmins.toSet() == prevAdmins.toSet().difference([request.auth.uid].toSet()) &&
+        nextMods is list &&
+        nextMods.size() <= prevMods.size() &&
+        nextMods.toSet() == prevMods.toSet().difference([request.auth.uid].toSet()) &&
+        nextCount >= 0 &&
+        (prevCount == 0 || nextCount == prevCount - 1);
+      return isSignedIn() &&
+        prevMembers is list &&
+        nextMembers is list &&
+        prevAdmins is list &&
+        prevMods is list &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        resource.data.createdBy in nextMembers &&
+        (isJoining || isLeaving);
+    }
+
+    function canGroupMemberUpdateInvites() {
+      let prevInvited = resource.data.get('invitedUids', []);
+      let nextInvited = request.resource.data.get('invitedUids', []);
+      return isGroupMemberData(resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invitedUids']) &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        prevInvited is list &&
+        nextInvited is list &&
+        nextInvited.hasAll(prevInvited);
+    }
+
+    function canCreateGroupMessage(groupId) {
+      let group = getGroupData(groupId);
+      return isSignedIn() &&
+        groupExists(groupId) &&
+        isGroupMemberData(group) &&
+        group.get('messagingBoxCreated', false) == true &&
+        request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderHandle', 'senderAvatar', 'text', 'timestamp']) &&
+        request.resource.data.senderId == request.auth.uid &&
+        request.resource.data.text is string &&
+        request.resource.data.text.size() >= 1 &&
+        request.resource.data.text.size() <= 1500 &&
+        (!('senderName' in request.resource.data) || (request.resource.data.senderName is string && request.resource.data.senderName.size() <= 100)) &&
+        (!('senderHandle' in request.resource.data) || (request.resource.data.senderHandle is string && request.resource.data.senderHandle.size() <= 100)) &&
+        (!('senderAvatar' in request.resource.data) || (request.resource.data.senderAvatar is string && request.resource.data.senderAvatar.size() <= 2000)) &&
+        (group.get('writePermission', 'everyone') != 'admins_only' || isGroupModeratorData(group));
+    }
+
+    function isValidGroupCallPeer(data, peerUid) {
+      return data.keys().hasOnly(['uid', 'name', 'avatarUrl', 'callType', 'roomId', 'joinedAt']) &&
+        data.uid == peerUid &&
+        data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 200 &&
+        data.callType in ['audio', 'video'] &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 2000));
+    }
+
+    function isValidGroupCallSignal(data) {
+      return data.keys().hasOnly(['roomId', 'fromUid', 'toUid', 'type', 'sdp', 'candidate', 'createdAt']) &&
+        data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 200 &&
+        data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+        data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+        data.type in ['offer', 'answer', 'candidate'] &&
+        (!('sdp' in data) || (data.sdp is string && data.sdp.size() <= 20000)) &&
+        (!('candidate' in data) || data.candidate is map);
     }
 
     match /groups/{groupId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        request.auth.uid == resource.data.createdBy ||
+        request.auth.uid in resource.data.get('members', [])
+      );
       allow create: if isSignedIn() &&
         request.resource.data.createdBy == request.auth.uid &&
-        isValidGroupFields(request.resource.data);
+        isValidGroupFields(request.resource.data) &&
+        request.resource.data.keys().hasOnly([
+          'name', 'description', 'coverUrl', 'createdAt', 'updatedAt',
+          'createdBy', 'admins', 'moderators', 'writePermission',
+          'messagingBoxCreated', 'messagingBoxCreatedBy', 'messagingBoxCreatedAt',
+          'isPrivate', 'invitedUids', 'activeCall', 'memberCount', 'members', 'category'
+        ]);
       allow update: if isValidGroupFields(request.resource.data) && (
         isAdmin() ||
-        (isSignedIn() &&
-         resource.data.createdBy == request.auth.uid &&
-         request.resource.data.createdBy == resource.data.createdBy) ||
-        (isSignedIn() &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberCount']) &&
-         request.resource.data.createdBy == resource.data.createdBy)
+        canGroupCreatorUpdate() ||
+        canAppointedGroupAdminUpdate() ||
+        canSelfJoinOrLeaveGroup() ||
+        canGroupMemberUpdateInvites()
       );
       allow delete: if isAdmin() || (isSignedIn() && resource.data.createdBy == request.auth.uid);
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && (
+          isAdmin() ||
+          (groupExists(groupId) && isGroupMemberData(getGroupData(groupId)))
+        );
+        allow create: if canCreateGroupMessage(groupId);
+        allow update: if false;
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          resource.data.senderId == request.auth.uid ||
+          (groupExists(groupId) && isGroupModeratorData(getGroupData(groupId)))
+        );
+      }
+
+      match /call_peers/{peerUid} {
+        allow read: if isSignedIn() && (
+          isAdmin() ||
+          (groupExists(groupId) && isGroupMemberData(getGroupData(groupId)))
+        );
+        allow create, update: if isSignedIn() && (
+          isAdmin() ||
+          (
+            request.auth.uid == peerUid &&
+            groupExists(groupId) &&
+            isGroupMemberData(getGroupData(groupId)) &&
+            isValidGroupCallPeer(request.resource.data, peerUid)
+          )
+        );
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          (
+            request.auth.uid == peerUid &&
+            groupExists(groupId) &&
+            isGroupMemberData(getGroupData(groupId))
+          )
+        );
+      }
+
+      match /call_signals/{signalId} {
+        allow read: if isSignedIn() && (
+          isAdmin() ||
+          (
+            groupExists(groupId) &&
+            isGroupMemberData(getGroupData(groupId)) &&
+            (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid)
+          )
+        );
+        allow create: if isSignedIn() &&
+          request.resource.data.fromUid == request.auth.uid &&
+          groupExists(groupId) &&
+          isGroupMemberData(getGroupData(groupId)) &&
+          isValidGroupCallSignal(request.resource.data);
+        allow update: if false;
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          resource.data.toUid == request.auth.uid ||
+          resource.data.fromUid == request.auth.uid
+        );
+      }
     }
 
     function isValidSpaceFields(data) {

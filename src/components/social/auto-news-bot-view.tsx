@@ -116,7 +116,11 @@ export default function AutoNewsBotView() {
   const handleRunAutoNewsBot = async () => {
     setIsGeneratingNews(true);
     try {
-      const res = await fetch('/api/news-reporter', { method: 'POST' });
+      const idToken = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/news-reporter', {
+        method: 'POST',
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+      });
       const data = await res.json();
 
       if (!res.ok || data.error) {

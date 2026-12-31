@@ -4,6 +4,9 @@ import { guardGeminiAiEndpoint } from '@/lib/app-check-server';
 export async function POST(req: NextRequest) {
   const aiGuard = await guardGeminiAiEndpoint(req, 'ai_avatar', 10, 10 * 60 * 1000);
   if (!aiGuard.ok) return aiGuard.response;
+  if (!aiGuard.actorKey.startsWith('uid:')) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
   try {
     const body = await req.json();
     const { name, handle, bio, style, mood } = body;

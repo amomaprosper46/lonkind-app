@@ -13,6 +13,13 @@ import { assertAdultUserForAction } from '@/lib/age-gate-server';
 import { assertSpendingSafeguardsForCoins, recordDailyCoinSpend } from '@/lib/spending-safeguards';
 import { verifySuperAdminRequest } from '@/lib/admin-auth';
 import {
+  computePkPoints,
+  determinePkWinner,
+  isPkDoublePointsActive,
+  type PkBattleState,
+  type PkSide,
+} from '@/lib/pk-battle';
+import {
   checkRateLimit,
   parseStrictPositiveInt,
   RATE_LIMIT_PRESETS,
@@ -32,6 +39,7 @@ const InputSchema = z.object({
   postId: z.string().optional(),
   isCauseDonation: z.boolean().optional(),
   idempotencyKey: z.string().trim().optional(),
+  pkTeam: z.enum(['host1', 'host2']).optional(),
 });
 
 /**
@@ -104,6 +112,7 @@ export async function POST(req: NextRequest) {
       postId,
       isCauseDonation,
       idempotencyKey: clientKey,
+      pkTeam,
     } = parsed.data;
     const coinAmount = validCoinAmount;
     const giftName = parsed.data.giftName ? sanitizePlainText(parsed.data.giftName, 60) : undefined;
@@ -195,8 +204,12 @@ export async function POST(req: NextRequest) {
       }
 
       // Restrict active live stream hosts and co-hosts from self-gifting on their broadcast
+      let activeStreamRef: FirebaseFirestore.DocumentReference | null = null;
+      let nextPkBattle: PkBattleState | null = null;
+      let oppPkStreamRef: FirebaseFirestore.DocumentReference | null = null;
       if (roomId) {
-        const streamDocSnap = await transaction.get(db.collection('streams').doc(roomId));
+        activeStreamRef = db.collection('streams').doc(roomId);
+        const streamDocSnap = await transaction.get(activeStreamRef);
         const legacyCohostSnap = await transaction.get(
           db.collection('live_streams').doc(roomId).collection('cohost_requests').doc(verifiedSenderUid)
         );
@@ -211,6 +224,34 @@ export async function POST(req: NextRequest) {
           (legacyCohostSnap.exists && legacyCohostSnap.data()?.status === 'accepted');
         if (isStageCoHost) {
           throw new Error('COHOST_SELF_GIFT_FORBIDDEN');
+        }
+
+        const curPk = sData.pkBattle as PkBattleState | undefined;
+        if (curPk?.active) {
+          const nowMs = Date.now();
+          if (nowMs >= curPk.endsAtMs) {
+            nextPkBattle = {
+              ...curPk,
+              active: false,
+              winnerSide: determinePkWinner(curPk.host1Score, curPk.host2Score),
+            };
+          } else {
+            const side: PkSide = pkTeam === 'host2' ? 'host2' : 'host1';
+            const pts = computePkPoints(coinAmount, isPkDoublePointsActive(curPk, nowMs));
+            nextPkBattle = {
+              ...curPk,
+              host1Score: side === 'host1' ? curPk.host1Score + pts : curPk.host1Score,
+              host2Score: side === 'host2' ? curPk.host2Score + pts : curPk.host2Score,
+            };
+          }
+          const oppUid = String(curPk.host2Uid || '').replace(/^live_/, '').trim();
+          if (oppUid && oppUid !== 'open_challenger' && `live_${oppUid}` !== roomId) {
+            const candidateRef = db.collection('streams').doc(`live_${oppUid}`);
+            const oppSnap = await transaction.get(candidateRef);
+            if (oppSnap.exists && oppSnap.data()?.status === 'active') {
+              oppPkStreamRef = candidateRef;
+            }
+          }
         }
       }
 
@@ -453,6 +494,21 @@ export async function POST(req: NextRequest) {
         transaction.update(spaceRef, { recentGifts: updatedGifts });
       }
 
+      if (activeStreamRef && nextPkBattle) {
+        transaction.set(
+          activeStreamRef,
+          { pkBattle: nextPkBattle, updatedAt: FieldValue.serverTimestamp() },
+          { merge: true }
+        );
+        if (oppPkStreamRef) {
+          transaction.set(
+            oppPkStreamRef,
+            { pkBattle: nextPkBattle, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        }
+      }
+
       return {
         alreadyProcessed: false,
         journalId,
@@ -460,6 +516,7 @@ export async function POST(req: NextRequest) {
         senderAvatar: senderData.avatarUrl || senderData.photoURL || '',
         senderCoinsAfter,
         receiverDiamondsAfter,
+        pkBattle: nextPkBattle,
       };
     });
 
@@ -548,6 +605,7 @@ export async function POST(req: NextRequest) {
       journalId: txResult.journalId,
       broker: brokerInfo,
       leaderboard: leaderboardUpdate,
+      pkBattle: (txResult as any).pkBattle || null,
       message: txResult.alreadyProcessed
         ? `Idempotent retry acknowledged (${effectiveIdempotencyKey}): no duplicate charge.`
         : `Successfully sent Combo x${effectiveQuantity} (${coinAmount} L total — ${giftName || 'Gift'} ${giftEmoji || '🎁'}). Recipient earned ₦${cashEarningsNaira.toLocaleString()} ($${cashEarningsUSD.toFixed(2)} USD).`,

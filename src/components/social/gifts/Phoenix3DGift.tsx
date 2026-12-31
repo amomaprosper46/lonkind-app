@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { startGiftCinemaAudio } from '@/lib/gift-cinema-audio';
+import { resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
 
 export interface Phoenix3DGiftProps {
   senderName?: string;
@@ -124,7 +125,7 @@ function loadPhoenixRig(): Promise<CanonicalPhoenixRig> {
     const loader = new GLTFLoader();
     cachedPhoenixRigPromise = new Promise<CanonicalPhoenixRig>((resolve, reject) => {
       loader.load(
-        '/gifts/phoenix_bird.glb',
+        resolveLonkindRemoteUrl('/gifts/phoenix_bird.glb'),
         (gltf) => {
           resolve(buildCanonicalPhoenixRig(gltf, 4.2));
         },

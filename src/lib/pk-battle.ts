@@ -24,6 +24,7 @@ export interface PkBattleState {
   endsAtMs: number;
   boosterForced?: boolean;
   winnerSide?: PkSide | 'draw' | null;
+  penaltyText?: string | null;
 }
 
 export const PK_ROUND_PRESETS = [

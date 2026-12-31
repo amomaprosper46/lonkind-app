@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Volume2, VolumeX, Activity, Sparkles, X, RotateCcw } from 'lucide-react';
+import { resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
 
 export interface UniverseGiftPayload {
   giftId: 'lonkind.universe';
@@ -223,20 +224,20 @@ export default function UniverseGift({
       if (!soundEnabledRef.current) return;
       switch (name) {
         case 'DARKNESS':
-          playRealClip('/gifts/audio/universe-impact.mp3', 0.72);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/universe-impact.mp3'), 0.72);
           break;
         case 'BIRTH':
-          playRealClip('/gifts/audio/universe-orchestra.mp3', 0.88);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/universe-orchestra.mp3'), 0.88);
           break;
         case 'EXPLOSION':
-          playRealClip('/gifts/audio/universe-impact.mp3', 0.96);
-          playRealClip('/gifts/audio/crown-fanfare.mp3', 0.75);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/universe-impact.mp3'), 0.96);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/crown-fanfare.mp3'), 0.75);
           break;
         case 'INFINITY':
-          playRealClip('/gifts/audio/diamond-crystal.mp3', 0.72);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/diamond-crystal.mp3'), 0.72);
           break;
         case 'COLLAPSE':
-          playRealClip('/gifts/audio/universe-impact.mp3', 0.65);
+          playRealClip(resolveLonkindRemoteUrl('/gifts/audio/universe-impact.mp3'), 0.65);
           break;
         default:
           break;
@@ -893,7 +894,7 @@ export default function UniverseGift({
       <div className="absolute inset-0 z-[1] pointer-events-none overflow-hidden">
         {/* Nebula & Galaxies Layer */}
         <video
-          src={videoUrl || '/gifts/universe-nebula.mp4'}
+          src={videoUrl || resolveLonkindRemoteUrl('/gifts/universe-nebula.mp4')}
           autoPlay
           loop
           muted
@@ -911,7 +912,7 @@ export default function UniverseGift({
 
         {/* Interstellar Voyage Wormhole Layer */}
         <video
-          src="/gifts/universe-wormhole.mp4"
+          src={resolveLonkindRemoteUrl('/gifts/universe-wormhole.mp4')}
           autoPlay
           loop
           muted
@@ -924,7 +925,7 @@ export default function UniverseGift({
 
         {/* Black Hole & Gravitational Pull Layer */}
         <video
-          src="/gifts/universe-blackhole.mp4"
+          src={resolveLonkindRemoteUrl('/gifts/universe-blackhole.mp4')}
           autoPlay
           loop
           muted
@@ -941,7 +942,7 @@ export default function UniverseGift({
 
         {/* Cosmic Explosion Supernova Layer */}
         <video
-          src="/gifts/universe-supernova.mp4"
+          src={resolveLonkindRemoteUrl('/gifts/universe-supernova.mp4')}
           autoPlay
           loop
           muted

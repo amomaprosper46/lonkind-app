@@ -3,6 +3,7 @@ import {
   fetchPopularPublicPosts,
   fetchPublicCommunitiesDirectory,
   fetchPublicCreatorsDirectory,
+  fetchPublicLiveStreams,
 } from '@/lib/public-discovery-seo';
 
 const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com').replace(/\/$/, '');
@@ -31,16 +32,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/refund-policy`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
   ];
 
-  const [creators, communities, popularPosts] = await Promise.all([
-    fetchPublicCreatorsDirectory(undefined, 80),
-    fetchPublicCommunitiesDirectory(50),
-    fetchPopularPublicPosts(50),
+  const [creators, communities, popularPosts, liveStreams] = await Promise.all([
+    fetchPublicCreatorsDirectory(undefined, 100),
+    fetchPublicCommunitiesDirectory(80),
+    fetchPopularPublicPosts(100),
+    fetchPublicLiveStreams(24),
   ]);
 
   const creatorEntries: MetadataRoute.Sitemap = creators.map((creator) => ({
     url: `${SITE_URL}/profile/${encodeURIComponent(creator.handle)}`,
     lastModified: now,
     changeFrequency: 'daily',
+    priority: 0.75,
+  }));
+
+  const liveEntries: MetadataRoute.Sitemap = liveStreams.map((stream) => ({
+    url: `${SITE_URL}/live/${encodeURIComponent(stream.roomId)}`,
+    lastModified: now,
+    changeFrequency: 'hourly',
     priority: 0.75,
   }));
 
@@ -58,5 +67,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.65,
   }));
 
-  return [...staticRoutes, ...creatorEntries, ...communityEntries, ...postEntries];
+  // Deduplicate by canonical URL so search engines (Google, Bing) never receive duplicate <loc> entries
+  const uniqueByUrl = new Map<string, MetadataRoute.Sitemap[number]>();
+  for (const entry of [
+    ...staticRoutes,
+    ...creatorEntries,
+    ...liveEntries,
+    ...communityEntries,
+    ...postEntries,
+  ]) {
+    if (!uniqueByUrl.has(entry.url)) {
+      uniqueByUrl.set(entry.url, entry);
+    }
+  }
+
+  return Array.from(uniqueByUrl.values());
 }

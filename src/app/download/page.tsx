@@ -18,12 +18,18 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PublicFooter } from '@/components/social/public-footer';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
-const APK_VERSION = '1.3.4';
-const APK_VERSION_CODE = 9;
+const APK_VERSION = '1.3.9';
+const APK_VERSION_CODE = 14;
 const APKPURE_URL = 'https://apkpure.com/lonkind/com.lonkind.app';
 
 const RELEASE_NOTES: Record<string, string> = {
+  '1.3.9': 'Invite-only Groups with creator-protected role & admin controls, group calls, admin-created group messaging boxes, Open CODM native game launcher + fallback UI, and dockable Top/Bottom Square & Rectangle Live mini-player + Android Picture-in-Picture.',
+  '1.3.8': 'Ultra-compressed standalone Android APK: replaced heavy splash & icon PNGs with XML drawables, stripped unused locale tables and duplicate assets while preserving 100% offline-resilient UI & features.',
+  '1.3.7': 'Standalone offline-resilient Android app (bundled local UI independent of live site URL), compressed R8 build, Gaming screen-record auto-arm & frame-1 loopback capture fix, synced 1v1 PK Battles, upgraded photo/video Gallery downloader, and security hardening.',
+  '1.3.6': 'Zero-Lag Gaming Live Engine: per-game profiles (CODM, PUBG, Free Fire, eFootball, MLBB, Roblox), reusable native capture buffers with backpressure frame dropping, 1-tap Open Game launcher, landscape game auto-resize, and zero-drop Camera <-> Game track switching.',
+  '1.3.5': 'Background Gaming Live fix: keeps Android WebView, mic & MediaProjection WebRTC frames streaming cleanly when minimized behind CODM or any game + 1-tap Minimize & Play button.',
   '1.3.4': 'Direct Video Gallery saver (Movies/Lonkind), public post view counts & Author Views Dashboard, Follow social actions, phone-primary sign-up, welcome emails, and top clickable notifications with loud chime & exact-comment jump.',
   '1.3.3': 'Native MediaStore photo/video downloader, instant feed video frame previews, opaque full-screen video & Live playback, instant host-end exit, silent refresh, and support redirect routing.',
   '1.3.2': 'Native Android Gaming Live (MediaProjection phone screen + game audio capture) and real physical front/back camera switching.',
@@ -122,7 +128,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Download Lonkind for Android — Official App',
     description:
-      'Get Lonkind v1.3.3 directly for Android. Watch live streams, go live, chat, send gifts, and connect globally.',
+      `Get Lonkind v${APK_VERSION} directly for Android. Watch live streams, go live, stream games, chat, and connect globally.`,
     url: 'https://lonkind.com/download',
     siteName: 'Lonkind',
     images: [
@@ -169,13 +175,13 @@ export default function DownloadPage() {
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareAppSchema) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(softwareAppSchema) }}
       />
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur-md">
         <div className="container max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
             <Image
-              src="/icon-192x192.png?v=6"
+              src="/icon-192x192.png?v=7"
               alt="Lonkind"
               width={32}
               height={32}
@@ -205,7 +211,7 @@ export default function DownloadPage() {
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <Image
-              src="/icon-192x192.png?v=6"
+              src="/icon-192x192.png?v=7"
               alt="Lonkind App Icon"
               width={72}
               height={72}

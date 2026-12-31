@@ -11,6 +11,13 @@ import {
   DoubleEntryLeg,
 } from '@/lib/ledger';
 import {
+  computePkPoints,
+  determinePkWinner,
+  isPkDoublePointsActive,
+  type PkBattleState,
+  type PkSide,
+} from '@/lib/pk-battle';
+import {
   checkRateLimit,
   parseStrictPositiveInt,
   RATE_LIMIT_PRESETS,
@@ -28,6 +35,7 @@ const SendStreamGiftSchema = z.object({
   quantity: z.number().int().min(1).max(50).default(1),
   comboCount: z.number().int().min(1).max(999).default(1),
   idempotencyKey: z.string().trim().optional(),
+  pkTeam: z.enum(['host1', 'host2']).optional(),
 });
 
 /**
@@ -71,7 +79,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { streamId, hostUid, giftId, giftEmoji, quantity, comboCount, idempotencyKey: clientKey } = parsed.data;
+    const { streamId, hostUid, giftId, giftEmoji, quantity, comboCount, idempotencyKey: clientKey, pkTeam } = parsed.data;
     const unitPrice = parseStrictPositiveInt(parsed.data.price, 10_000_000);
     const safeQuantity = parseStrictPositiveInt(quantity, 50);
     if (unitPrice === null || safeQuantity === null) {
@@ -168,6 +176,37 @@ export async function POST(req: NextRequest) {
           code: 'COHOST_SELF_GIFT_FORBIDDEN',
           message: 'Live stream co-hosts cannot send gifts to themselves while on stage.',
         };
+      }
+
+      // Compute atomic PK Battle score advancement inside the verified gift transaction
+      let nextPkBattle: PkBattleState | null = null;
+      let oppPkStreamRef: FirebaseFirestore.DocumentReference | null = null;
+      const curPk = streamDocData.pkBattle as PkBattleState | undefined;
+      if (curPk?.active) {
+        const nowMs = Date.now();
+        if (nowMs >= curPk.endsAtMs) {
+          nextPkBattle = {
+            ...curPk,
+            active: false,
+            winnerSide: determinePkWinner(curPk.host1Score, curPk.host2Score),
+          };
+        } else {
+          const side: PkSide = pkTeam === 'host2' ? 'host2' : 'host1';
+          const pts = computePkPoints(totalCoins, isPkDoublePointsActive(curPk, nowMs));
+          nextPkBattle = {
+            ...curPk,
+            host1Score: side === 'host1' ? curPk.host1Score + pts : curPk.host1Score,
+            host2Score: side === 'host2' ? curPk.host2Score + pts : curPk.host2Score,
+          };
+        }
+        const oppUid = String(curPk.host2Uid || '').replace(/^live_/, '').trim();
+        if (oppUid && oppUid !== 'open_challenger' && `live_${oppUid}` !== streamId) {
+          const candRef = adminDb.collection('streams').doc(`live_${oppUid}`);
+          const oppSnap = await tx.get(candRef);
+          if (oppSnap.exists && oppSnap.data()?.status === 'active') {
+            oppPkStreamRef = candRef;
+          }
+        }
       }
 
       if (!senderSnap.exists) {
@@ -312,24 +351,28 @@ export async function POST(req: NextRequest) {
         time: FieldValue.serverTimestamp(),
       });
 
-      // 5. Advance `streams/{streamId}.streamGoal.currentAmount` if goal type is COINS
+      // 5. Advance `streams/{streamId}.streamGoal.currentAmount` & atomic PK score
       const streamData = streamSnap.exists ? streamSnap.data() || {} : {};
       const currentGoal = streamData.streamGoal;
+      const streamPatch: Record<string, unknown> = {
+        updatedAt: FieldValue.serverTimestamp(),
+      };
       if (currentGoal && currentGoal.type === 'COINS') {
-        const nextAmount = Number(currentGoal.currentAmount || 0) + totalCoins;
+        streamPatch.streamGoal = {
+          ...currentGoal,
+          currentAmount: Number(currentGoal.currentAmount || 0) + totalCoins,
+        };
+      }
+      if (nextPkBattle) {
+        streamPatch.pkBattle = nextPkBattle;
+      }
+      tx.set(streamRef, streamPatch, { merge: true });
+      if (oppPkStreamRef && nextPkBattle) {
         tx.set(
-          streamRef,
-          {
-            streamGoal: {
-              ...currentGoal,
-              currentAmount: nextAmount,
-            },
-            updatedAt: FieldValue.serverTimestamp(),
-          },
+          oppPkStreamRef,
+          { pkBattle: nextPkBattle, updatedAt: FieldValue.serverTimestamp() },
           { merge: true }
         );
-      } else {
-        tx.set(streamRef, { updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
 
       // 6. Mirror live contributor leaderboard on `live_streams/{streamId}`

@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 import { validateLegitEmail, EMAIL_VALIDATION_ERROR } from '@/lib/gmail-validation';
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitExceededResponse,
+  writeSecurityAuditLog,
+} from '@/lib/security-shield';
 
 /**
  * POST /api/auth/validate-email
@@ -9,6 +15,24 @@ import { validateLegitEmail, EMAIL_VALIDATION_ERROR } from '@/lib/gmail-validati
  */
 export async function POST(req: NextRequest) {
   try {
+    const clientIp = getClientIp(req);
+    const rl = checkRateLimit({
+      namespace: 'auth_validate_email',
+      key: clientIp,
+      maxRequests: 25,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      await writeSecurityAuditLog({
+        action: 'rate_limit_exceeded',
+        ipAddress: clientIp,
+        userAgent: req.headers.get('user-agent') || '',
+        status: 'blocked',
+        details: { endpoint: '/api/auth/validate-email' },
+      }).catch(() => {});
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const body = await req.json().catch(() => null);
     if (!body || typeof body.email !== 'string') {
       return NextResponse.json(

@@ -697,6 +697,12 @@ export default function HomeFeed({
             if (extraSettings?.poll) {
                 postData.poll = extraSettings.poll;
             }
+            if (extraSettings?.isSponsoredPost) {
+                postData.isSponsoredPost = true;
+                if (extraSettings.sponsorName) {
+                    postData.sponsorName = String(extraSettings.sponsorName).trim().slice(0, 60);
+                }
+            }
 
             // ── Auto-index for search ─────────────────────────────────────
             // Extract hashtags (#word) from the post content

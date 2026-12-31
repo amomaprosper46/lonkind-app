@@ -15,7 +15,7 @@ interface MatchedOpponent {
   name: string;
   handle: string;
   avatarUrl?: string;
-  source: 'cohost' | 'match';
+  source: 'cohost' | 'live' | 'match';
 }
 
 interface LivePkLauncherModalProps {
@@ -52,17 +52,34 @@ export default function LivePkLauncherModal({
     setLoadingMatches(true);
     auth.currentUser
       ?.getIdToken()
-      .then((token) =>
-        fetch('/api/creator-matching', {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        })
-      )
-      .then((res) => (res && res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
-        const mutuals: MatchedOpponent[] = Array.isArray(data.mutualMatches)
-          ? data.mutualMatches.map((m: any) => ({
+      .then(async (token) => {
+        if (!token) return;
+        const [matchRes, liveRes] = await Promise.all([
+          fetch('/api/creator-matching', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          }).catch(() => null),
+          fetch('/api/live/pk-battle', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          }).catch(() => null),
+        ]);
+        const matchData = matchRes && matchRes.ok ? await matchRes.json().catch(() => null) : null;
+        const liveData = liveRes && liveRes.ok ? await liveRes.json().catch(() => null) : null;
+        if (cancelled) return;
+
+        const liveOpps: MatchedOpponent[] = Array.isArray(liveData?.liveHosts)
+          ? liveData.liveHosts.map((h: any) => ({
+              uid: String(h.uid || ''),
+              name: String(h.name || 'Live Creator'),
+              handle: '',
+              avatarUrl: String(h.avatarUrl || ''),
+              source: 'live' as const,
+            }))
+          : [];
+
+        const mutuals: MatchedOpponent[] = Array.isArray(matchData?.mutualMatches)
+          ? matchData.mutualMatches.map((m: any) => ({
               uid: String(m.partnerUid || ''),
               name: String(m.partnerName || 'Matched Creator'),
               handle: String(m.partnerHandle || ''),
@@ -70,7 +87,14 @@ export default function LivePkLauncherModal({
               source: 'match' as const,
             }))
           : [];
-        setMatchedCreators(mutuals);
+
+        const combined: MatchedOpponent[] = [];
+        for (const item of [...liveOpps, ...mutuals]) {
+          if (item.uid && !combined.some((x) => x.uid === item.uid)) {
+            combined.push(item);
+          }
+        }
+        setMatchedCreators(combined);
       })
       .catch(() => {})
       .finally(() => {
@@ -263,7 +287,11 @@ export default function LivePkLauncherModal({
                           <div className="text-left">
                             <p className="text-[11px] font-bold text-white leading-tight max-w-[90px] truncate">{opp.name}</p>
                             <p className="text-[9px] text-fuchsia-300 uppercase font-semibold">
-                              {opp.source === 'cohost' ? 'On Stage' : 'Match'}
+                              {opp.source === 'cohost'
+                                ? 'On Stage'
+                                : opp.source === 'live'
+                                ? 'Live Now'
+                                : 'Match'}
                             </p>
                           </div>
                         </button>

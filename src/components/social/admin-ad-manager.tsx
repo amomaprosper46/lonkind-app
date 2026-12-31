@@ -586,6 +586,11 @@ export function AdminAdManager() {
                           <Badge variant="outline" className="text-[10px]">
                             Standing: {camp.publisherAccountStanding || 'Good Standing'}
                           </Badge>
+                          {camp.targetRegion === 'nigeria' && (
+                            <Badge className="bg-sky-500/15 text-sky-500 border border-sky-500/30 text-[10px]">
+                              🇳🇬 Nigeria • ARCON Cert: {camp.arconVettingNumber || 'Pending Check'}
+                            </Badge>
+                          )}
                         </div>
                         <p className="text-xs text-muted-foreground">
                           Package: <strong>{camp.budgetTier}</strong> (

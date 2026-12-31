@@ -236,7 +236,7 @@ export interface NotificationFromUser {
 
 export interface Notification {
     id: string;
-    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started' | 'creator_match' | 'creator_match_interest' | 'admin_broadcast';
+    type: 'friend_request' | 'friend_request_accepted' | 'follow_request_accepted' | 'new_reaction' | 'new_comment' | 'new_message' | 'group_post' | 'group_invite' | 'group_call' | 'new_follower' | 'payout_approved' | 'payout_rejected' | 'scheduled_live_started' | 'creator_match' | 'creator_match_interest' | 'admin_broadcast';
     fromUser?: NotificationFromUser;
     title?: string;
     postId?: string;
@@ -468,6 +468,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
   }, []);
   
   const [selectedPostForComments, setSelectedPostForComments] = useState<Post | null>(null);
+  const [isLiveMinimized, setIsLiveMinimized] = useState(false);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
   const [topBannerAlert, setTopBannerAlert] = useState<{
     id: string;
@@ -902,6 +903,13 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 } else if (latest.type === 'group_post') {
                     title = latest.groupName || 'Group Update';
                     description = `${actor} posted in ${latest.groupName || 'your group'}.`;
+                } else if (latest.type === 'group_invite') {
+                    title = `Group Invite: ${latest.groupName || 'Lonkind Group'}`;
+                    description = latest.message || `${actor} invited you to join a group.`;
+                } else if (latest.type === 'group_call') {
+                    title = `${latest.groupName || 'Group'} Call Live`;
+                    description = latest.message || `${actor} started a group call. Tap to join.`;
+                    category = 'live';
                 } else if (latest.type === 'admin_broadcast') {
                     title = latest.title || `Announcement from ${actor}`;
                     description = (latest.message || '').slice(0, 120) || 'Tap to view the message.';
@@ -1625,7 +1633,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                 return;
             }
 
-            if (nType === 'group_post') {
+            if (nType === 'group_post' || nType === 'group_invite' || nType === 'group_call') {
                 if (groupId) {
                     changeView('group-details', groupId);
                 } else {
@@ -2279,6 +2287,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                                                     {n.type === 'new_follower' && 'started following you.'}
                                                                     {n.type === 'new_message' && `sent you a message: "${n.messageSnippet?.slice(0, 40) || ''}…"`}
                                                                     {n.type === 'group_post' && `posted in ${n.groupName || 'a group'}.`}
+                                                                    {n.type === 'group_invite' && (
+                                                                        <span className="text-primary font-semibold">
+                                                                            invited you to join {n.groupName || 'a group'}. Tap to open.
+                                                                        </span>
+                                                                    )}
+                                                                    {n.type === 'group_call' && (
+                                                                        <span className="text-emerald-400 font-semibold">
+                                                                            started a call in {n.groupName || 'your group'}. Tap to join.
+                                                                        </span>
+                                                                    )}
                                                                     {n.type === 'scheduled_live_started' && (
                                                                         <span className="text-rose-300 font-semibold">
                                                                             is LIVE now: {n.streamTitle || 'Tap to join the broadcast!'} 🔴
@@ -2695,7 +2713,7 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                             />
                         )}
                         {currentView === 'admin' && ((currentUser as any)?.role === 'super_admin' || (currentUser as any)?.isAdmin === true) && <AdminDashboardView />}
-                        {currentView === 'live' && (
+                        {(currentView === 'live' || isLiveMinimized) && (
                             <LiveStreamView
                                 hostUid={(selectedLiveHostUid || currentUser?.uid || '').replace(/^live_/, '')}
                                 userId={currentUser?.uid || ''}
@@ -2704,7 +2722,16 @@ function SocialDashboardInternal({ user, onSignOut }: SocialDashboardProps) {
                                 userAvatar={currentUser?.avatarUrl || ''}
                                 isHost={!selectedLiveHostUid || selectedLiveHostUid.replace(/^live_/, '') === currentUser?.uid}
                                 scheduledStream={selectedScheduledStream}
+                                onMinimizeChange={(minimized) => {
+                                    setIsLiveMinimized(minimized);
+                                    if (minimized && currentView === 'live') {
+                                        changeView('home');
+                                    } else if (!minimized) {
+                                        changeView('live');
+                                    }
+                                }}
                                 onLeave={() => {
+                                    setIsLiveMinimized(false);
                                     setSelectedLiveHostUid(null);
                                     setSelectedScheduledStream(null);
                                     changeView('home');

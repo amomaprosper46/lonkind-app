@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     expiresAt: result.expiresAtIso,
     emailSent: result.emailSent,
     message: result.emailSent
-      ? '6-digit verification code sent to your email and private in-app notifications.'
+      ? '6-digit verification code sent to support@lonkind.com (and admin backup email) plus private in-app notifications.'
       : '6-digit verification code delivered to your private in-app notifications.',
   });
 }

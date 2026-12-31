@@ -1,5 +1,7 @@
 'use client';
 
+import { LONKIND_PUBLIC_ORIGIN, resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
+
 export interface DownloadLonkindMediaParams {
   url: string;
   mediaType: 'image' | 'video';
@@ -19,6 +21,7 @@ interface LonkindMediaSaverPlugin {
     url: string;
     filename: string;
     mimeType: string;
+    mediaType?: 'image' | 'video';
   }) => Promise<{ queued?: boolean; savedToGallery?: boolean; downloadId?: number; filename: string }>;
 }
 
@@ -97,12 +100,22 @@ function drawLonkindWatermark(
   const y = Math.max(8, height - boxH - margin);
   const radius = Math.round(boxH / 2);
 
-  // Pill background with subtle shadow
+  // Pill background with subtle shadow (explicit arc fallback for older Android WebViews)
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
   ctx.shadowBlur = 10;
   ctx.fillStyle = 'rgba(10, 14, 24, 0.74)';
   ctx.beginPath();
-  ctx.roundRect(x, y, boxW, boxH, radius);
+  if (typeof (ctx as any).roundRect === 'function') {
+    (ctx as any).roundRect(x, y, boxW, boxH, radius);
+  } else {
+    const r = Math.min(radius, boxW / 2, boxH / 2);
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + boxW, y, x + boxW, y + boxH, r);
+    ctx.arcTo(x + boxW, y + boxH, x, y + boxH, r);
+    ctx.arcTo(x, y + boxH, x, y, r);
+    ctx.arcTo(x, y, x + boxW, y, r);
+    ctx.closePath();
+  }
   ctx.fill();
 
   ctx.shadowBlur = 0;
@@ -177,6 +190,21 @@ async function fetchMediaBlob(proxyUrl: string, originalUrl: string): Promise<Bl
  * - Videos stream directly via `/api/media/download` (or Android native `DownloadManager` inside APK)
  *   so downloads start immediately without stalling.
  */
+function resolveAbsoluteMediaUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  if (/^http:/i.test(trimmed)) {
+    return trimmed.replace(/^http:/i, 'https:');
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return new URL(trimmed, window.location.origin).toString();
+  }
+  return `https://lonkind.com${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
+
 export async function downloadLonkindMediaWithWatermark({
   url,
   mediaType,
@@ -184,12 +212,14 @@ export async function downloadLonkindMediaWithWatermark({
   postId,
   onStatus,
 }: DownloadLonkindMediaParams): Promise<{ watermarked: boolean; filename: string }> {
+  const resolvedUrl = resolveAbsoluteMediaUrl(url);
   const handleSlug = buildSafeHandleSlug(authorHandle);
   const shortId = String(postId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '').slice(-8);
   const defaultExt = mediaType === 'video' ? 'mp4' : 'jpg';
   const baseName = `Lonkind-${handleSlug}-${shortId}`;
   const filename = `${baseName}.${defaultExt}`;
-  const proxyPath = `/api/media/download?url=${encodeURIComponent(url)}&name=${encodeURIComponent(filename)}`;
+  const proxyPath = `/api/media/download?url=${encodeURIComponent(resolvedUrl)}&name=${encodeURIComponent(filename)}`;
+  const proxyUrl = resolveLonkindRemoteUrl(proxyPath);
   const nativeSaver = getLonkindMediaSaverPlugin();
 
   onStatus?.(
@@ -199,46 +229,91 @@ export async function downloadLonkindMediaWithWatermark({
   );
 
   if (mediaType === 'image') {
-    const rawBlob = await fetchMediaBlob(proxyPath, url);
-    const labeledBlob = await watermarkImageBlob(rawBlob).catch(() => rawBlob);
-
-    if (nativeSaver) {
-      const base64Data = await blobToBase64(labeledBlob);
-      await nativeSaver.saveBase64Media({
-        base64Data,
-        filename,
-        mimeType: 'image/jpeg',
-        mediaType: 'image',
-      });
+    if (resolvedUrl.startsWith('data:image/')) {
+      const dataRes = await fetch(resolvedUrl);
+      const dataBlob = await dataRes.blob();
+      const labeledBlob = await watermarkImageBlob(dataBlob).catch(() => dataBlob);
+      if (nativeSaver) {
+        const base64Data = await blobToBase64(labeledBlob);
+        await nativeSaver.saveBase64Media({
+          base64Data,
+          filename,
+          mimeType: 'image/jpeg',
+          mediaType: 'image',
+        });
+        return { watermarked: true, filename };
+      }
+      triggerBlobDownload(labeledBlob, filename);
       return { watermarked: true, filename };
     }
 
-    triggerBlobDownload(labeledBlob, filename);
-    return { watermarked: true, filename };
+    try {
+      const rawBlob = await fetchMediaBlob(proxyUrl, resolvedUrl);
+      const labeledBlob = await watermarkImageBlob(rawBlob).catch(() => rawBlob);
+
+      if (nativeSaver) {
+        if (labeledBlob.size <= 4 * 1024 * 1024) {
+          const base64Data = await blobToBase64(labeledBlob);
+          await nativeSaver.saveBase64Media({
+            base64Data,
+            filename,
+            mimeType: 'image/jpeg',
+            mediaType: 'image',
+          });
+          return { watermarked: true, filename };
+        }
+        // Oversized photos fall through to native streaming URL saver
+        await nativeSaver.downloadFromUrl({
+          url: resolvedUrl.startsWith('https://') ? resolvedUrl : `${LONKIND_PUBLIC_ORIGIN}${proxyPath}`,
+          filename,
+          mimeType: 'image/jpeg',
+          mediaType: 'image',
+        });
+        return { watermarked: false, filename };
+      }
+
+      triggerBlobDownload(labeledBlob, filename);
+      return { watermarked: true, filename };
+    } catch {
+      if (nativeSaver && resolvedUrl.startsWith('https://')) {
+        await nativeSaver.downloadFromUrl({
+          url: resolvedUrl,
+          filename,
+          mimeType: 'image/jpeg',
+          mediaType: 'image',
+        });
+        return { watermarked: false, filename };
+      }
+      triggerBrowserUrlDownload(proxyUrl, filename, false);
+      return { watermarked: false, filename };
+    }
   }
 
   // Video download directly into Android Gallery (`Movies/Lonkind`) or Web/Mobile browser save
   if (nativeSaver) {
-    const directOrProxyUrl = url.startsWith('https://')
-      ? url
+    const directOrProxyUrl = resolvedUrl.startsWith('https://')
+      ? resolvedUrl
+      : proxyUrl.startsWith('https://')
+      ? proxyUrl
       : typeof window !== 'undefined' && window.location.origin.startsWith('https://')
       ? `${window.location.origin}${proxyPath}`
-      : url;
+      : resolvedUrl;
     await nativeSaver.downloadFromUrl({
       url: directOrProxyUrl,
       filename,
       mimeType: 'video/mp4',
+      mediaType: 'video',
     });
     return { watermarked: false, filename };
   }
 
   // On mobile/desktop browsers: stream through attachment endpoint so OS saves video straight to Downloads/Gallery
   try {
-    const blob = await fetchMediaBlob(proxyPath, url);
+    const blob = await fetchMediaBlob(proxyUrl, resolvedUrl);
     const typedBlob = blob.type?.startsWith('video/') ? blob : new Blob([blob], { type: 'video/mp4' });
     triggerBlobDownload(typedBlob, filename);
   } catch {
-    triggerBrowserUrlDownload(proxyPath, filename, false);
+    triggerBrowserUrlDownload(proxyUrl, filename, false);
   }
   return { watermarked: false, filename };
 }

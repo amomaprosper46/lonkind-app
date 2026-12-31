@@ -234,6 +234,60 @@ export type AdRefundStatus =
 export type AdCampaignKind = 'brand_ad' | 'user_promote';
 export type AdTargetType = 'external' | 'post' | 'live';
 export type AdTargetAudience = '18+' | '21+';
+export type AdTargetRegion = 'global' | 'nigeria';
+
+export const AD_TARGET_REGIONS: { id: AdTargetRegion; label: string; hint: string }[] = [
+  {
+    id: 'global',
+    label: 'Global / Outside Nigeria',
+    hint: 'Standard Lonkind international ad safety & disclosure rules.',
+  },
+  {
+    id: 'nigeria',
+    label: 'Nigeria (ARCON / ASP Rules)',
+    hint: 'Requires ARCON / Advertising Standards Panel compliance & clear Sponsored labeling.',
+  },
+];
+
+export function sanitizeArconVettingCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-\/_.]/g, '')
+    .slice(0, 40);
+  return cleaned.length >= 3 ? cleaned : null;
+}
+
+export function evaluateNigeriaArconPolicy(input: {
+  targetRegion?: AdTargetRegion | null;
+  arconVettingNumber?: string | null;
+  arconComplianceConfirmed?: boolean;
+  ctaLabel?: string;
+  budgetUsd?: number;
+}): { decision: 'pass' | 'escalated_admin' | 'auto_rejected'; summary?: string } {
+  if (input.targetRegion !== 'nigeria') {
+    return { decision: 'pass' };
+  }
+  if (input.arconComplianceConfirmed === false) {
+    return {
+      decision: 'auto_rejected',
+      summary: 'Nigeria-targeted promotions require ARCON / ASP compliance and Sponsored disclosure confirmation.',
+    };
+  }
+  const cleanArcon = sanitizeArconVettingCode(input.arconVettingNumber);
+  const isCommercialPromoCta = /^(shop now|visit site|learn more)$/i.test(
+    String(input.ctaLabel || '').trim()
+  );
+  if (!cleanArcon && (Number(input.budgetUsd || 0) >= 10 || isCommercialPromoCta)) {
+    return {
+      decision: 'escalated_admin',
+      summary:
+        'Nigeria-targeted commercial promotion without ARCON/ASP vetting certificate queued for compliance review.',
+    };
+  }
+  return { decision: 'pass' };
+}
 
 export interface AdRevenueLedgerEntry {
   id: string;
@@ -310,6 +364,9 @@ export interface AdCampaign {
   autoReviewDecision?: 'auto_approved' | 'escalated_admin' | 'auto_rejected' | null;
   autoReviewConfidence?: number | null;
   autoReviewSummary?: string | null;
+  targetRegion?: AdTargetRegion;
+  arconVettingNumber?: string | null;
+  arconComplianceConfirmed?: boolean;
   createdAt: string | null;
   expiresAt: string | null;
 }

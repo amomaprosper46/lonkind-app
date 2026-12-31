@@ -39,10 +39,12 @@ import { safeErrorMessage } from '@/utils/safeErrorMessage';
 import {
   AD_CURRENCY_RATES_FROM_USD,
   AD_INTEREST_CATEGORIES,
+  AD_TARGET_REGIONS,
   AD_VIEWS_PER_USD,
   calculateCustomAdPlan,
   convertUsdToAdCurrency,
   formatAdCurrency,
+  type AdTargetRegion,
   MAX_CUSTOM_AD_BUDGET_USD,
   MIN_CUSTOM_AD_BUDGET_USD,
   type AdCampaign,
@@ -89,6 +91,9 @@ export function PromoteDialog({
     target?.mediaType === 'video' ? 'Watch Now' : 'View Post'
   );
   const [interestCategories, setInterestCategories] = useState<AdInterestCategory[]>([]);
+  const [targetRegion, setTargetRegion] = useState<AdTargetRegion>('global');
+  const [arconVettingNumber, setArconVettingNumber] = useState('');
+  const [arconComplianceConfirmed, setArconComplianceConfirmed] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
   const [insufficientError, setInsufficientError] = useState<{
     requiredUsd: number;
@@ -111,6 +116,9 @@ export function PromoteDialog({
       );
       setCtaLabel(target.mediaType === 'video' ? 'Watch Now' : 'View Post');
       setInterestCategories([]);
+      setTargetRegion(currency === 'NGN' ? 'nigeria' : 'global');
+      setArconVettingNumber('');
+      setArconComplianceConfirmed(false);
       setInsufficientError(null);
 
       const initCredit = Number(Number(target.userAdCreditUsd || 0).toFixed(2));
@@ -273,6 +281,9 @@ export function PromoteDialog({
             mediaType: target.mediaType || 'image',
             ctaLabel,
             interestCategories,
+            targetRegion,
+            arconVettingNumber: arconVettingNumber.trim() || null,
+            arconComplianceConfirmed: targetRegion === 'nigeria' ? arconComplianceConfirmed : true,
           }),
         });
 
@@ -307,6 +318,9 @@ export function PromoteDialog({
           mediaType: target.mediaType || 'image',
           ctaLabel,
           interestCategories,
+          targetRegion,
+          arconVettingNumber: arconVettingNumber.trim() || null,
+          arconComplianceConfirmed: targetRegion === 'nigeria' ? arconComplianceConfirmed : true,
         }),
       });
 
@@ -590,6 +604,70 @@ export function PromoteDialog({
             </div>
           </div>
 
+          {/* Target Region & ARCON Compliance (Nigeria Ads) */}
+          <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Target Market &amp; Ad Compliance
+              </Label>
+              <div className="flex items-center gap-1.5">
+                {AD_TARGET_REGIONS.map((region) => {
+                  const active = targetRegion === region.id;
+                  return (
+                    <button
+                      key={region.id}
+                      type="button"
+                      onClick={() => setTargetRegion(region.id)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors',
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                          : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                      )}
+                    >
+                      {region.id === 'nigeria' ? '🇳🇬 Nigeria' : '🌍 Global'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {targetRegion === 'nigeria' && (
+              <div className="space-y-2 pt-1 border-t border-border/50">
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
+                  Paid ads directed at Nigerian audiences are subject to{' '}
+                  <strong>ARCON / Advertising Standards Panel (ASP)</strong> vetting and mandatory{' '}
+                  <strong>Sponsored</strong> disclosure labeling.
+                </p>
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold">
+                    ARCON / ASP Vetting Certificate No. (Recommended for brands)
+                  </Label>
+                  <Input
+                    value={arconVettingNumber}
+                    onChange={(e) => setArconVettingNumber(e.target.value)}
+                    placeholder="e.g. ASP/2026/00123 (or leave blank for admin check)"
+                    maxLength={40}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={arconComplianceConfirmed}
+                    onChange={(e) => setArconComplianceConfirmed(e.target.checked)}
+                    className="mt-0.5 rounded border-border"
+                  />
+                  <span>
+                    I confirm this promotion complies with Nigeria{' '}
+                    <strong className="text-foreground">ARCON / ASP</strong> ad rules and carries clear{' '}
+                    <strong className="text-foreground">Sponsored</strong> labeling.
+                  </span>
+                </label>
+              </div>
+            )}
+          </div>
+
           {/* Sponsored Preview */}
           <div className="space-y-1.5">
             <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -647,7 +725,12 @@ export function PromoteDialog({
           <Button
             type="button"
             onClick={handleLaunch}
-            disabled={isLaunching || lacksCredit || !headline.trim()}
+            disabled={
+              isLaunching ||
+              lacksCredit ||
+              !headline.trim() ||
+              (targetRegion === 'nigeria' && !arconComplianceConfirmed)
+            }
             className="w-full h-11 rounded-xl font-bold gap-2"
           >
             {isLaunching ? (

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateRealFullName } from '@/lib/real-name-validation';
+import { checkRateLimit, getClientIp, rateLimitExceededResponse } from '@/lib/security-shield';
 
 /**
  * Server-side Real-Name Validation endpoint for Signup.
@@ -8,6 +9,17 @@ import { validateRealFullName } from '@/lib/real-name-validation';
  */
 export async function POST(req: NextRequest) {
   try {
+    const clientIp = getClientIp(req);
+    const rl = checkRateLimit({
+      namespace: 'auth_validate_name',
+      key: clientIp,
+      maxRequests: 30,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl.retryAfterSeconds);
+    }
+
     const body = await req.json().catch(() => null);
     if (!body || typeof body.name !== 'string') {
       return NextResponse.json(

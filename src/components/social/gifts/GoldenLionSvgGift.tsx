@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Volume2, VolumeX, X } from 'lucide-react';
+import { resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
 
 export interface GoldenLionSvgGiftProps {
   senderName: string;
@@ -204,8 +205,8 @@ export default function GoldenLionSvgGift({
       timers.push(id);
     };
 
-    playClip('/gifts/audio/lion-growl.mp3', 80, 0.88);
-    playClip('/gifts/audio/lion-roar.mp3', 1050, 0.98);
+    playClip(resolveLonkindRemoteUrl('/gifts/audio/lion-growl.mp3'), 80, 0.88);
+    playClip(resolveLonkindRemoteUrl('/gifts/audio/lion-roar.mp3'), 1050, 0.98);
 
     return () => {
       timers.forEach((t) => window.clearTimeout(t));

@@ -216,6 +216,17 @@ export default function TermsPage() {
               follower-selling, scams, adult content, misleading financial claims, or unverified
               medical claims are strictly prohibited.
             </p>
+            <p>
+              <strong className="text-foreground">Sponsored Disclosure &amp; Nigeria ARCON Compliance:</strong>{' '}
+              Creators publishing paid brand partnerships or sponsored promotions must enable
+              Lonkind&apos;s{' '}
+              <strong className="text-foreground">Paid Partnership / Sponsored</strong> label. Paid
+              advertisements directed at audiences in Nigeria must comply with{' '}
+              <strong className="text-foreground">
+                ARCON (Advertising Regulatory Council of Nigeria) / Advertising Standards Panel (ASP)
+              </strong>{' '}
+              pre-exposure vetting and clear advertising disclosure laws.
+            </p>
           </CardContent>
         </Card>
 

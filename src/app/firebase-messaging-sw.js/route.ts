@@ -34,8 +34,8 @@ messaging.onBackgroundMessage((payload) => {
   const data = payload?.data || {};
   const notificationOptions = {
     body: payload?.notification?.body || data.body || '',
-    icon: '/logo.png?v=6',
-    badge: '/logo.png?v=6',
+    icon: '/logo.png?v=7',
+    badge: '/logo.png?v=7',
     vibrate: [150, 75, 150],
     tag: data.notificationId || data.type || 'lonkind-alert',
     renotify: true,

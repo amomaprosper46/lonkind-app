@@ -42,7 +42,7 @@ export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser, o
     const handleCreateGroup = async (values: z.infer<typeof groupSchema>) => {
         setIsCreating(true);
         try {
-            // Save to Firestore from the client using the authenticated user
+            // Save to Firestore from the client using the authenticated user (invite-only by default)
             const groupsCollectionRef = collection(db, 'groups');
             const createdDoc = await addDoc(groupsCollectionRef, {
                 name: values.name,
@@ -50,6 +50,12 @@ export default function CreateGroupDialog({ isOpen, onOpenChange, currentUser, o
                 coverUrl: 'https://placehold.co/800x400?text=New+Group',
                 createdAt: serverTimestamp(),
                 createdBy: currentUser.uid,
+                admins: [currentUser.uid],
+                moderators: [],
+                writePermission: 'everyone',
+                messagingBoxCreated: false,
+                isPrivate: true,
+                activeCall: null,
                 memberCount: 1,
                 members: [currentUser.uid],
             });

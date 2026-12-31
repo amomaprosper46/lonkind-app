@@ -1,6 +1,10 @@
 # Build signed Lonkind Android APK release while preserving all previous versions
-# Keeps public/downloads/releases/Lonkind-v<version>.apk AND updates public/downloads/lonkind.apk
-# Strips downloads/*.apk from Android assets so APK size stays ~4 MB.
+# Bundles local static web assets into android/app/src/main/assets/public (standalone APK),
+# compresses via Android R8 + asset stripping, and updates public/downloads/lonkind.apk.
+
+param(
+    [switch]$SkipWebBundle
+)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -10,9 +14,32 @@ $gradleText = Get-Content -Raw -Path (Join-Path $repoRoot 'android\app\build.gra
 $versionName = if ($gradleText -match 'versionName\s+"([^"]+)"') { $Matches[1] } else { '1.3.1' }
 $versionCode = if ($gradleText -match 'versionCode\s+(\d+)') { $Matches[1] } else { '6' }
 
-$assetsDownloads = Join-Path $repoRoot 'android\app\src\main\assets\public\downloads'
-if (Test-Path $assetsDownloads) {
-    Remove-Item -Recurse -Force $assetsDownloads
+if (-not $SkipWebBundle) {
+    Write-Host "Building compressed standalone Capacitor web bundle..."
+    & cmd /c "node scripts\build-capacitor-bundle.mjs"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Standalone Capacitor bundle build failed with exit code $LASTEXITCODE"
+    }
+}
+
+$indexHtml = Join-Path $repoRoot 'android\app\src\main\assets\public\index.html'
+if (!(Test-Path $indexHtml)) {
+    throw "Missing standalone web entry at $indexHtml. Run 'npm run capacitor:bundle' first."
+}
+
+foreach ($bloatRel in @(
+    'android\app\src\main\assets\public\downloads',
+    'android\app\src\main\assets\public\gifts',
+    'android\app\src\main\assets\public\og-banner.png',
+    'android\app\src\main\assets\public\logo (2).png',
+    'android\app\src\main\assets\public\icon-512x512.png',
+    'android\app\src\main\assets\public\icon.png',
+    'android\app\src\main\assets\public\apple-icon.png'
+)) {
+    $bloatPath = Join-Path $repoRoot $bloatRel
+    if (Test-Path $bloatPath) {
+        Remove-Item -Recurse -Force $bloatPath
+    }
 }
 
 $releasesDir = Join-Path $repoRoot 'public\downloads\releases'

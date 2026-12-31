@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { PublicNavHeader } from '@/components/social/public-nav-header';
 import { PublicFooter } from '@/components/social/public-footer';
 import { fetchPublicCreatorsDirectory } from '@/lib/public-discovery-seo';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 export const revalidate = 120;
 
@@ -62,7 +63,7 @@ export default async function CreatorsDirectoryPage({ searchParams }: CreatorsPa
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <PublicNavHeader active="creators" />
 
@@ -102,6 +103,31 @@ export default async function CreatorsDirectoryPage({ searchParams }: CreatorsPa
               Search Creators
             </Button>
           </form>
+
+          {/* Nigeria & African Creator Local Payout Highlight */}
+          <Card className="border-emerald-500/35 bg-emerald-500/5 mt-4">
+            <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  🇳🇬 Built for Nigerian &amp; African Creators — Direct Local Bank Payouts
+                </p>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  Unlike platforms where Creator Rewards &amp; Shop aren&apos;t available in Nigeria, Lonkind lets Nigerian creators earn{' '}
+                  <strong className="text-foreground">75%–80% on Live Gifts</strong>,{' '}
+                  <strong className="text-foreground">80% on VIP Subscriptions</strong>, and{' '}
+                  <strong className="text-foreground">90% on Marketplace sales</strong> — and withdraw in{' '}
+                  <strong className="text-foreground">Naira (₦ NGN at ₦15/Diamond)</strong> straight to your Nigerian NUBAN bank account via Paystack &amp; Flutterwave.
+                </p>
+              </div>
+              <Link
+                href="/signup"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 text-xs sm:text-sm font-extrabold shrink-0 shadow"
+              >
+                Start Earning in NGN
+                <ArrowUpRight className="h-4 w-4" />
+              </Link>
+            </CardContent>
+          </Card>
         </section>
 
         {creators.length === 0 ? (

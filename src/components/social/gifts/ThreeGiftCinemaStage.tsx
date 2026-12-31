@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { AdaptiveQualityProfile } from '@/lib/gift-quality-profile';
 import type { ChoreographyAct, GiftVisualSpec } from '@/lib/gift-animation-manifest';
+import { resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
 
 export interface ThreeGiftCinemaStageProps {
   giftId: string;
@@ -31,7 +32,7 @@ function loadRoyalCrownGlb(): Promise<THREE.Group | null> {
     cachedCrownGlbPromise = new Promise((resolve) => {
       const loader = new GLTFLoader();
       loader.load(
-        '/gifts/golden_crown.glb',
+        resolveLonkindRemoteUrl('/gifts/golden_crown.glb'),
         (gltf) => resolve(gltf.scene),
         undefined,
         () => resolve(null)

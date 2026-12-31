@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { getLiveRoomId } from '@/lib/zego';
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, limit, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, increment } from 'firebase/firestore';
-import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock, MoreHorizontal, Flag, HelpCircle } from 'lucide-react';
+import { Send, MessageSquare, Gift, X, Sparkles, Eye, Power, Loader2, Heart, Video, VideoOff, Mic, MicOff, Radio, Flame, Music, Gamepad2, Check, Layers, Trophy, Target, Pin, PinOff, Crown, RefreshCw, Volume2, VolumeX, Share2, BarChart3, Users, UserPlus, UserMinus, Scissors, ShieldCheck, ShieldAlert, Store, Swords, Minimize2, Maximize2, Sliders, Wifi, Clock, MoreHorizontal, Flag, HelpCircle, ArrowUp, ArrowDown, Square, RectangleHorizontal, PictureInPicture2 } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -84,7 +84,22 @@ import { useGiftQueueManager } from '@/lib/gift-queue-manager';
 import { useGiftTapBatcherAndOutbox } from '@/lib/gift-batch-outbox';
 import { stopLonkindAiSpeech } from '@/lib/lonkind-ai-voice';
 import { flipActiveCameraTrack } from '@/lib/camera-flip';
-import { startGameLiveCaptureStream, type GameCaptureSession } from '@/lib/android-game-capture';
+import {
+  startGameLiveCaptureStream,
+  minimizeAppForGame,
+  launchGameOrMinimize,
+  buildAndroidGameIntentUri,
+  applyGameWebRtcEncoding,
+  syncAndroidLivePipState,
+  enterAndroidLivePip,
+  getGameCaptureSupport,
+  type GameCaptureSession,
+} from '@/lib/android-game-capture';
+import {
+  resolveGameCaptureConfig,
+  GAME_PERFORMANCE_TIER_META,
+  type GamePerformanceTier,
+} from '@/lib/game-streaming-profiles';
 import {
   computePkHost1BarPercent,
   formatPkClock,
@@ -334,6 +349,7 @@ interface LiveStreamViewProps {
   isGuest?: boolean;
   onRequireAuth?: () => void;
   scheduledStream?: ScheduledStreamDoc | null;
+  onMinimizeChange?: (minimized: boolean) => void;
 }
 
 export function playLonkindSoundEffect(type: 'applause' | 'cheer' | 'airhorn' | 'fanfare' | 'bell' | 'dragon_roar') {
@@ -476,6 +492,7 @@ function LiveStreamViewInner({
   isGuest = false,
   onRequireAuth,
   scheduledStream = null,
+  onMinimizeChange,
 }: LiveStreamViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -572,8 +589,20 @@ function LiveStreamViewInner({
   const [streamCategory, setStreamCategory] = useState<'chat' | 'music' | 'gaming' | 'creative' | 'lifestyle'>('chat');
   const [streamMode, setStreamMode] = useState<'video' | 'audio'>('video');
   const [videoSourceMode, setVideoSourceMode] = useState<'camera' | 'game_screen'>('camera');
+  const [selectedGameId, setSelectedGameId] = useState<string>('codm');
+  const [customGameName, setCustomGameName] = useState<string>('');
+  const [gameQualityTier, setGameQualityTier] = useState<GamePerformanceTier>('zero_lag');
   const [includeGameAudio, setIncludeGameAudio] = useState<boolean>(true);
   const gameCaptureSessionRef = useRef<GameCaptureSession | null>(null);
+  const resolvedGameConfig = resolveGameCaptureConfig({
+    gameId: selectedGameId,
+    customGameName,
+    tier: gameQualityTier,
+  });
+  const videoSourceModeRef = useRef<'camera' | 'game_screen'>(videoSourceMode);
+  const resolvedGameConfigRef = useRef(resolvedGameConfig);
+  videoSourceModeRef.current = videoSourceMode;
+  resolvedGameConfigRef.current = resolvedGameConfig;
   const [isCameraEnabled, setIsCameraEnabled] = useState(true);
   const [isMicEnabled, setIsMicEnabled] = useState(true);
   const [streamVisibility, setStreamVisibility] = useState<'public' | 'followers'>('public');
@@ -588,8 +617,22 @@ function LiveStreamViewInner({
   const [isPinShopDrawerOpen, setIsPinShopDrawerOpen] = useState(false);
   const [isStudioToolsOpen, setIsStudioToolsOpen] = useState(false);
   const [isLiveToolsSheetOpen, setIsLiveToolsSheetOpen] = useState(false);
+  const [isGameLaunchHelperOpen, setIsGameLaunchHelperOpen] = useState(false);
   const [isReportLiveOpen, setIsReportLiveOpen] = useState(false);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
+  const [miniPlayerPosition, setMiniPlayerPosition] = useState<'top' | 'bottom'>('bottom');
+  const [miniPlayerShape, setMiniPlayerShape] = useState<'square' | 'rect'>('rect');
+  const toggleMiniPlayer = (next: boolean) => {
+    setIsMiniPlayer(next);
+    onMinimizeChange?.(next);
+  };
+  useEffect(() => {
+    const liveActive = hasStartedLive || !isHost;
+    void syncAndroidLivePipState(liveActive, miniPlayerShape);
+    return () => {
+      void syncAndroidLivePipState(false, miniPlayerShape);
+    };
+  }, [hasStartedLive, isHost, miniPlayerShape]);
   const [ringLightLevel, setRingLightLevel] = useState<0 | 1 | 2 | 3>(0);
   const [mirrorFrontCamera, setMirrorFrontCamera] = useState(true);
   const [slowModeSeconds, setSlowModeSeconds] = useState<SlowModeSeconds>(0);
@@ -777,6 +820,13 @@ function LiveStreamViewInner({
         return;
       }
 
+      if (videoSourceMode === 'game_screen') {
+        if (localVideoRef.current) {
+          localVideoRef.current.play().catch(() => {});
+        }
+        return;
+      }
+
       const existing = localStreamRef.current;
       const tracks = existing ? existing.getTracks() : [];
       const needsRecovery =
@@ -912,6 +962,7 @@ function LiveStreamViewInner({
   const [isPkModalOpen, setIsPkModalOpen] = useState<boolean>(false);
   const [pkWheelSpinning, setPkWheelSpinning] = useState<boolean>(false);
   const [selectedPenalty, setSelectedPenalty] = useState<string | null>(null);
+  const endingPkBattleIdRef = useRef<string>('');
   const isPkBoosterActive = syncedPkBattle
     ? isPkDoublePointsActive(syncedPkBattle)
     : pkBattleScore.active && pkTimeLeft > 0 && pkTimeLeft <= 60;
@@ -934,6 +985,11 @@ function LiveStreamViewInner({
           host2Score: Number(pk.host2Score || 0),
         });
         setPkTimeLeft(getPkRemainingSeconds(pk));
+        if (pk.penaltyText) {
+          setSelectedPenalty(pk.penaltyText);
+        } else if (pk.active && !pk.penaltyText) {
+          setSelectedPenalty(null);
+        }
 
         if (!pk.active && pk.winnerSide && pk.battleId && pk.battleId !== lastCompletedBattleId) {
           lastCompletedBattleId = pk.battleId;
@@ -996,6 +1052,24 @@ function LiveStreamViewInner({
         }
         if (!isHost && (d.streamMode === 'video' || d.streamMode === 'audio')) {
           setStreamMode(d.streamMode);
+        }
+        if (!isHost) {
+          if (d.videoSourceMode === 'game_screen' || d.videoSourceMode === 'camera') {
+            setVideoSourceMode(d.videoSourceMode);
+          }
+          if (typeof d.gameId === 'string' && d.gameId) {
+            setSelectedGameId(d.gameId);
+          }
+          if (typeof d.gameName === 'string' && d.gameName) {
+            setCustomGameName(d.gameName);
+          }
+          if (
+            d.gameQualityTier === 'zero_lag' ||
+            d.gameQualityTier === 'balanced' ||
+            d.gameQualityTier === 'hd'
+          ) {
+            setGameQualityTier(d.gameQualityTier);
+          }
         }
       },
       () => {}
@@ -1125,7 +1199,13 @@ function LiveStreamViewInner({
       if (syncedPkBattle?.active) {
         const rem = getPkRemainingSeconds(syncedPkBattle);
         setPkTimeLeft(rem);
-        if (rem <= 0 && isHost) {
+        if (
+          rem <= 0 &&
+          isHost &&
+          syncedPkBattle.battleId &&
+          endingPkBattleIdRef.current !== syncedPkBattle.battleId
+        ) {
+          endingPkBattleIdRef.current = syncedPkBattle.battleId;
           auth.currentUser
             ?.getIdToken()
             .then((token) =>
@@ -1138,7 +1218,9 @@ function LiveStreamViewInner({
                 body: JSON.stringify({ streamId: roomId, action: 'end' }),
               })
             )
-            .catch(() => {});
+            .catch(() => {
+              endingPkBattleIdRef.current = '';
+            });
         }
       } else {
         setPkTimeLeft((prev) => {
@@ -1165,7 +1247,7 @@ function LiveStreamViewInner({
     setPkWheelSpinning(true);
     setSelectedPenalty(null);
     playLonkindSoundEffect('cheer');
-    setTimeout(() => {
+      setTimeout(() => {
       const winnerPenalty = PK_PENALTIES[Math.floor(Math.random() * PK_PENALTIES.length)];
       setSelectedPenalty(winnerPenalty);
       setPkWheelSpinning(false);
@@ -1177,6 +1259,27 @@ function LiveStreamViewInner({
           origin: { y: 0.5 },
         });
       } catch (_) {}
+      if (isHost && syncedPkBattle?.battleId && roomId) {
+        auth.currentUser
+          ?.getIdToken()
+          .then((token) =>
+            token
+              ? fetch('/api/live/pk-battle', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({
+                    streamId: roomId,
+                    action: 'set_penalty',
+                    penaltyText: winnerPenalty,
+                  }),
+                })
+              : null
+          )
+          .catch(() => {});
+      }
     }, 2200);
   };
 
@@ -1335,9 +1438,14 @@ function LiveStreamViewInner({
         hostUid: actualHostUid,
         hostName: validUserName,
         hostAvatar: userAvatar || '',
+        title: streamTitle || `${validUserName}'s Live Stream`,
         streamTitle: streamTitle || `${validUserName}'s Live Stream`,
         category: streamCategory,
         streamMode: streamMode,
+        videoSourceMode,
+        gameId: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameId : null,
+        gameName: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameName : null,
+        gameQualityTier: videoSourceMode === 'game_screen' ? resolvedGameConfig.tier : null,
         visibility: streamVisibility,
         allowChat,
         allowGifts,
@@ -1746,6 +1854,7 @@ function LiveStreamViewInner({
     senderId: validUserId,
     senderName: validUserName,
     senderAvatar: userAvatar,
+    pkTeam: pkBattleScore.active ? pkGiftTeam : undefined,
     getIdToken: async () => auth.currentUser?.getIdToken(),
     onBatchCommitted: async (item, serverData) => {
       if (serverData?.leaderboard || serverData?.topContributors) {
@@ -1802,31 +1911,21 @@ function LiveStreamViewInner({
         }).catch(() => {});
       }
 
-      const pkPointsEarned = isPkBoosterActive ? item.totalCoins * 2 : item.totalCoins;
-      if (syncedPkBattle?.active || pkBattleScore.active) {
+      if (serverData?.pkBattle) {
+        const nextPk = serverData.pkBattle as PkBattleState;
+        setSyncedPkBattle(nextPk);
+        setPkBattleScore({
+          active: Boolean(nextPk.active),
+          host1Score: Number(nextPk.host1Score || 0),
+          host2Score: Number(nextPk.host2Score || 0),
+        });
+      } else if (syncedPkBattle?.active || pkBattleScore.active) {
+        const pkPointsEarned = isPkBoosterActive ? item.totalCoins * 2 : item.totalCoins;
         setPkBattleScore((prev) => ({
           ...prev,
           host1Score: pkGiftTeam === 'host1' ? prev.host1Score + pkPointsEarned : prev.host1Score,
           host2Score: pkGiftTeam === 'host2' ? prev.host2Score + pkPointsEarned : prev.host2Score,
         }));
-        auth.currentUser
-          ?.getIdToken()
-          .then((token) =>
-            fetch('/api/live/pk-battle', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                streamId: roomId,
-                action: 'add_points',
-                side: pkGiftTeam,
-                coins: item.totalCoins,
-              }),
-            })
-          )
-          .catch(() => {});
       }
 
       toast({
@@ -2113,6 +2212,134 @@ function LiveStreamViewInner({
     }
   };
 
+  const isSwitchingSourceRef = useRef(false);
+
+  const switchVideoSourceMode = async (nextMode: 'camera' | 'game_screen') => {
+    if (!isHost || isSwitchingSourceRef.current || nextMode === videoSourceModeRef.current) return;
+    isSwitchingSourceRef.current = true;
+    try {
+      let nextStream: MediaStream;
+      let nextGameSession: GameCaptureSession | null = null;
+
+      if (nextMode === 'game_screen') {
+        if (isMicEnabled) {
+          await requestLonkindPermission('microphone', {
+            contextLabel: 'Gaming Live Microphone',
+            bypassIfPreApproved: true,
+          }).catch(() => {});
+        }
+        const cfg = resolvedGameConfigRef.current;
+        nextGameSession = await startGameLiveCaptureStream({
+          includeMic: isMicEnabled,
+          includeGameAudio,
+          maxLongEdge: cfg.maxLongEdge,
+          targetFps: cfg.targetFps,
+          jpegQuality: cfg.jpegQuality,
+          gameName: cfg.shortName,
+          onEnded: () => {
+            toast({
+              title: 'Game screen share paused',
+              description: 'Screen capture ended. You can switch to camera or end live.',
+            });
+          },
+        });
+        nextStream = nextGameSession.stream;
+      } else {
+        const perm = await requestLonkindPermission('camera_microphone', {
+          contextLabel: 'Switch to Camera',
+          bypassIfPreApproved: true,
+        });
+        if (!perm.allowed) {
+          return;
+        }
+        nextStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: cameraFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: true,
+        });
+      }
+
+      // Stop old capture/camera only AFTER the replacement stream is ready
+      const prevGameSession = gameCaptureSessionRef.current;
+      const prevStream = localStreamRef.current;
+      gameCaptureSessionRef.current = nextGameSession;
+
+      nextStream.getAudioTracks().forEach((t) => {
+        t.enabled = isMicEnabled;
+      });
+      nextStream.getVideoTracks().forEach((t) => {
+        t.enabled = isCameraEnabled;
+      });
+
+      localStreamRef.current = nextStream;
+      setActiveBroadcastStream(nextStream);
+      setVideoSourceMode(nextMode);
+      videoSourceModeRef.current = nextMode;
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = nextStream;
+        localVideoRef.current.play().catch(() => {});
+      }
+
+      const nextVideo = nextStream.getVideoTracks()[0];
+      const nextAudio = nextStream.getAudioTracks()[0];
+      const cfg = resolvedGameConfigRef.current;
+
+      hostPeersRef.current.forEach(({ pc }) => {
+        pc.getSenders().forEach((sender) => {
+          if (sender.track?.kind === 'video' && nextVideo) {
+            sender.replaceTrack(nextVideo).catch(() => {});
+          } else if (sender.track?.kind === 'audio' && nextAudio) {
+            sender.replaceTrack(nextAudio).catch(() => {});
+          }
+        });
+        if (nextMode === 'game_screen') {
+          void applyGameWebRtcEncoding(pc, {
+            maxVideoBitrateBps: cfg.maxVideoBitrateBps,
+            maxFramerate: cfg.targetFps,
+            degradationPreference: 'maintain-framerate',
+          });
+        }
+      });
+
+      prevStream?.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
+      if (prevGameSession && prevGameSession !== nextGameSession) {
+        prevGameSession.stop().catch(() => {});
+      }
+
+      if (roomId) {
+        const updatePayload = {
+          videoSourceMode: nextMode,
+          gameId: nextMode === 'game_screen' ? cfg.gameId : null,
+          gameName: nextMode === 'game_screen' ? cfg.gameName : null,
+          gameQualityTier: nextMode === 'game_screen' ? cfg.tier : null,
+          updatedAt: serverTimestamp(),
+        };
+        setDoc(doc(db, 'streams', roomId), updatePayload, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'live_streams', roomId), updatePayload, { merge: true }).catch(() => {});
+      }
+
+      toast({
+        title: nextMode === 'game_screen' ? `🎮 ${cfg.shortName} Screen Live Active` : '🎥 Switched to Camera',
+        description:
+          nextMode === 'game_screen'
+            ? `Zero-drop switch active. Tap "Open ${cfg.shortName}" to jump straight into your game.`
+            : 'Live viewers switched seamlessly to your camera without disconnecting.',
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: nextMode === 'game_screen' ? 'Screen Share Unavailable' : 'Camera Switch Failed',
+        description: err?.message || 'Could not switch broadcast source right now.',
+      });
+    } finally {
+      isSwitchingSourceRef.current = false;
+    }
+  };
+
   // Native WebRTC Live Stream Engine (Host Broadcaster + Viewer/Co-Host Receiver via Firestore Signaling)
   useEffect(() => {
     if (!roomId || !validUserId) return;
@@ -2127,16 +2354,21 @@ function LiveStreamViewInner({
 
       let stream: MediaStream | null = null;
       try {
-        if (streamMode === 'video' && videoSourceMode === 'game_screen') {
+        if (streamMode === 'video' && videoSourceModeRef.current === 'game_screen') {
           if (isMicEnabled) {
             await requestLonkindPermission('microphone', {
               contextLabel: 'Gaming Live Microphone',
               bypassIfPreApproved: true,
             }).catch(() => {});
           }
+          const cfg = resolvedGameConfigRef.current;
           const gameSession = await startGameLiveCaptureStream({
             includeMic: isMicEnabled,
             includeGameAudio,
+            maxLongEdge: cfg.maxLongEdge,
+            targetFps: cfg.targetFps,
+            jpegQuality: cfg.jpegQuality,
+            gameName: cfg.shortName,
             onEnded: () => {
               toast({
                 title: 'Game screen share paused',
@@ -2146,6 +2378,10 @@ function LiveStreamViewInner({
           });
           gameCaptureSessionRef.current = gameSession;
           stream = gameSession.stream;
+          toast({
+            title: `🎮 ${cfg.shortName} Live Active`,
+            description: `Tap "Open ${cfg.shortName}" or press Home to jump into your game while live.`,
+          });
         } else {
           const livePerm = await requestLonkindPermission(
             streamMode === 'video' ? 'camera_microphone' : 'microphone',
@@ -2249,6 +2485,14 @@ function LiveStreamViewInner({
               localStreamRef.current.getTracks().forEach((track) => {
                 pc.addTrack(track, localStreamRef.current!);
               });
+              if (videoSourceModeRef.current === 'game_screen') {
+                const cfg = resolvedGameConfigRef.current;
+                void applyGameWebRtcEncoding(pc, {
+                  maxVideoBitrateBps: cfg.maxVideoBitrateBps,
+                  maxFramerate: cfg.targetFps,
+                  degradationPreference: 'maintain-framerate',
+                });
+              }
             }
 
             // If this viewer is an accepted Co-Host sending video/audio back, display it in Co-Host PiP
@@ -2513,7 +2757,7 @@ function LiveStreamViewInner({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId, isHost, isCoHostAccepted, hasStartedLive, streamMode, videoSourceMode]);
+  }, [roomId, isHost, isCoHostAccepted, hasStartedLive, streamMode]);
 
   // Firestore real-time live chat & gift listener (filtered strictly to current live session)
   useEffect(() => {
@@ -3031,7 +3275,12 @@ function LiveStreamViewInner({
           setStreamTitle(config.streamTitle);
           setStreamCategory(config.streamCategory);
           setStreamMode(config.streamMode);
-          setVideoSourceMode(config.videoSourceMode || 'camera');
+          const nextSource = config.videoSourceMode || 'camera';
+          setVideoSourceMode(nextSource);
+          videoSourceModeRef.current = nextSource;
+          if (config.gameId) setSelectedGameId(config.gameId);
+          if (config.gameName) setCustomGameName(config.gameName);
+          if (config.gameQualityTier) setGameQualityTier(config.gameQualityTier);
           setIncludeGameAudio(config.includeGameAudio ?? true);
           setIsCameraEnabled(config.isCameraEnabled);
           setIsMicEnabled(config.isMicEnabled);
@@ -3062,60 +3311,119 @@ function LiveStreamViewInner({
     <div
       className={
         isMiniPlayer
-          ? 'fixed bottom-4 right-4 z-[9992] w-52 sm:w-64 h-72 sm:h-80 rounded-2xl border-2 border-indigo-500/75 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)]'
+          ? `fixed right-3 ${
+              miniPlayerPosition === 'top'
+                ? 'top-[max(4.5rem,env(safe-area-inset-top))]'
+                : 'bottom-[max(4.5rem,env(safe-area-inset-bottom))]'
+            } z-[9992] ${
+              miniPlayerShape === 'square'
+                ? 'w-40 h-40 sm:w-44 sm:h-44'
+                : 'w-60 h-36 sm:w-72 sm:h-44'
+            } rounded-2xl border-2 border-indigo-500/85 bg-black overflow-hidden flex flex-col select-none shadow-[0_12px_40px_rgba(0,0,0,0.85)] transition-all duration-200`
           : `fixed inset-0 w-screen h-[100dvh] z-[9990] bg-black overflow-hidden flex flex-col select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`
       }
     >
-      {/* Floating Mini-Player Compact Overlay Bar (#5 PiP Mode) */}
+      {/* Floating Mini-Player Compact Overlay Bar (Top/Bottom & Square/Rectangle Live Box) */}
       {isMiniPlayer && (
-        <div className="absolute inset-0 z-40 flex flex-col justify-between p-2.5 bg-gradient-to-b from-black/75 via-transparent to-black/85 pointer-events-auto">
-          <div className="flex items-center justify-between gap-1.5">
-            <Badge className="bg-rose-600 text-white text-[9px] font-black px-1.5 py-0 rounded-full flex items-center gap-1 border-none">
-              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-              LIVE
-            </Badge>
-            <div className="flex items-center gap-1">
-              {!isHost && (
+        <div className="absolute inset-0 z-40 flex flex-col justify-between p-2 bg-gradient-to-b from-black/80 via-transparent to-black/85 pointer-events-auto">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <Badge className="bg-rose-600 text-white text-[9px] font-black px-1.5 py-0 rounded-full flex items-center gap-1 border-none shrink-0">
+                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                LIVE
+              </Badge>
+              {videoSourceMode === 'game_screen' && (
+                <Badge className="bg-emerald-600/85 text-white text-[9px] font-black px-1.5 py-0 rounded-full border-none truncate max-w-[52px]">
+                  {resolvedGameConfig.shortName}
+                </Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMiniPlayerPosition((p) => (p === 'bottom' ? 'top' : 'bottom'))}
+                title={miniPlayerPosition === 'bottom' ? 'Move mini-screen to top' : 'Move mini-screen to bottom'}
+                aria-label={miniPlayerPosition === 'bottom' ? 'Move mini-screen to top' : 'Move mini-screen to bottom'}
+                className="h-6 w-6 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/20"
+              >
+                {miniPlayerPosition === 'bottom' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMiniPlayerShape((s) => (s === 'rect' ? 'square' : 'rect'))}
+                title={miniPlayerShape === 'rect' ? 'Switch to square box' : 'Switch to rectangle box'}
+                aria-label={miniPlayerShape === 'rect' ? 'Switch to square box' : 'Switch to rectangle box'}
+                className="h-6 w-6 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/20"
+              >
+                {miniPlayerShape === 'rect' ? <Square className="h-3 w-3" /> : <RectangleHorizontal className="h-3 w-3" />}
+              </button>
+              {getGameCaptureSupport().nativeAndroid && (
                 <button
                   type="button"
-                  onClick={() => (isRemoteAudioMuted ? handleUnmuteRemoteAudio() : setIsRemoteAudioMuted(true))}
-                  title={isRemoteAudioMuted ? 'Unmute' : 'Mute'}
-                  className="h-7 w-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center border border-white/20"
+                  onClick={() => void enterAndroidLivePip(miniPlayerShape)}
+                  title="Pop out over phone apps (Android PiP)"
+                  aria-label="Pop out floating window"
+                  className="h-6 w-6 rounded-full bg-black/65 hover:bg-black/85 text-emerald-300 flex items-center justify-center border border-white/20"
                 >
-                  {isRemoteAudioMuted ? <VolumeX className="h-3.5 w-3.5 text-amber-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+                  <PictureInPicture2 className="h-3 w-3" />
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setIsMiniPlayer(false)}
+                onClick={() => toggleMiniPlayer(false)}
                 title="Expand Full Live Screen"
-                className="h-7 w-7 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow"
+                aria-label="Expand full live screen"
+                className="h-6 w-6 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shadow"
               >
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 className="h-3 w-3" />
               </button>
               <button
                 type="button"
                 onClick={() => {
                   if (isHost) {
-                    setIsMiniPlayer(false);
+                    toggleMiniPlayer(false);
                     setIsEndConfirmModalOpen(true);
                   } else {
                     handleEndStream();
                   }
                 }}
                 title={isHost ? 'End Stream' : 'Leave Live'}
-                className="h-7 w-7 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow"
+                aria-label={isHost ? 'End Stream' : 'Leave Live'}
+                className="h-6 w-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3 w-3" />
               </button>
             </div>
           </div>
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[11px] font-bold text-white truncate">{hostDisplayName}</span>
-            <span className="text-[10px] font-bold text-slate-200 flex items-center gap-1 shrink-0">
-              <Eye className="h-3 w-3 text-indigo-400" />
-              {viewerCount}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isHost ? (
+                <button
+                  type="button"
+                  onClick={() => (isRemoteAudioMuted ? handleUnmuteRemoteAudio() : setIsRemoteAudioMuted(true))}
+                  title={isRemoteAudioMuted ? 'Unmute' : 'Mute'}
+                  aria-label={isRemoteAudioMuted ? 'Unmute' : 'Mute'}
+                  className="h-6 w-6 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/20"
+                >
+                  {isRemoteAudioMuted ? <VolumeX className="h-3 w-3 text-amber-400" /> : <Volume2 className="h-3 w-3" />}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleToggleLiveMic}
+                  title={isMicEnabled ? 'Mute mic' : 'Unmute mic'}
+                  aria-label={isMicEnabled ? 'Mute mic' : 'Unmute mic'}
+                  className="h-6 w-6 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center border border-white/20"
+                >
+                  {isMicEnabled ? <Mic className="h-3 w-3 text-emerald-400" /> : <MicOff className="h-3 w-3 text-rose-400" />}
+                </button>
+              )}
+              <span className="text-[10px] font-bold text-slate-200 flex items-center gap-0.5">
+                <Eye className="h-3 w-3 text-indigo-400" />
+                {viewerCount}
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -3123,7 +3431,7 @@ function LiveStreamViewInner({
       {/* Native WebRTC Video Stage (Host Local Camera + Viewer Remote WebRTC Stream + Co-Host PiP) */}
       <div
         ref={containerRef}
-        onClick={isMiniPlayer ? () => setIsMiniPlayer(false) : handleScreenTap}
+        onClick={isMiniPlayer ? () => toggleMiniPlayer(false) : handleScreenTap}
         style={studioVideoFilterCss ? { filter: studioVideoFilterCss } : undefined}
         className={`w-full h-full absolute inset-0 bg-slate-950 flex items-center justify-center transition-all duration-300 ${
           streamMode === 'audio' ? 'opacity-0 pointer-events-none' : ''
@@ -3180,7 +3488,9 @@ function LiveStreamViewInner({
               ref={remoteVideoRef}
               autoPlay
               playsInline
-              className={`w-full h-full object-cover ${hasRemoteStream ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
+              className={`w-full h-full ${
+                videoSourceMode === 'game_screen' ? 'object-contain bg-black' : 'object-cover'
+              } ${hasRemoteStream ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
             />
             {!hasRemoteStream && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-black p-6 pb-56 sm:pb-44 md:pb-24 text-center">
@@ -3330,10 +3640,16 @@ function LiveStreamViewInner({
             <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
             LIVE
           </Badge>
-          {streamCategory && (
-            <Badge className="hidden md:inline-flex bg-white/15 text-white text-[9px] font-semibold px-1.5 py-0 rounded-full capitalize">
-              {streamCategory}
+          {videoSourceMode === 'game_screen' ? (
+            <Badge className="inline-flex bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 text-[9px] font-extrabold px-1.5 py-0 rounded-full shrink-0">
+              {resolvedGameConfig.badgeEmoji} {resolvedGameConfig.shortName}
             </Badge>
+          ) : (
+            streamCategory && (
+              <Badge className="hidden md:inline-flex bg-white/15 text-white text-[9px] font-semibold px-1.5 py-0 rounded-full capitalize">
+                {streamCategory}
+              </Badge>
+            )
           )}
         </div>
 
@@ -3421,6 +3737,17 @@ function LiveStreamViewInner({
             <span>{networkHealth.label}</span>
           </div>
 
+          {/* Direct 1-Tap Minimize into Floating Square/Rectangle Mini-Screen */}
+          <button
+            type="button"
+            onClick={() => toggleMiniPlayer(true)}
+            aria-label="Minimize live stream"
+            title="Minimize to floating mini-screen"
+            className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-white/15 text-slate-100 rounded-full shadow-xl transition-all active:scale-95 shrink-0"
+          >
+            <Minimize2 className="h-4 w-4" />
+          </button>
+
           {/* Consolidated Stream Actions Menu (Clip, Share, Mini-Player, Report) */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -3433,7 +3760,7 @@ function LiveStreamViewInner({
                 <MoreHorizontal className="h-4 w-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48 rounded-xl z-[95]">
+            <DropdownMenuContent align="end" className="w-48 rounded-xl z-[10020]">
               <DropdownMenuItem
                 disabled={isCapturingClip || (!isClipBuffering && !isGuest)}
                 onClick={handleTapClipThat}
@@ -3446,7 +3773,7 @@ function LiveStreamViewInner({
                 <Share2 className="mr-2 h-4 w-4 text-indigo-400" />
                 Share Live Link
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setIsMiniPlayer(true)} className="cursor-pointer">
+              <DropdownMenuItem onClick={() => toggleMiniPlayer(true)} className="cursor-pointer">
                 <Minimize2 className="mr-2 h-4 w-4" />
                 Mini-Player
               </DropdownMenuItem>
@@ -3488,7 +3815,9 @@ function LiveStreamViewInner({
       )}
 
       {/* ✨ #2 VIP & Top-Gifter Room Entrance Banner */}
-      {!isMiniPlayer && mvpEntranceBanner && (
+      {!isMiniPlayer && (
+      <>
+      {mvpEntranceBanner && (
         <div className="absolute top-16 left-4 right-4 z-40 pointer-events-none flex justify-center">
           <div
             className={`px-4 py-2 rounded-full shadow-2xl border flex items-center gap-2 text-xs font-extrabold max-w-md truncate ${
@@ -4074,6 +4403,9 @@ function LiveStreamViewInner({
         ))}
       </div>
 
+      </>
+      )}
+
       {/* Floating Semi-Transparent Live Chat Overlay & Bottom Controls — hidden while in compact Mini-Player */}
       {!isMiniPlayer && (
       <>
@@ -4462,19 +4794,63 @@ function LiveStreamViewInner({
                     <RefreshCw className="h-4 w-4" />
                     <span className="hidden sm:inline">Flip</span>
                   </button>
+
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => void switchVideoSourceMode('game_screen')}
+                      title={`Share ${resolvedGameConfig.shortName} Screen Live`}
+                      className="h-9 px-2.5 sm:px-3 rounded-full bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-400/40 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                    >
+                      <Gamepad2 className="h-4 w-4" />
+                      <span className="hidden sm:inline">Game</span>
+                    </button>
+                  )}
                 </>
               )}
 
               {streamMode === 'video' && videoSourceMode === 'game_screen' && isHost && (
-                <button
-                  type="button"
-                  onClick={() => setVideoSourceMode('camera')}
-                  title="Switch from Game Screen back to Camera"
-                  className="h-9 px-3 rounded-full bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
-                >
-                  <Video className="h-4 w-4" />
-                  <span className="hidden sm:inline">Camera</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await launchGameOrMinimize(resolvedGameConfig.androidPackages);
+                      if (res.launched) {
+                        toast({
+                          title: `Opening ${resolvedGameConfig.shortName}`,
+                          description: `${resolvedGameConfig.gameName} is launching while your live stream stays active.`,
+                        });
+                        return;
+                      }
+                      if (res.minimized) {
+                        toast({
+                          title: `Minimized — Open ${resolvedGameConfig.shortName}`,
+                          description: `Tap ${resolvedGameConfig.gameName} on your Home screen — Lonkind stays live in the background.`,
+                        });
+                        return;
+                      }
+                      setIsGameLaunchHelperOpen(true);
+                      toast({
+                        title: `Open ${resolvedGameConfig.shortName}`,
+                        description: `Your stream is active. Tap Launch ${resolvedGameConfig.shortName} or press Home to switch to your game.`,
+                      });
+                    }}
+                    title={`Open ${resolvedGameConfig.gameName} while streaming live`}
+                    className="h-9 px-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/55 text-xs font-extrabold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 shadow-md"
+                  >
+                    <Gamepad2 className="h-4 w-4" />
+                    <span>Open {resolvedGameConfig.shortName}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void switchVideoSourceMode('camera')}
+                    title="Switch from Game Screen back to Camera without dropping viewers"
+                    className="h-9 px-3 rounded-full bg-white/10 hover:bg-white/20 text-emerald-200 border border-emerald-400/45 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                  >
+                    <Video className="h-4 w-4" />
+                    <span className="hidden sm:inline">Camera</span>
+                  </button>
+                </>
               )}
 
               {isHost && (
@@ -4578,6 +4954,74 @@ function LiveStreamViewInner({
         </div>
       </div>
       </>
+      )}
+
+      {/* Visible In-Stream Game Launcher Overlay (for mobile browsers / PWA / fallback APK) */}
+      {isHost && isGameLaunchHelperOpen && (
+        <div
+          onClick={() => setIsGameLaunchHelperOpen(false)}
+          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-slate-950 border border-emerald-500/40 rounded-3xl p-5 shadow-2xl space-y-4 text-white"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gamepad2 className="h-5 w-5 text-emerald-400" />
+                <h3 className="font-bold text-base">Open {resolvedGameConfig.gameName}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGameLaunchHelperOpen(false)}
+                aria-label="Close game launcher"
+                className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Your gaming screen share is live! If your browser blocks auto-switching, tap below on Android to open{' '}
+              <strong>{resolvedGameConfig.shortName}</strong> directly, or press your phone <strong>Home</strong> button and launch the game — Lonkind stays live in the background.
+            </p>
+            {typeof navigator !== 'undefined' &&
+              /Android/i.test(navigator.userAgent) &&
+              resolvedGameConfig.androidPackages.length > 0 && (
+                <div className="space-y-2">
+                  <a
+                    href={buildAndroidGameIntentUri(resolvedGameConfig.androidPackages[0])}
+                    className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-lg"
+                  >
+                    <Gamepad2 className="h-4 w-4" />
+                    <span>Launch {resolvedGameConfig.shortName} App</span>
+                  </a>
+                </div>
+              )}
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setIsGameLaunchHelperOpen(false);
+                  toggleMiniPlayer(true);
+                }}
+                className="flex-1 text-xs font-bold"
+              >
+                Minimize Stream
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsGameLaunchHelperOpen(false)}
+                className="flex-1 text-xs font-bold border-white/20 text-white hover:bg-white/10"
+              >
+                Got It
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Host Live Tools Consolidated Bottom Sheet (PK, Poll, Goal, Guests, Shop, Studio) */}
@@ -4733,6 +5177,39 @@ function LiveStreamViewInner({
                 <X className="h-4 w-4" />
               </Button>
             </div>
+
+            {/* Active PK Battle Team Selector inside Gift Drawer */}
+            {pkBattleScore.active && (
+              <div className="mb-3 p-2 rounded-2xl bg-slate-900/90 border border-fuchsia-500/35 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] font-bold text-fuchsia-200 pl-1 shrink-0">
+                  ⚔️ Backing:
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setPkGiftTeam('host1')}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold truncate border transition-all ${
+                      pkGiftTeam === 'host1'
+                        ? 'bg-blue-600/35 border-blue-400 text-white shadow'
+                        : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {syncedPkBattle?.host1Name || streamHostInfo?.name || 'Host'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPkGiftTeam('host2')}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold truncate border transition-all ${
+                      pkGiftTeam === 'host2'
+                        ? 'bg-rose-600/35 border-rose-400 text-white shadow'
+                        : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {syncedPkBattle?.host2Name || 'Challenger'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Active Admin Special Event Banner inside Gift Drawer */}
             {activePlatformEvent?.eventActive && (
@@ -5461,8 +5938,8 @@ function LiveStreamViewInner({
                   <h3 className="font-black text-white text-base">PK Battle Arena &amp; Penalty Wheel</h3>
                   <p className="text-[11px] text-amber-300 font-semibold">
                     {pkBattleScore.host1Score >= pkBattleScore.host2Score
-                      ? `🏆 ${validUserName} is Leading (${pkBattleScore.host1Score.toLocaleString()} vs ${pkBattleScore.host2Score.toLocaleString()})`
-                      : `🔥 Challenger is Leading (${pkBattleScore.host2Score.toLocaleString()} vs ${pkBattleScore.host1Score.toLocaleString()})`}
+                      ? `🏆 ${syncedPkBattle?.host1Name || streamHostInfo?.name || 'Host'} is Leading (${pkBattleScore.host1Score.toLocaleString()} vs ${pkBattleScore.host2Score.toLocaleString()})`
+                      : `🔥 ${syncedPkBattle?.host2Name || 'Challenger'} is Leading (${pkBattleScore.host2Score.toLocaleString()} vs ${pkBattleScore.host1Score.toLocaleString()})`}
                   </p>
                 </div>
               </div>
@@ -5530,9 +6007,9 @@ function LiveStreamViewInner({
                 🎯
               </div>
 
-              {selectedPenalty ? (
+              {(selectedPenalty || syncedPkBattle?.penaltyText) ? (
                 <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-400/50 text-white font-black text-xs sm:text-sm animate-in zoom-in-95 duration-200">
-                  {selectedPenalty}
+                  {selectedPenalty || syncedPkBattle?.penaltyText}
                 </div>
               ) : (
                 <p className="text-xs text-slate-400">

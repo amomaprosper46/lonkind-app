@@ -66,7 +66,14 @@ export async function issueAdmin2faChallenge(params: {
     resolveAdminAlertRecipients(),
     getSupportRoutingConfig(),
   ]);
-  const targetRecipients = new Set<string>(alertRecipients);
+  // Route Super-Admin 2FA codes to official support@lonkind.com mailbox first when active
+  const targetRecipients = new Set<string>();
+  if (routing.alsoDeliverToSupport) {
+    targetRecipients.add('support@lonkind.com');
+  }
+  for (const r of alertRecipients) {
+    targetRecipients.add(r);
+  }
   const callerEmail = String(params.email || '').trim().toLowerCase();
   if (
     callerEmail &&

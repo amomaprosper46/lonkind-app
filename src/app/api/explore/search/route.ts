@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { EXPLORE_TOPICS, getPostTimestampMs } from '@/lib/recommendation-engine';
+import { checkRateLimit, getClientIp, rateLimitExceededResponse } from '@/lib/security-shield';
 
 /**
  * POST /api/explore/search
@@ -14,7 +15,17 @@ import { EXPLORE_TOPICS, getPostTimestampMs } from '@/lib/recommendation-engine'
  *
  * Uses Firestore indexed queries and cursor-based pagination (never downloads the entire collection).
  */
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit({
+    namespace: 'explore_search',
+    key: ip,
+    maxRequests: 60,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return rateLimitExceededResponse(rl.retryAfterSeconds);
+  }
   try {
     const body = await request.json().catch(() => ({}));
     const rawQuery = String(body.query || '').trim();

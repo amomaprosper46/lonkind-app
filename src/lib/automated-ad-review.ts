@@ -3,7 +3,12 @@ import { z } from 'genkit';
 import { ai } from '@/ai/genkit';
 import { adminDb } from '@/lib/firebase-admin';
 import { validateAdContentSafety } from '@/lib/age-and-ad-safety';
-import { isSafeAdDestinationUrl } from '@/lib/ads-schema';
+import {
+  evaluateNigeriaArconPolicy,
+  isSafeAdDestinationUrl,
+  sanitizeArconVettingCode,
+  type AdTargetRegion,
+} from '@/lib/ads-schema';
 import { executeFlutterwaveAdRefund } from '@/lib/ad-flutterwave-refund';
 import { sendPushNotification } from '@/app/actions/sendNotification';
 import { sendAdminAlertEmail } from '@/lib/admin-alert-email';
@@ -57,6 +62,9 @@ interface AdEvaluationInput {
   budgetUsd: number;
   publisherStanding: string;
   publisherIsAdult: boolean;
+  targetRegion?: AdTargetRegion;
+  arconVettingNumber?: string | null;
+  arconComplianceConfirmed?: boolean;
 }
 
 /**
@@ -80,6 +88,22 @@ export async function evaluateAdCampaignPolicy(
       decision: 'auto_rejected',
       confidence: 100,
       summary: 'Suspended accounts cannot run promotions on Lonkind.',
+    };
+  }
+  const arconCheck = evaluateNigeriaArconPolicy({
+    targetRegion: input.targetRegion,
+    arconVettingNumber: input.arconVettingNumber,
+    arconComplianceConfirmed: input.arconComplianceConfirmed,
+    ctaLabel: input.ctaLabel,
+    budgetUsd: input.budgetUsd,
+  });
+  if (arconCheck.decision === 'auto_rejected') {
+    return {
+      decision: 'auto_rejected',
+      confidence: 100,
+      summary:
+        arconCheck.summary ||
+        'Nigeria-targeted promotions require ARCON / ASP compliance and Sponsored disclosure confirmation.',
     };
   }
 
@@ -141,6 +165,16 @@ export async function evaluateAdCampaignPolicy(
         summary: 'Contains sensitive/regulated ad category (finance, betting, health, or politics); routed to Admin review.',
       };
     }
+  }
+
+  if (arconCheck.decision === 'escalated_admin') {
+    return {
+      decision: 'escalated_admin',
+      confidence: 78,
+      summary:
+        arconCheck.summary ||
+        'Nigeria-targeted commercial promotion without ARCON/ASP vetting certificate queued for compliance review.',
+    };
   }
 
   // 4. Gemini AI Policy Verification
@@ -267,6 +301,10 @@ export async function executeAutomatedAdReview(
     budgetUsd,
     publisherStanding: String(camp.publisherAccountStanding || 'Good Standing'),
     publisherIsAdult: camp.publisherIsAdult !== false,
+    targetRegion: camp.targetRegion === 'nigeria' ? 'nigeria' : 'global',
+    arconVettingNumber: sanitizeArconVettingCode(camp.arconVettingNumber),
+    arconComplianceConfirmed:
+      camp.targetRegion === 'nigeria' ? Boolean(camp.arconComplianceConfirmed) : true,
   });
 
   const publisherUid = String(camp.publisherUid || '');

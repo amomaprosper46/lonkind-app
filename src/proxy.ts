@@ -14,7 +14,10 @@ function isAllowedOrigin(origin: string): boolean {
     const parsed = new URL(origin);
     if (
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
-      (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+      (parsed.protocol === 'https:' ||
+        parsed.protocol === 'http:' ||
+        parsed.protocol === 'capacitor:' ||
+        parsed.protocol === 'ionic:')
     ) {
       return true;
     }

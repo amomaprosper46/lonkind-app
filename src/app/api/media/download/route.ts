@@ -4,8 +4,35 @@ const ALLOWED_MEDIA_HOSTS = new Set([
   'firebasestorage.googleapis.com',
   'storage.googleapis.com',
   'images.unsplash.com',
+  'images.pexels.com',
+  'videos.pexels.com',
+  'cdn.pixabay.com',
+  'pixabay.com',
+  'picsum.photos',
+  'fastly.picsum.photos',
   'lh3.googleusercontent.com',
+  'lonkind.com',
+  'www.lonkind.com',
+  'impactful-ideas.web.app',
 ]);
+
+function inferFallbackMimeType(urlPath: string, rawFilename: string, rawContentType: string): string {
+  const cleanHeader = rawContentType.split(';')[0].trim().toLowerCase();
+  if (cleanHeader.startsWith('image/') || cleanHeader.startsWith('video/')) {
+    return cleanHeader;
+  }
+  if (cleanHeader === 'application/octet-stream' || cleanHeader === 'binary/octet-stream' || !cleanHeader) {
+    const sample = `${urlPath} ${rawFilename}`.toLowerCase();
+    if (sample.includes('.webm')) return 'video/webm';
+    if (sample.includes('.mov')) return 'video/quicktime';
+    if (sample.includes('.mp4') || sample.includes('video')) return 'video/mp4';
+    if (sample.includes('.png')) return 'image/png';
+    if (sample.includes('.webp')) return 'image/webp';
+    if (sample.includes('.gif')) return 'image/gif';
+    return 'image/jpeg';
+  }
+  return '';
+}
 
 function isTrustedMediaUrl(raw: string): URL | null {
   try {
@@ -15,7 +42,8 @@ function isTrustedMediaUrl(raw: string): URL | null {
     if (
       ALLOWED_MEDIA_HOSTS.has(host) ||
       host.endsWith('.firebasestorage.app') ||
-      host.endsWith('.googleusercontent.com')
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.pexels.com')
     ) {
       return parsed;
     }
@@ -74,8 +102,9 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const contentType =
+    const rawContentType =
       upstream.headers.get('content-type') || 'application/octet-stream';
+    const contentType = inferFallbackMimeType(parsedUrl.pathname, rawName, rawContentType);
     if (!contentType.startsWith('image/') && !contentType.startsWith('video/')) {
       return NextResponse.json(
         { error: 'Only image and video files can be downloaded.' },

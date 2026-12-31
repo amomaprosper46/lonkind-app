@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { PublicNavHeader } from '@/components/social/public-nav-header';
 import { PublicFooter } from '@/components/social/public-footer';
 import { fetchPopularPublicPosts } from '@/lib/public-discovery-seo';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 export const revalidate = 120;
 
@@ -51,7 +52,7 @@ export default async function PopularPostsIndexPage() {
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <PublicNavHeader active="posts" />
 

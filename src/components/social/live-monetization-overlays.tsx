@@ -15,6 +15,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
+import { resolveLonkindRemoteUrl } from '@/lib/capacitor-api-bridge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -583,7 +584,7 @@ export function ComboGiftDrawer({
 
                 {gift.image3d ? (
                   <div className="h-12 w-12 sm:h-14 sm:w-14 mb-1.5 rounded-xl overflow-hidden bg-black border border-white/15 shadow-md">
-                    <img src={gift.image3d} alt={gift.name} className="w-full h-full object-cover" />
+                    <img src={resolveLonkindRemoteUrl(gift.image3d)} alt={gift.name} className="w-full h-full object-cover" />
                   </div>
                 ) : (
                   <span className="text-3xl sm:text-4xl mb-1.5 drop-shadow">

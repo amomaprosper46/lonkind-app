@@ -70,6 +70,9 @@ export interface Post {
     moderationStatus?: string;
     hashtags?: string[];
     searchKeywords?: string[];
+    isSponsoredPost?: boolean;
+    sponsorName?: string | null;
+    promotionStatus?: string | null;
     attribution?: {
         publisher: string;
         originalTitle?: string;
@@ -801,6 +804,15 @@ export default function PostCard({ post, currentUser, onReact, onCommentClick, o
                                 >
                                     <Scissors className="h-2.5 w-2.5" />
                                     LIVE CLIP
+                                </span>
+                            )}
+                            {(post.isSponsoredPost || post.promotionStatus === 'active') && (
+                                <span
+                                    title="Sponsored / Paid Partnership disclosure"
+                                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 border border-amber-500/35"
+                                >
+                                    <Megaphone className="h-2.5 w-2.5" />
+                                    {post.sponsorName ? `Paid Partnership • ${post.sponsorName}` : 'Sponsored • Paid Partnership'}
                                 </span>
                             )}
                         </div>

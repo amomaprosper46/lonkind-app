@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { PublicNavHeader } from '@/components/social/public-nav-header';
 import { PublicFooter } from '@/components/social/public-footer';
 import { fetchPublicLiveStreams } from '@/lib/public-discovery-seo';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 export const revalidate = 60;
 
@@ -44,7 +45,7 @@ export default async function LonkindLiveDirectoryPage() {
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <PublicNavHeader active="live" />
 
@@ -63,10 +64,11 @@ export default async function LonkindLiveDirectoryPage() {
           </h1>
 
           <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-3xl">
-            <strong className="text-foreground">Lonkind Live</strong> solves small-creator discovery and audience
-            monetization: go live from mobile or desktop in seconds, invite a guest co-host on screen, run friendly PK
-            battles, pin audience questions cleanly over the video, and receive multi-currency payouts directly from{' '}
-            <strong className="text-foreground">75% creator gift share</strong>.
+            <strong className="text-foreground">Lonkind Live</strong> solves small-creator discovery and local
+            monetization: go live from mobile or desktop (including zero-lag mobile gaming streams), invite a guest
+            co-host on screen, run friendly PK battles, pin audience questions cleanly over the video, and withdraw{' '}
+            <strong className="text-foreground">75%–80% creator gift share</strong> directly to local NGN Nigerian bank
+            accounts via Paystack &amp; Flutterwave or multi-currency rails globally.
           </p>
         </section>
 

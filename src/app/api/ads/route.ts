@@ -9,6 +9,7 @@ import {
   OFFICIAL_BRAND_PROFILE,
   OFFICIAL_BRAND_UID,
   sanitizeAdInterestCategories,
+  sanitizeArconVettingCode,
   type AdCampaign,
   type AdRevenueLedgerEntry,
 } from '@/lib/ads-schema';
@@ -70,6 +71,13 @@ function serializeCampaign(id: string, data: Record<string, any>): AdCampaign {
     reportCount: Number(data.reportCount || 0),
     rejectionReason: data.rejectionReason || null,
     refundId: data.refundId || null,
+    autoReviewDecision: data.autoReviewDecision || null,
+    autoReviewConfidence: typeof data.autoReviewConfidence === 'number' ? data.autoReviewConfidence : null,
+    autoReviewSummary: data.autoReviewSummary || null,
+    targetRegion: data.targetRegion === 'nigeria' ? 'nigeria' : 'global',
+    arconVettingNumber: sanitizeArconVettingCode(data.arconVettingNumber),
+    arconComplianceConfirmed:
+      data.targetRegion === 'nigeria' ? Boolean(data.arconComplianceConfirmed) : true,
     createdAt: toIso(data.createdAt),
     expiresAt: toIso(data.expiresAt),
   };

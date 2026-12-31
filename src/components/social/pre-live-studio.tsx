@@ -52,6 +52,12 @@ import {
   Gamepad2,
 } from 'lucide-react';
 import { getGameCaptureSupport } from '@/lib/android-game-capture';
+import {
+  GAME_PERFORMANCE_TIER_META,
+  POPULAR_MOBILE_GAMES,
+  resolveGameCaptureConfig,
+  type GamePerformanceTier,
+} from '@/lib/game-streaming-profiles';
 import Link from 'next/link';
 import { getDoc } from 'firebase/firestore';
 import { toast } from '@/hooks/use-toast';
@@ -71,6 +77,9 @@ export interface PreLiveStudioConfig {
   streamCategory: StreamCategoryId;
   streamMode: 'video' | 'audio';
   videoSourceMode?: 'camera' | 'game_screen';
+  gameId?: string;
+  gameName?: string;
+  gameQualityTier?: GamePerformanceTier;
   includeGameAudio?: boolean;
   isCameraEnabled: boolean;
   isMicEnabled: boolean;
@@ -171,7 +180,15 @@ export default function PreLiveStudio({
   );
   const [streamMode, setStreamMode] = useState<'video' | 'audio'>(initialMode);
   const [videoSourceMode, setVideoSourceMode] = useState<'camera' | 'game_screen'>('camera');
+  const [selectedGameId, setSelectedGameId] = useState<string>('codm');
+  const [customGameName, setCustomGameName] = useState<string>('');
+  const [gameQualityTier, setGameQualityTier] = useState<GamePerformanceTier>('zero_lag');
   const [includeGameAudio, setIncludeGameAudio] = useState<boolean>(true);
+  const resolvedGameConfig = resolveGameCaptureConfig({
+    gameId: selectedGameId,
+    customGameName,
+    tier: gameQualityTier,
+  });
   const gameCaptureSupport = getGameCaptureSupport();
   const [isCameraEnabled, setIsCameraEnabled] = useState(initialCameraEnabled);
   const [isMicEnabled, setIsMicEnabled] = useState(initialMicEnabled);
@@ -477,7 +494,13 @@ export default function PreLiveStudio({
       }
     }
 
-    const finalTitle = streamTitle.trim() || `${hostName}'s Live Stream ✨`;
+    const defaultPrefix = `${hostName}'s Live Stream`;
+    const isDefaultTitle =
+      !streamTitle.trim() || streamTitle.trim().startsWith(defaultPrefix);
+    const finalTitle =
+      streamMode === 'video' && videoSourceMode === 'game_screen' && isDefaultTitle
+        ? `${resolvedGameConfig.badgeEmoji} Playing ${resolvedGameConfig.shortName} Live`
+        : streamTitle.trim() || `${hostName}'s Live Stream ✨`;
 
     // Persist active stream document in Firebase Firestore (`streams` collection)
     try {
@@ -492,6 +515,10 @@ export default function PreLiveStudio({
           title: finalTitle,
           category: streamCategory,
           streamMode,
+          videoSourceMode,
+          gameId: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameId : null,
+          gameName: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameName : null,
+          gameQualityTier: videoSourceMode === 'game_screen' ? resolvedGameConfig.tier : null,
           visibility,
           allowChat,
           allowGifts,
@@ -555,6 +582,9 @@ export default function PreLiveStudio({
       streamCategory,
       streamMode,
       videoSourceMode,
+      gameId: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameId : undefined,
+      gameName: videoSourceMode === 'game_screen' ? resolvedGameConfig.gameName : undefined,
+      gameQualityTier: videoSourceMode === 'game_screen' ? resolvedGameConfig.tier : undefined,
       includeGameAudio,
       isCameraEnabled,
       isMicEnabled,
@@ -594,6 +624,7 @@ export default function PreLiveStudio({
     streamCategory,
     streamMode,
     videoSourceMode,
+    resolvedGameConfig,
     includeGameAudio,
     streamTitle,
     thumbnailBlob,
@@ -952,25 +983,91 @@ export default function PreLiveStudio({
                     </Button>
                   </div>
                 ) : videoSourceMode === 'game_screen' ? (
-                  <div className="space-y-3 max-w-sm">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
+                  <div className="space-y-2.5 w-full max-w-md mx-auto">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold">
                       <Gamepad2 className="h-3.5 w-3.5" />
                       <span>
-                        {gameCaptureSupport.nativeAndroid
-                          ? 'Android Game Screen + Audio Ready'
-                          : gameCaptureSupport.webDisplay
-                          ? 'Desktop Screen Capture Ready'
-                          : 'Game Capture Mode'}
+                        {resolvedGameConfig.badgeEmoji} {resolvedGameConfig.gameName} Engine Ready
                       </span>
                     </div>
-                    <p className="text-base font-extrabold text-white">
-                      🎮 Game Screen Live Ready
+                    <p className="text-xs text-zinc-300 leading-snug">
+                      Pick the exact game you are playing so Lonkind tunes resolution, FPS, and WebRTC buffers for zero-lag gameplay.
                     </p>
-                    <p className="text-xs text-zinc-300 leading-relaxed">
-                      Tap <strong>Go Live</strong>, approve screen recording, then open any game on your device (PUBG, CODM, Free Fire, eFootball, Roblox). Your viewers watch &amp; chat while you play.
+
+                    {/* Per-Game Selector Grid */}
+                    <div className="grid grid-cols-4 gap-1.5 text-left">
+                      {POPULAR_MOBILE_GAMES.map((game) => {
+                        const isSelected = selectedGameId === game.id;
+                        return (
+                          <button
+                            key={game.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedGameId(game.id);
+                              setGameQualityTier(game.recommendedTier);
+                              setStreamCategory('gaming');
+                            }}
+                            className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 transition-all ${
+                              isSelected
+                                ? 'bg-emerald-600/35 border-emerald-400 text-white shadow-md scale-[1.02]'
+                                : 'bg-zinc-900/80 border-white/10 text-zinc-300 hover:bg-zinc-800/90'
+                            }`}
+                          >
+                            <span className="text-sm leading-none">{game.badgeEmoji}</span>
+                            <span className="truncate w-full text-center text-[10px]">{game.shortName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedGameId === 'custom' && (
+                      <Input
+                        value={customGameName}
+                        onChange={(e) => setCustomGameName(e.target.value)}
+                        placeholder="Type game name (e.g. Valorant, Asphalt)"
+                        maxLength={32}
+                        className="h-8 bg-zinc-900/90 border-white/20 text-xs text-white placeholder:text-zinc-500 rounded-xl"
+                      />
+                    )}
+
+                    {/* Zero-Lag Performance Preset Selector */}
+                    <div className="flex items-center justify-center gap-1.5">
+                      {(['zero_lag', 'balanced', 'hd'] as GamePerformanceTier[]).map((tier) => {
+                        const active = gameQualityTier === tier;
+                        const tierMeta = GAME_PERFORMANCE_TIER_META[tier];
+                        return (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => setGameQualityTier(tier)}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold transition-all ${
+                              active
+                                ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow'
+                                : 'bg-zinc-900/75 border-white/10 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {tierMeta.badge}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-emerald-200/85">
+                      {resolvedGameConfig.maxLongEdge}p • {resolvedGameConfig.targetFps}fps •{' '}
+                      {GAME_PERFORMANCE_TIER_META[gameQualityTier].hint}
                     </p>
-                    <div className="inline-flex items-center gap-2.5 bg-zinc-900/90 border border-white/15 rounded-xl px-3.5 py-2">
-                      <span className="text-xs font-bold text-zinc-200">Capture Game Audio</span>
+
+                    {!gameCaptureSupport.supported && (
+                      <div>
+                        <Link
+                          href="/download"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-white shadow"
+                        >
+                          Install Lonkind Android APK
+                        </Link>
+                      </div>
+                    )}
+                    <div className="inline-flex items-center gap-2.5 bg-zinc-900/90 border border-white/15 rounded-xl px-3 py-1.5">
+                      <span className="text-[11px] font-bold text-zinc-200">Capture Game Audio</span>
                       <Switch
                         checked={includeGameAudio}
                         onCheckedChange={setIncludeGameAudio}
@@ -1375,10 +1472,17 @@ export default function PreLiveStudio({
                 {TOPIC_TAGS.map((tag) => {
                   const selected = streamCategory === tag.id;
                   return (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      onClick={() => setStreamCategory(tag.id)}
+                      <button
+                        key={tag.id}
+                        type="button"
+                        onClick={() => {
+                          setStreamCategory(tag.id);
+                          if (tag.id === 'gaming') {
+                            setStreamMode('video');
+                            setVideoSourceMode('game_screen');
+                            setIsCameraEnabled(true);
+                          }
+                        }}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all ${
                         selected
                           ? `bg-gradient-to-r ${tag.accent} text-white border-transparent shadow-lg scale-[1.02]`

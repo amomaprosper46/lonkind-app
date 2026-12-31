@@ -5,9 +5,11 @@ import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from "@/components/theme-provider";
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener';
 import ConnectivityProvider from '@/components/connectivity-provider';
+import CapacitorRuntimeBridge from '@/components/capacitor-runtime-bridge';
 import PwaInstaller from '@/components/pwa-installer';
 import GlobalCallListener from '@/components/social/global-call-listener';
 import { LonkindPermissionDialog } from '@/components/lonkind-permission-dialog';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lonkind.com';
 
@@ -47,15 +49,15 @@ export const metadata: Metadata = {
       'max-snippet': -1,
     },
   },
-  manifest: '/manifest.json?v=6',
+  manifest: '/manifest.json?v=7',
   icons: {
     icon: [
-      { url: '/favicon.ico?v=6', sizes: 'any' },
-      { url: '/icon-192x192.png?v=6', type: 'image/png', sizes: '192x192' },
-      { url: '/logo.png?v=6', type: 'image/png', sizes: '512x512' },
+      { url: '/favicon.ico?v=7', sizes: 'any' },
+      { url: '/icon-192x192.png?v=7', type: 'image/png', sizes: '192x192' },
+      { url: '/logo.png?v=7', type: 'image/png', sizes: '512x512' },
     ],
-    shortcut: '/favicon.ico?v=6',
-    apple: '/icon-192x192.png?v=6',
+    shortcut: '/favicon.ico?v=7',
+    apple: '/icon-192x192.png?v=7',
   },
   openGraph: {
     title: 'Lonkind — Connect, Share, Chat & Go Live',
@@ -102,7 +104,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="Lonkind" />
         <meta name="theme-color" content="#000000" />
-        <link rel="apple-touch-icon" href="/icon-192x192.png?v=6" />
+        <link rel="apple-touch-icon" href="/icon-192x192.png?v=7" />
         <link rel="preconnect" href="https://firestore.googleapis.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="anonymous" />
@@ -111,7 +113,7 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
+            __html: safeJsonLd({
               '@context': 'https://schema.org',
               '@graph': [
                 {
@@ -144,7 +146,7 @@ export default function RootLayout({
                   name: 'Lonkind',
                   operatingSystem: 'Android',
                   applicationCategory: 'SocialNetworkingApplication',
-                  softwareVersion: '1.3.3',
+                  softwareVersion: '1.3.8',
                   downloadUrl: `${SITE_URL}/download`,
                   url: `${SITE_URL}/download`,
                   identifier: 'com.lonkind.app',
@@ -173,6 +175,7 @@ export default function RootLayout({
 
           <ConnectivityProvider>
             <div className="min-h-screen flex flex-col bg-background text-foreground">
+              <CapacitorRuntimeBridge />
               <PwaInstaller />
               <GlobalCallListener />
               {children}

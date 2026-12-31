@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { PublicNavHeader } from '@/components/social/public-nav-header';
 import { PublicFooter } from '@/components/social/public-footer';
 import { fetchPopularPublicPostById } from '@/lib/public-discovery-seo';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 export const revalidate = 120;
 
@@ -60,12 +61,17 @@ export default async function PublicPopularPostDetailPage({ params }: PublicPost
 
   const { post, createdAtIso } = entry;
 
+  const postText =
+    (post.content && post.content.trim()) ||
+    `Public post by ${post.author.name} on Lonkind`;
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'SocialMediaPosting',
-    headline: (post.content || `Post by ${post.author.name} on Lonkind`).slice(0, 110),
-    articleBody: post.content || undefined,
-    datePublished: createdAtIso || undefined,
+    headline: postText.slice(0, 110),
+    text: postText,
+    articleBody: postText,
+    datePublished: createdAtIso || '2026-12-01T00:00:00.000Z',
     url: `https://lonkind.com/posts/${encodeURIComponent(post.id)}`,
     image: post.imageUrl ? [post.imageUrl] : undefined,
     author: {
@@ -92,7 +98,7 @@ export default async function PublicPopularPostDetailPage({ params }: PublicPost
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <PublicNavHeader active="posts" />
 

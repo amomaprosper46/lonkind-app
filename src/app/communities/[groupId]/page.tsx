@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { PublicNavHeader } from '@/components/social/public-nav-header';
 import { PublicFooter } from '@/components/social/public-footer';
 import { fetchPublicCommunityById } from '@/lib/public-discovery-seo';
+import { safeJsonLd } from '@/lib/safe-json-ld';
 
 export const revalidate = 120;
 
@@ -63,17 +64,55 @@ export default async function PublicCommunityDetailPage({ params }: CommunityDet
 
   const { community, posts } = data;
 
+  const forumText =
+    (community.description && community.description.trim()) ||
+    (posts[0]?.post?.content && posts[0].post.content.trim()) ||
+    `Join ${community.name} (${community.category}) on Lonkind with ${community.memberCount.toLocaleString()} members.`;
+
+  const forumImage =
+    community.coverUrl && !community.coverUrl.includes('placehold.co')
+      ? community.coverUrl
+      : 'https://lonkind.com/og-banner.png';
+
+  const publishedIso = community.createdAtIso || '2026-12-01T00:00:00.000Z';
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'DiscussionForumPosting',
     headline: `${community.name} on Lonkind`,
-    description: community.description,
+    text: forumText,
+    description: forumText,
+    image: forumImage,
+    datePublished: publishedIso,
     url: `https://lonkind.com/communities/${encodeURIComponent(community.id)}`,
+    author: {
+      '@type': 'Organization',
+      name: 'Lonkind',
+      url: 'https://lonkind.com',
+    },
     interactionStatistic: {
       '@type': 'InteractionCounter',
       interactionType: 'https://schema.org/JoinAction',
       userInteractionCount: community.memberCount,
     },
+    ...(posts.length > 0
+      ? {
+          comment: posts.slice(0, 5).map(({ post, createdAtIso }) => ({
+            '@type': 'Comment',
+            text:
+              (post.content && post.content.trim()) ||
+              `Shared a ${post.imageUrl ? 'photo' : 'post'} in ${community.name}`,
+            ...(post.imageUrl ? { image: post.imageUrl } : {}),
+            datePublished: createdAtIso || publishedIso,
+            author: {
+              '@type': 'Person',
+              name: post.author.name,
+              url: `https://lonkind.com/profile/${encodeURIComponent(post.author.handle)}`,
+            },
+            url: `https://lonkind.com/posts/${encodeURIComponent(post.id)}`,
+          })),
+        }
+      : {}),
     isPartOf: { '@id': 'https://lonkind.com/#website' },
   };
 
@@ -81,7 +120,7 @@ export default async function PublicCommunityDetailPage({ params }: CommunityDet
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
       <PublicNavHeader active="communities" />
 

@@ -42,6 +42,7 @@ export interface GiftOutboxItem {
   comboCount: number;
   /** Total coins = unitPrice * comboCount */
   totalCoins: number;
+  pkTeam?: 'host1' | 'host2';
   createdAtMs: number;
   attempts: number;
   status: 'batching' | 'inflight' | 'retrying_offline' | 'succeeded' | 'failed_permanent';
@@ -58,6 +59,7 @@ export interface PendingTapBatch {
   unitPrice: number;
   comboCount: number;
   totalCoins: number;
+  pkTeam?: 'host1' | 'host2';
   startedAtMs: number;
   lastTapAtMs: number;
   flushAtMs: number;
@@ -120,6 +122,7 @@ interface UseGiftTapBatcherOptions {
   senderId: string;
   senderName: string;
   senderAvatar?: string;
+  pkTeam?: 'host1' | 'host2';
   getIdToken: () => Promise<string | undefined>;
   onBatchCommitted?: (item: GiftOutboxItem, serverData: any) => void;
   onBatchError?: (item: GiftOutboxItem, errorMessage: string) => void;
@@ -132,6 +135,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
     senderId,
     senderName,
     senderAvatar,
+    pkTeam,
     getIdToken,
     onBatchCommitted,
     onBatchError,
@@ -220,6 +224,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
               giftEmoji: item.giftEmoji,
               roomId: item.roomId,
               idempotencyKey: item.idempotencyKey,
+              ...(item.pkTeam ? { pkTeam: item.pkTeam } : {}),
             }),
           });
 
@@ -333,6 +338,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
       unitPrice: batchToFlush.unitPrice,
       comboCount: batchToFlush.comboCount,
       totalCoins: batchToFlush.totalCoins,
+      pkTeam: batchToFlush.pkTeam || pkTeam,
       createdAtMs: batchToFlush.startedAtMs,
       attempts: 0,
       status: 'inflight',
@@ -348,7 +354,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
     }));
 
     transmitOutboxItem(outboxItem, false);
-  }, [roomId, senderAvatar, senderId, senderName, toUserId, transmitOutboxItem]);
+  }, [pkTeam, roomId, senderAvatar, senderId, senderName, toUserId, transmitOutboxItem]);
 
   /**
    * Queues a single user tap on a gift.
@@ -382,6 +388,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
             unitPrice: gift.price,
             comboCount: tapIncrement,
             totalCoins: gift.price * tapIncrement,
+            pkTeam,
             startedAtMs: now,
             lastTapAtMs: now,
             flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
@@ -392,6 +399,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
             ...active,
             comboCount: newCombo,
             totalCoins: gift.price * newCombo,
+            pkTeam: pkTeam || active.pkTeam,
             lastTapAtMs: now,
             flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
           };
@@ -405,6 +413,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
           unitPrice: gift.price,
           comboCount: tapIncrement,
           totalCoins: gift.price * tapIncrement,
+          pkTeam,
           startedAtMs: now,
           lastTapAtMs: now,
           flushAtMs: now + INACTIVITY_DEBOUNCE_MS,
@@ -432,7 +441,7 @@ export function useGiftTapBatcherAndOutbox(options: UseGiftTapBatcherOptions) {
 
       return updated;
     },
-    [flushPendingBatchNow, roomId, senderId]
+    [flushPendingBatchNow, pkTeam, roomId, senderId]
   );
 
   /**

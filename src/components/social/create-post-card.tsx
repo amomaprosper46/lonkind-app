@@ -5,7 +5,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
-import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle, BarChart3, Plus, ShieldAlert } from 'lucide-react';
+import { Paperclip, X, Loader2, Music, Lock, Heart, Sparkles, AlertTriangle, BarChart3, Plus, ShieldAlert, Megaphone } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
@@ -65,6 +65,8 @@ export default function CreatePostCard({
     const [isPollEnabled, setIsPollEnabled] = React.useState(false);
     const [pollQuestion, setPollQuestion] = React.useState('');
     const [pollOptions, setPollOptions] = React.useState<string[]>(['', '']);
+    const [isPaidPartnership, setIsPaidPartnership] = React.useState(false);
+    const [sponsorPartnerName, setSponsorPartnerName] = React.useState('');
 
     const cleanPollPreview = isPollEnabled ? sanitizePollInput(pollQuestion, pollOptions) : null;
 
@@ -442,6 +444,55 @@ export default function CreatePostCard({
                             </PopoverContent>
                         </Popover>
 
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={isCreatingPost}
+                                    title="Mark sponsored content or paid brand partnership"
+                                    className={`rounded-lg h-9 px-2.5 text-xs transition-all ${
+                                        isPaidPartnership
+                                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/35'
+                                            : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <Megaphone className="mr-1 h-4 w-4" />
+                                    Paid Ad
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-80 p-4 shadow-xl border-amber-500/30" align="start">
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h4 className="font-bold text-sm text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                                            <Megaphone className="h-4 w-4" /> Paid Partnership / Sponsored
+                                        </h4>
+                                        <input
+                                            type="checkbox"
+                                            checked={isPaidPartnership}
+                                            onChange={(e) => setIsPaidPartnership(e.target.checked)}
+                                            className="h-4 w-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                                        />
+                                    </div>
+                                    <p className="text-xs text-muted-foreground leading-relaxed">
+                                        Required when promoting a paid brand deal, affiliate sponsor, or vetted ad campaign — adds a clear <strong>Sponsored • Paid Partnership</strong> badge to your post.
+                                    </p>
+                                    {isPaidPartnership && (
+                                        <div className="space-y-1.5 pt-2 border-t border-border">
+                                            <Label className="text-xs font-semibold">Sponsor / Brand Name (Optional)</Label>
+                                            <Input
+                                                placeholder="e.g. Acme Studio"
+                                                value={sponsorPartnerName}
+                                                onChange={(e) => setSponsorPartnerName(e.target.value)}
+                                                maxLength={60}
+                                                className="h-8 text-sm"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            </PopoverContent>
+                        </Popover>
+
                         <Button
                             type="button"
                             variant="ghost"
@@ -470,6 +521,8 @@ export default function CreatePostCard({
                                     causeTitle: isCause ? (causeTitle || 'Community Cause') : undefined,
                                     targetCoins: isCause ? targetCoins : undefined,
                                     poll: cleanPollPreview || undefined,
+                                    isSponsoredPost: isPaidPartnership,
+                                    sponsorName: isPaidPartnership && sponsorPartnerName.trim() ? sponsorPartnerName.trim() : undefined,
                                 });
                                 setIsVipOnly(false);
                                 setIsAdultOnly(false);
@@ -478,6 +531,8 @@ export default function CreatePostCard({
                                 setIsPollEnabled(false);
                                 setPollQuestion('');
                                 setPollOptions(['', '']);
+                                setIsPaidPartnership(false);
+                                setSponsorPartnerName('');
                             }} 
                             disabled={isCreatingPost || (isCause && !causeTitle.trim()) || (isPollEnabled && !cleanPollPreview)}
                             className="font-semibold w-20 md:w-24 transition-all bg-gradient-to-r from-primary to-indigo-600 hover:from-primary/90 hover:to-indigo-600/90 shadow-md"

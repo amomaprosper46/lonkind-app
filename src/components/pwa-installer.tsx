@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Download, X, WifiOff, Share } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { isCapacitorNativeShell } from '@/lib/capacitor-api-bridge';
 
 const DISMISS_STORAGE_KEY = 'lonkind-pwa-dismissed';
 
@@ -14,8 +15,10 @@ export default function PwaInstaller() {
   const [isOffline, setIsOffline] = useState(false);
 
   useEffect(() => {
-    // Register Service Worker for standalone PWA installability & silent manifest/icon refresh
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    const isNativeCapacitor = isCapacitorNativeShell();
+
+    // Register Service Worker only on Web browsers (never inside the standalone APK shell)
+    if (!isNativeCapacitor && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       const registerAndRefreshSw = () => {
         navigator.serviceWorker
           .register('/sw.js', { scope: '/', updateViaCache: 'none' })
@@ -64,6 +67,7 @@ export default function PwaInstaller() {
     // Android / Chrome native install prompt
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
+      if (isNativeCapacitor) return;
       setDeferredPrompt(e);
       if (!isAlreadyDismissed && !isStandalone) {
         setShowInstallBanner(true);
@@ -76,7 +80,7 @@ export default function PwaInstaller() {
     const ua = window.navigator.userAgent || '';
     const isIos = /iphone|ipad|ipod/i.test(ua);
     const isSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
-    if (isIos && isSafari && !isStandalone && !isAlreadyDismissed) {
+    if (!isNativeCapacitor && isIos && isSafari && !isStandalone && !isAlreadyDismissed) {
       setShowIosBanner(true);
     }
 

@@ -922,6 +922,18 @@ async function main() {
       'Legal pages must use lower sitemap priority (0.3) and dynamic dates (no hardcoded 2026-11-28)'
     );
 
+    const communityPageSrc = readSrc('src/app/communities/[groupId]/page.tsx');
+    const postPageSrc = readSrc('src/app/posts/[postId]/page.tsx');
+    assert(
+      communityPageSrc.includes("'@type': 'DiscussionForumPosting'") &&
+        communityPageSrc.includes('text: forumText') &&
+        communityPageSrc.includes('image: forumImage') &&
+        communityPageSrc.includes('datePublished: publishedIso') &&
+        communityPageSrc.includes('author:') &&
+        postPageSrc.includes('text: postText'),
+      'DiscussionForumPosting and SocialMediaPosting JSON-LD must specify required text, image, author, and datePublished fields for Google Search Console'
+    );
+
     const broadcastApiSrc = readSrc('src/app/api/admin/broadcast-message/route.ts');
     assert(
       broadcastApiSrc.includes('verifySuperAdminRequest') &&
@@ -1567,10 +1579,302 @@ async function main() {
     );
     assert(
       admin2faSrc.includes('resolveAdminAlertRecipients') &&
+        admin2faSrc.includes("'support@lonkind.com'") &&
         admin2faSrc.includes('isExpiredSupportMailbox') &&
         alertEmailSrc.includes('alsoDeliverToSupport') &&
+        !alertEmailSrc.includes("new Set(['support@lonkind.com'])") &&
         controlsSrc.includes('alsoDeliverToSupport'),
-      'Admin 2FA and Support alerts must route to amomaprosper2525@gmail.com and support resuming support@lonkind.com once renewed'
+      'Admin 2FA and Support alerts must route directly to renewed support@lonkind.com alongside active backup email'
+    );
+  });
+
+  await runTest('48. Android Gaming Live keeps WebView, WakeLock, and frame-on-demand capture alive when minimized behind games', async () => {
+    const mainActivitySrc = readSrc('android/app/src/main/java/com/lonkind/app/MainActivity.java');
+    const gameServiceSrc = readSrc('android/app/src/main/java/com/lonkind/app/GameCaptureService.java');
+    const gamePluginSrc = readSrc('android/app/src/main/java/com/lonkind/app/LonkindGameCapturePlugin.java');
+    const manifestSrc = readSrc('android/app/src/main/AndroidManifest.xml');
+    const captureHelperSrc = readSrc('src/lib/android-game-capture.ts');
+    const liveViewSrc = readSrc('src/components/social/live-stream-view.tsx');
+
+    assert(
+      mainActivitySrc.includes('keepWebViewActiveIfGameLive') &&
+        mainActivitySrc.includes('RENDERER_PRIORITY_IMPORTANT') &&
+        gameServiceSrc.includes('PARTIAL_WAKE_LOCK') &&
+        gameServiceSrc.includes('FOREGROUND_SERVICE_TYPE_MICROPHONE') &&
+        manifestSrc.includes('mediaProjection|microphone') &&
+        manifestSrc.includes('supportsPictureInPicture="true"'),
+      'Android native shell must keep WebView, WakeLock, and mic+projection FGS active in background while playing CODM/games'
+    );
+    assert(
+      gamePluginSrc.includes('minimizeApp') &&
+        captureHelperSrc.includes('canvas.captureStream(0)') &&
+        captureHelperSrc.includes('requestFrame') &&
+        captureHelperSrc.includes('minimizeAppForGame') &&
+        (liveViewSrc.includes('Minimize &amp; Play') || liveViewSrc.includes('launchGameOrMinimize')) &&
+        liveViewSrc.includes("if (videoSourceMode === 'game_screen')"),
+      'Gaming capture stream must pump frames in background and provide 1-tap game launcher/minimize without camera override on resume'
+    );
+  });
+
+  await runTest('49. Zero-lag Gaming Live Engine supports per-game profiles, reusable native buffers, 1-tap game launcher, and zero-drop track switching', async () => {
+    const profilesSrc = readSrc('src/lib/game-streaming-profiles.ts');
+    const manifestSrc = readSrc('android/app/src/main/AndroidManifest.xml');
+    const gameServiceSrc = readSrc('android/app/src/main/java/com/lonkind/app/GameCaptureService.java');
+    const gamePluginSrc = readSrc('android/app/src/main/java/com/lonkind/app/LonkindGameCapturePlugin.java');
+    const captureHelperSrc = readSrc('src/lib/android-game-capture.ts');
+    const preLiveSrc = readSrc('src/components/social/pre-live-studio.tsx');
+    const liveViewSrc = readSrc('src/components/social/live-stream-view.tsx');
+
+    assert(
+      profilesSrc.includes("id: 'codm'") &&
+        profilesSrc.includes("id: 'pubg'") &&
+        profilesSrc.includes("id: 'freefire'") &&
+        profilesSrc.includes('resolveGameCaptureConfig') &&
+        manifestSrc.includes('<queries>') &&
+        manifestSrc.includes('com.activision.callofduty.shooter'),
+      'Game streaming catalog and Android 11+ manifest queries must declare CODM/PUBG/Free Fire game packages'
+    );
+    assert(
+      gameServiceSrc.includes('reusableFullBitmap') &&
+        gameServiceSrc.includes('isVideoFrameInFlight') &&
+        gameServiceSrc.includes('DisplayManager.DisplayListener') &&
+        gameServiceSrc.includes('EXTRA_MAX_LONG_EDGE') &&
+        gameServiceSrc.includes('EXTRA_TARGET_FPS') &&
+        gamePluginSrc.includes('launchGame') &&
+        gamePluginSrc.includes('getLaunchIntentForPackage'),
+      'Native GameCaptureService must reuse Bitmaps, drop backpressure frames, auto-resize on rotation, and launch selected games directly'
+    );
+    assert(
+      captureHelperSrc.includes('launchGameOrMinimize') &&
+        captureHelperSrc.includes('applyGameWebRtcEncoding') &&
+        captureHelperSrc.includes('maintain-framerate') &&
+        preLiveSrc.includes('POPULAR_MOBILE_GAMES') &&
+        preLiveSrc.includes('gameQualityTier') &&
+        liveViewSrc.includes('switchVideoSourceMode') &&
+        liveViewSrc.includes('sender.replaceTrack(nextVideo)') &&
+        liveViewSrc.includes('applyGameWebRtcEncoding'),
+      'PreLiveStudio and LiveStreamView must configure per-game WebRTC pacing and switch camera <-> game without dropping peers'
+    );
+  });
+
+  await runTest('50. Paid Partnership post disclosure, Nigeria ARCON/ASP ad compliance & Next.js patch level hold', async () => {
+    const createPostSrc = readSrc('src/components/social/create-post-card.tsx');
+    const homeFeedSrc = readSrc('src/components/social/home-feed.tsx');
+    const groupDetailsSrc = readSrc('src/components/social/group-details-view.tsx');
+    const postCardSrc = readSrc('src/components/social/post-card.tsx');
+    const adsSchemaSrc = readSrc('src/lib/ads-schema.ts');
+    const adsSchemaMod = loadTsModule('src/lib/ads-schema.ts');
+    const adReviewSrc = readSrc('src/lib/automated-ad-review.ts');
+    const adsPromoteSrc = readSrc('src/app/api/ads/promote/route.ts');
+    const adsFlwSrc = readSrc('src/app/api/ads/flutterwave/initialize/route.ts');
+    const promoteDialogSrc = readSrc('src/components/social/promote-dialog.tsx');
+    const adminAdSrc = readSrc('src/components/social/admin-ad-manager.tsx');
+    const termsSrc = readSrc('src/app/terms/page.tsx');
+    const rulesSrc = readSrc('src/app/rules/page.tsx');
+    const creatorsSrc = readSrc('src/app/creators/page.tsx');
+    const pkgJson = JSON.parse(readSrc('package.json'));
+
+    assert(
+      createPostSrc.includes('isPaidPartnership') &&
+        homeFeedSrc.includes('isSponsoredPost') &&
+        groupDetailsSrc.includes('isSponsoredPost') &&
+        postCardSrc.includes('post.isSponsoredPost') &&
+        postCardSrc.includes('Paid Partnership'),
+      'Creator posts must support Paid Partnership / Sponsored toggle and visible disclosure badge'
+    );
+    assert(
+      adsSchemaSrc.includes('AD_TARGET_REGIONS') &&
+        adsSchemaSrc.includes('sanitizeArconVettingCode') &&
+        adReviewSrc.includes('evaluateNigeriaArconPolicy') &&
+        adsPromoteSrc.includes('arconComplianceConfirmed') &&
+        adsFlwSrc.includes('arconComplianceConfirmed') &&
+        promoteDialogSrc.includes('ARCON') &&
+        adminAdSrc.includes('camp.arconVettingNumber') &&
+        termsSrc.includes('ARCON') &&
+        rulesSrc.includes('ARCON'),
+      'Ads system and legal policies must enforce Nigeria ARCON / ASP compliance and Sponsored disclosure'
+    );
+
+    const missingArconConfirm = adsSchemaMod.evaluateNigeriaArconPolicy({
+      ctaLabel: 'Shop Now',
+      budgetUsd: 5,
+      targetRegion: 'nigeria',
+      arconComplianceConfirmed: false,
+    });
+    assert.strictEqual(missingArconConfirm.decision, 'auto_rejected', 'Nigeria ad without ARCON confirmation must reject');
+
+    const unvettedCommercialNg = adsSchemaMod.evaluateNigeriaArconPolicy({
+      ctaLabel: 'Shop Now',
+      budgetUsd: 15,
+      targetRegion: 'nigeria',
+      arconVettingNumber: null,
+      arconComplianceConfirmed: true,
+    });
+    assert.strictEqual(
+      unvettedCommercialNg.decision,
+      'escalated_admin',
+      'Nigeria commercial ad without ARCON cert must escalate for compliance review'
+    );
+
+    const vettedCommercialNg = adsSchemaMod.evaluateNigeriaArconPolicy({
+      ctaLabel: 'Shop Now',
+      budgetUsd: 15,
+      targetRegion: 'nigeria',
+      arconVettingNumber: 'ASP/2026/00123',
+      arconComplianceConfirmed: true,
+    });
+    assert.strictEqual(
+      vettedCommercialNg.decision,
+      'pass',
+      'Nigeria commercial ad with valid ARCON cert and confirmation must pass ARCON gate'
+    );
+
+    assert(
+      creatorsSrc.includes('NGN') && creatorsSrc.includes('NUBAN'),
+      'Creators page must highlight Nigeria NGN local bank payouts'
+    );
+    assert(
+      String(pkgJson.dependencies?.next || '').startsWith('16.5.3'),
+      'Next.js dependency must stay on patched 16.5.3+'
+    );
+  });
+
+  await runTest('51. News reporter cron/admin auth, validate-email/name IP rate limit, and XSS-safe JSON-LD hold', async () => {
+    const newsRouteSrc = readSrc('src/app/api/news-reporter/route.ts');
+    const adminDashSrc = readSrc('src/components/social/admin-dashboard-view.tsx');
+    const autoNewsSrc = readSrc('src/components/social/auto-news-bot-view.tsx');
+    const valEmailSrc = readSrc('src/app/api/auth/validate-email/route.ts');
+    const valNameSrc = readSrc('src/app/api/auth/validate-name/route.ts');
+    const jsonLdMod = loadTsModule('src/lib/safe-json-ld.ts');
+    const layoutSrc = readSrc('src/app/layout.tsx');
+    const postPageSrc = readSrc('src/app/posts/[postId]/page.tsx');
+    const commPageSrc = readSrc('src/app/communities/[groupId]/page.tsx');
+
+    assert(
+      newsRouteSrc.includes('verifySuperAdminRequest') &&
+        newsRouteSrc.includes('verifyWebhookSignatureTimingSafe') &&
+        newsRouteSrc.includes('checkRateLimit') &&
+        adminDashSrc.includes('/api/news-reporter') &&
+        adminDashSrc.includes('Authorization') &&
+        autoNewsSrc.includes('/api/news-reporter') &&
+        autoNewsSrc.includes('Authorization'),
+      '/api/news-reporter must require Super-Admin or CRON_SECRET auth with rate limiting and callers must send Bearer token'
+    );
+    assert(
+      valEmailSrc.includes('checkRateLimit') &&
+        valEmailSrc.includes('rateLimitExceededResponse') &&
+        valNameSrc.includes('checkRateLimit'),
+      '/api/auth/validate-email and /api/auth/validate-name must enforce IP rate limiting'
+    );
+    const escaped = jsonLdMod.safeJsonLd({ text: '</script><script>alert(1)&' });
+    assert(
+      !escaped.includes('</script>') &&
+        escaped.includes('\\u003c') &&
+        escaped.includes('\\u003e') &&
+        escaped.includes('\\u0026') &&
+        layoutSrc.includes('safeJsonLd(') &&
+        postPageSrc.includes('safeJsonLd(') &&
+        commPageSrc.includes('safeJsonLd('),
+      'Public JSON-LD scripts must escape <, >, and & via safeJsonLd()'
+    );
+  });
+
+  await runTest('52. Media downloader handles octet-stream MIME fallback, Android 9 storage permissions, and MediaStore cleanup', async () => {
+    const dlRouteSrc = readSrc('src/app/api/media/download/route.ts');
+    const dlClientSrc = readSrc('src/lib/lonkind-media-download.ts');
+    const saverPluginSrc = readSrc('android/app/src/main/java/com/lonkind/app/LonkindMediaSaverPlugin.java');
+    const manifestSrc = readSrc('android/app/src/main/AndroidManifest.xml');
+
+    assert(
+      dlRouteSrc.includes('inferFallbackMimeType') &&
+        dlRouteSrc.includes('lonkind.com') &&
+        dlClientSrc.includes('resolveAbsoluteMediaUrl') &&
+        dlClientSrc.includes("typeof (ctx as any).roundRect === 'function'") &&
+        dlClientSrc.includes("mediaType: 'video'"),
+      '/api/media/download and client downloader must support octet-stream inference, safe canvas fallback, and native fallback'
+    );
+    assert(
+      manifestSrc.includes('WRITE_EXTERNAL_STORAGE') &&
+        saverPluginSrc.includes('ensureLegacyStoragePermission') &&
+        saverPluginSrc.includes('getContentResolver().delete(insertedUri'),
+      'Android media saver must request legacy storage permission on API <= 28 and clean up failed pending MediaStore entries'
+    );
+  });
+
+  await runTest('53. Standalone compressed APK runs from local assets without remote server.url and bridges /api/* cleanly', async () => {
+    const capCfg = JSON.parse(readSrc('android/app/src/main/assets/capacitor.config.json'));
+    const buildGradleSrc = readSrc('android/app/build.gradle');
+    const proguardSrc = readSrc('android/app/proguard-rules.pro');
+    const bridgeSrc = readSrc('src/lib/capacitor-api-bridge.ts');
+    const proxySrc = readSrc('src/proxy.ts');
+    const bundledIndexExists = fs.existsSync(
+      path.resolve(__dirname, '..', '..', 'android/app/src/main/assets/public/index.html')
+    );
+
+    assert(
+      !capCfg.server?.url &&
+        capCfg.server?.hostname === 'localhost' &&
+        capCfg.server?.androidScheme === 'https' &&
+        bundledIndexExists,
+      'Capacitor APK must load from local bundled assets/public/index.html instead of server.url'
+    );
+    assert(
+      buildGradleSrc.includes('minifyEnabled true') &&
+        buildGradleSrc.includes('shrinkResources true') &&
+        proguardSrc.includes('com.lonkind.app.**') &&
+        proguardSrc.includes('PluginMethod'),
+      'Android release build must enable R8 shrinking & resource shrinking with Capacitor keep rules'
+    );
+    assert(
+      bridgeSrc.includes('LONKIND_PUBLIC_ORIGIN') &&
+        bridgeSrc.includes('resolveLonkindRemoteUrl') &&
+        bridgeSrc.includes('CapacitorHttp') &&
+        proxySrc.includes('capacitor:'),
+      'Capacitor bridge and proxy CORS policy must route /api/* and /gifts/* cleanly for standalone APKs'
+    );
+  });
+
+  await runTest('54. Security locks (PK spoof block, Termii admin guard, AI UID auth, Search RL) + Gaming capture + Synced PK fixes hold', async () => {
+    const pkRouteSrc = readSrc('src/app/api/live/pk-battle/route.ts');
+    const giftCoinsSrc = readSrc('src/app/api/gift-coins/route.ts');
+    const streamGiftSrc = readSrc('src/app/api/streams/send-gift/route.ts');
+    const termiiBalSrc = readSrc('src/app/api/termii/balance/route.ts');
+    const avatarSrc = readSrc('src/app/api/ai/avatar/route.ts');
+    const voiceTransSrc = readSrc('src/app/api/ai/voice-translator/route.ts');
+    const searchSrc = readSrc('src/app/api/explore/search/route.ts');
+    const preLiveSrc = readSrc('src/components/social/pre-live-studio.tsx');
+    const gameCapTsSrc = readSrc('src/lib/android-game-capture.ts');
+    const gameCapSvcSrc = readSrc('android/app/src/main/java/com/lonkind/app/GameCaptureService.java');
+    const liveViewSrc = readSrc('src/components/social/live-stream-view.tsx');
+
+    assert(
+      pkRouteSrc.includes("action === 'add_points'") &&
+        pkRouteSrc.includes('403') &&
+        giftCoinsSrc.includes('computePkPoints') &&
+        streamGiftSrc.includes('computePkPoints'),
+      'Client add_points spoofing must return 403 and PK scores must advance atomically inside paid gift transactions'
+    );
+    assert(
+      termiiBalSrc.includes('verifySuperAdminRequest') &&
+        avatarSrc.includes("actorKey.startsWith('uid:')") &&
+        voiceTransSrc.includes("actorKey.startsWith('uid:')") &&
+        searchSrc.includes('checkRateLimit'),
+      'Termii balance, AI routes, and explore search must enforce admin/user auth and rate limiting'
+    );
+    assert(
+      preLiveSrc.includes("if (tag.id === 'gaming')") &&
+        preLiveSrc.includes("setVideoSourceMode('game_screen')") &&
+        gameCapTsSrc.includes('decodeAndDrawFrame') &&
+        gameCapTsSrc.includes('Timed out connecting to Android game screen recorder') &&
+        gameCapSvcSrc.includes('lastEncodedJpegFrame') &&
+        gameCapSvcSrc.includes('buffer.rewind()'),
+      'Gaming topic selection must auto-arm game_screen and native capture must await WS & buffer first frame safely'
+    );
+    assert(
+      liveViewSrc.includes('endingPkBattleIdRef') &&
+        !liveViewSrc.includes("action: 'add_points'") &&
+        liveViewSrc.includes('syncedPkBattle?.host1Name'),
+      'PK Battle UI must use real host names, guard end calls, and avoid direct client add_points requests'
     );
   });
 
